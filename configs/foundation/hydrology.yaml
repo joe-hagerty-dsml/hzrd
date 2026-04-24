@@ -1,0 +1,9 @@
+# Hydrologic State engine config.
+# Bound to hazard_platform.foundation.hydrology.config.HydrologyFoundationConfig.
+# TODO (Phase B7): add per-texture infiltration capacities and drainage coefficients.
+
+k_drain_default_per_day: 0.02
+lateral_flow_eta: 0.1
+api_window_days: 30
+wetness_persistence_windows: [7, 14, 30]
+cwd_floor_mm: 0.0

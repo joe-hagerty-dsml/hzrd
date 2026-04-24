@@ -1,0 +1,9 @@
+# Forecast Translation engine config.
+# Bound to hazard_platform.foundation.forecast.config.ForecastFoundationConfig.
+# TODO (Phase B3): add per-source ingestion config (HRRR, GEFS, etc.).
+
+mode: historical
+short_term_max_hours: 72
+medium_term_max_hours: 336
+long_term_max_hours: 8760
+ensemble_members_expected: null

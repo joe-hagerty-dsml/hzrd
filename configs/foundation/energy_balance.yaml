@@ -1,0 +1,10 @@
+# Land-Surface Energy Balance engine config.
+# Bound to hazard_platform.foundation.energy_balance.config.EnergyBalanceFoundationConfig.
+# TODO (Phase B4): tune coefficients for RI mock; add per-land-cover albedo.
+
+albedo_default: 0.23
+surface_temp_rad_coef: 2.0
+surface_temp_solar_coef: 1.5
+surface_temp_wind_cooling_coef: 0.5
+surface_temp_wetness_cooling_coef: 0.8
+et0_method: hargreaves

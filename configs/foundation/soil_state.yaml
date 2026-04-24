@@ -1,0 +1,8 @@
+# Soil Physical State engine config.
+# Bound to hazard_platform.foundation.soil_state.config.SoilStateFoundationConfig.
+# TODO (Phase B8): fill drainage-class and texture-weight tables.
+
+drainage_class_weights: {}
+frost_susceptibility_texture_weights: {}
+shrink_swell_clay_scaling: 1.0
+frozen_state_duration_days: 3
