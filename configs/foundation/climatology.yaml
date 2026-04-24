@@ -1,0 +1,8 @@
+# Climatology / Anomaly / Event engine config.
+# Bound to hazard_platform.foundation.climatology.config.ClimatologyFoundationConfig.
+# TODO (Phase B2): finalize reference period + percentile bins + per-variable settings.
+
+reference_period_start: "1991-01-01"
+reference_period_end: "2020-12-31"
+percentile_bins: [0.5, 0.9, 0.95, 0.99]
+event_gap_tolerance_days: 1

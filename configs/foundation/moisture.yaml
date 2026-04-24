@@ -1,0 +1,8 @@
+# Atmospheric Moisture / Wetness Regime engine config.
+# Bound to hazard_platform.foundation.moisture.config.MoistureFoundationConfig.
+# TODO (Phase B5): add retention decay constants per surface type.
+
+rh_wet_threshold: 80.0
+precip_wet_threshold_mm: 0.1
+tow_window_days: [1, 3, 7, 30]
+wd_cycle_window_days: 30

@@ -1,0 +1,7 @@
+# Terrain Exposure and Shelter engine config.
+# Bound to hazard_platform.foundation.terrain.config.TerrainFoundationConfig.
+# TODO (Phase B1): fill with production values + land-cover weight table.
+
+coastal_decay_lambda_km_inv: 0.05
+twi_epsilon: 0.001
+exposure_land_cover_weights: {}

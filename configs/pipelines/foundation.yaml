@@ -1,0 +1,29 @@
+# Foundation layer pipeline orchestration config.
+# Declares which engines run in a given pipeline invocation + their configs.
+# TODO (Phase B): wire to run_refactor_existing_hazards.py and individual job entrypoints.
+
+engines:
+  - name: terrain
+    enabled: true
+    config_path: configs/foundation/terrain.yaml
+  - name: climatology
+    enabled: true
+    config_path: configs/foundation/climatology.yaml
+  - name: forecast
+    enabled: true
+    config_path: configs/foundation/forecast.yaml
+  - name: energy_balance
+    enabled: true
+    config_path: configs/foundation/energy_balance.yaml
+  - name: moisture
+    enabled: true
+    config_path: configs/foundation/moisture.yaml
+  - name: phase
+    enabled: true
+    config_path: configs/foundation/phase.yaml
+  - name: hydrology
+    enabled: true
+    config_path: configs/foundation/hydrology.yaml
+  - name: soil_state
+    enabled: true
+    config_path: configs/foundation/soil_state.yaml

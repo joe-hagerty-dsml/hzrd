@@ -1,0 +1,8 @@
+# Precipitation Phase Partitioning engine config.
+# Bound to hazard_platform.foundation.phase.config.PhaseFoundationConfig.
+# TODO (Phase B6): tune logistic slope and T_phase against observations.
+
+t_phase_c: 1.0
+logistic_slope: 1.5
+near_freezing_half_width_c: 1.5
+wet_snow_rh_threshold: 90.0
