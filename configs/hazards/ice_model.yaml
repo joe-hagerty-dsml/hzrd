@@ -1,0 +1,57 @@
+ice_model:
+  model_version: "1.0.0"
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    precip_max_mm: 300.0
+    wind_max_mps: 60.0
+
+  freezing:
+    t0_c: 0.0
+    sigma_c: 2.5
+    cross_boost: 0.2
+    straddle_boost: 0.15
+
+  phase:
+    rain_threshold_c: 2.0
+    snow_threshold_c: -2.0
+    freezing_rain_min_c: -3.0
+    freezing_rain_max_c: 1.0
+    snow_water_ratio: 0.1
+
+  wetness:
+    rh_threshold_pct: 70.0
+    temp_sigma_c: 3.0
+
+  efficiency:
+    optimal_temp_c: -1.0
+    temp_sigma_c: 2.0
+    rh_threshold_pct: 70.0
+    wind_optimal_mps: 5.0
+    wind_max_mps: 20.0
+
+  baseline:
+    w_precip: 0.40
+    w_retention: 0.25
+    w_efficiency: 0.35
+
+  temporal:
+    rolling_windows_days: [3, 7, 30, 90]
+    exceedance_threshold: 0.3
+
+  climatology:
+    percentiles: [50, 75, 90, 95, 99]
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    d1_precip: 0.25
+    d2_retention: 0.15
+    d3_efficiency: 0.20
+    d4_cumulative: 0.15
+    d5_chronic: 0.10
+    d6_anomaly: 0.15
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5

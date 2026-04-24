@@ -1,0 +1,47 @@
+soil_hazard_model:
+  model_version: "1.0.0"
+
+  validation:
+    precip_max_mm: 500.0
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+
+  et:
+    method: "hargreaves"
+    hargreaves_coeff: 0.0023
+    hargreaves_exponent: 0.5
+    temp_offset_c: 17.8
+    ra_default_wm2: 200.0
+    et_min_mm: 0.0
+    et_max_mm: 15.0
+
+  water_balance:
+    initial_saturation_fraction: 0.40
+    drainage_exponent: 2.5
+    max_drainage_rate_fraction: 0.25
+
+  lateral:
+    weight: 0.10
+    smoothing_iterations: 1
+
+  temporal:
+    windows_days: [3, 7, 14, 30, 90]
+
+  threshold:
+    field_capacity_fraction: 0.65
+    saturation_fraction: 0.95
+    wilting_point_fraction: 0.20
+
+  climatology:
+    baseline_years: 30
+    percentiles: [50, 75, 90, 95, 99]
+
+  hazard_index:
+    a_saturation: 0.30
+    b_exceedance: 0.20
+    c_anomaly: 0.15
+    d_lateral: 0.15
+    e_persistence: 0.20
+
+  outlier_percentile_low: 1.0
+  outlier_percentile_high: 99.0

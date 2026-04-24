@@ -1,0 +1,234 @@
+"""Configuration for the Snow Shedding Support Model.
+
+Every threshold, weight, exponent, and normalization bound used by the
+model is declared here. All defaults match the Section 5F spec; the
+``snow_shedding_model.yaml`` file is the authoritative runtime source.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 3–7: trigger refinement coefficients
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class TriggerRefinementConfig(BaseModel):
+    """Optional post-processing applied to precursor trigger supports.
+
+    The precursor framework already produces bounded [0,1] values; this
+    config lets the model re-scale, apply a smoothing sigmoid, or gate
+    tiny values to zero without re-implementing the physics.
+    """
+
+    sigmoid_scale: float = Field(default=1.0, gt=0.0)
+    sigmoid_center: float = 0.5
+    floor_threshold: float = Field(default=0.0, ge=0.0, le=1.0)
+    apply_sigmoid: bool = False
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 8: baseline favorability recombination
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingBaselineConfig(BaseModel):
+    """Weights for the 5-component baseline favorability recombination.
+
+    By default the model trusts the precursor's ``shedding_favorability_baseline``
+    directly. When ``recompute`` is True the pipeline will recompute the
+    baseline from its five triggers using these weights.
+    """
+
+    recompute: bool = False
+    a1_temperature: float = 0.25
+    a2_radiation: float = 0.20
+    a3_wind: float = 0.20
+    a4_load_instability: float = 0.20
+    a5_retention_loss: float = 0.15
+    sigmoid_scale: float = Field(default=5.0, gt=0.0)
+    sigmoid_center: float = 0.5
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 9: probability + intensity
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingProbabilityConfig(BaseModel):
+    """Shedding probability sigmoid configuration.
+
+    ``Shed_prob(x,t) = σ(scale * (Shed_base - center))``
+    """
+
+    sigmoid_scale: float = Field(default=6.0, gt=0.0)
+    sigmoid_center: float = 0.5
+
+
+class SheddingIntensityConfig(BaseModel):
+    """Shedding intensity normalization.
+
+    ``Shed_int(x,t) = Shed_prob(x,t) * L_snow_norm(x,t)``
+
+    Normalization is min–max across the input window.
+    """
+
+    load_normalization: str = Field(default="min_max",
+        description="'min_max' or 'saturation'. Saturation uses load_saturation_kg_m2.")
+    load_saturation_kg_m2: float = Field(default=40.0, gt=0.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 10: temporal operators
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class TemporalConfig(BaseModel):
+    """Rolling window configuration."""
+
+    rolling_windows_days: list[int] = Field(
+        default_factory=lambda: [1, 3, 7, 30],
+        description="Required by spec Section 10: k ∈ {1, 3, 7, 30}.",
+    )
+    exceedance_threshold: float = Field(default=0.3, ge=0.0, le=1.0,
+        description="τ_shed for E_shed,k(x,t)")
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 11: climatology + anomaly
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class ClimatologyConfig(BaseModel):
+    """Climatology configuration (monthly basis)."""
+
+    percentiles: list[int] = Field(
+        default_factory=lambda: [10, 25, 50, 75, 90, 95, 99],
+    )
+    min_obs_for_std: int = Field(default=2, ge=1)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 12: spatial smoothing
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SmoothingConfig(BaseModel):
+    """Neighbor smoothing configuration."""
+
+    enabled: bool = False
+    # Applied before hazard-index construction when enabled (Section 12)
+    smooth_probability: bool = True
+    smooth_intensity: bool = True
+    smooth_hazard_index: bool = False
+    self_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 13: chronic release functional
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class ChronicConfig(BaseModel):
+    """Cumulative release-opportunity functional.
+
+    ``D_shed(x,t) = Σ Shed_int(x,t)^κ``
+    """
+
+    kappa: float = Field(default=1.5, gt=0.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 14: final hazard / support index
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class HazardIndexConfig(BaseModel):
+    """Weights + sigmoid parameters for the final support index.
+
+    ``H = σ(b1*prob_n + b2*int_n + b3*cum_n + b4*D_n + b5*anom_n)``
+
+    Weights are normalized internally if they do not sum to 1.0.
+    """
+
+    b1_probability: float = 0.30
+    b2_intensity: float = 0.25
+    b3_cumulative: float = 0.20
+    b4_chronic: float = 0.10
+    b5_anomaly: float = 0.15
+    sigmoid_scale: float = Field(default=6.0, gt=0.0)
+    sigmoid_center: float = 0.5
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Section 15: forecast propagation
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class ForecastConfig(BaseModel):
+    """Forecast-mode parameters."""
+
+    # Persistence-decay applied to antecedent snow load during propagation.
+    load_decay_per_day: float = Field(default=0.10, ge=0.0, le=1.0)
+    # Ensemble threshold list used when computing P(H > h*).
+    ensemble_exceedance_thresholds: list[float] = Field(
+        default_factory=lambda: [0.25, 0.50, 0.75],
+    )
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Normalization + clipping
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class NormalizationConfig(BaseModel):
+    """Global normalization + clipping bounds."""
+
+    # Method: "min_max" (default) or "z_score" (when std > 0)
+    method: str = "min_max"
+    outlier_percentile_low: float = Field(default=1.0, ge=0.0, le=50.0)
+    outlier_percentile_high: float = Field(default=99.0, ge=50.0, le=100.0)
+
+
+class ClippingConfig(BaseModel):
+    """Clipping bounds for output quantities."""
+
+    probability_min: float = 0.0
+    probability_max: float = 1.0
+    intensity_min: float = 0.0
+    intensity_max: float = 1.0
+    index_min: float = 0.0
+    index_max: float = 1.0
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Top-level model config
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SnowSheddingModelConfig(BaseModel):
+    """Aggregate configuration for the Snow Shedding Support Model."""
+
+    model_version: str = "1.0.0"
+    config_version: str = "1.0.0"
+
+    trigger_refinement: TriggerRefinementConfig = Field(
+        default_factory=TriggerRefinementConfig,
+    )
+    baseline: SheddingBaselineConfig = Field(default_factory=SheddingBaselineConfig)
+    probability: SheddingProbabilityConfig = Field(
+        default_factory=SheddingProbabilityConfig,
+    )
+    intensity: SheddingIntensityConfig = Field(
+        default_factory=SheddingIntensityConfig,
+    )
+    temporal: TemporalConfig = Field(default_factory=TemporalConfig)
+    climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
+    smoothing: SmoothingConfig = Field(default_factory=SmoothingConfig)
+    chronic: ChronicConfig = Field(default_factory=ChronicConfig)
+    hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    forecast: ForecastConfig = Field(default_factory=ForecastConfig)
+    normalization: NormalizationConfig = Field(default_factory=NormalizationConfig)
+    clipping: ClippingConfig = Field(default_factory=ClippingConfig)

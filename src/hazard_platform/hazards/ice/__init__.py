@@ -1,0 +1,1 @@
+"""Ice accretion hazard model."""

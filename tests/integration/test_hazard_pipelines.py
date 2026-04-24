@@ -1,0 +1,325 @@
+"""Integration tests for end-to-end hazard pipelines.
+
+Each test exercises the full path from mock data generation through
+support building to hazard pipeline execution and output validation.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+
+def _make_grid(n_cells=5):
+    """Create a minimal domain grid for integration tests."""
+    return pd.DataFrame({
+        "h3_index_res9": [f"cell_{i}" for i in range(n_cells)],
+        "grid_cell_id": [f"g4k_{i}" for i in range(n_cells)],
+        "h3_res7": [f"p{i}" for i in range(n_cells)],
+        "h3_res8": [f"m{i}" for i in range(n_cells)],
+        "centroid_lat": np.linspace(41.5, 41.9, n_cells),
+        "centroid_lon": np.linspace(-71.5, -71.1, n_cells),
+    })
+
+
+def _make_met(grid, n_days=30):
+    """Create minimal meteorological forcing data."""
+    dates = pd.date_range("2021-01-01", periods=n_days, freq="D")
+    rng = np.random.default_rng(42)
+    records = []
+    for _, row in grid.iterrows():
+        for d in dates:
+            doy = d.timetuple().tm_yday
+            seasonal = 10.5 + 13 * np.cos(2 * np.pi * (doy - 200) / 365)
+            diurnal = rng.uniform(4, 10)
+            records.append({
+                "h3_index_res9": row["h3_index_res9"],
+                "date": d.date(),
+                "timestamp": d,
+                "temperature_min_c": round(seasonal - diurnal / 2 + rng.normal(0, 2), 1),
+                "temperature_max_c": round(seasonal + diurnal / 2 + rng.normal(0, 2), 1),
+                "precipitation_mm": max(0, rng.exponential(3)) if rng.random() < 0.35 else 0,
+                "relative_humidity_mean_pct": rng.uniform(50, 98),
+                "wind_speed_mps": max(0.5, rng.normal(7, 3)),
+                "wind_direction_deg": rng.uniform(0, 360),
+                "gust_speed_mps": max(1.0, rng.normal(10, 4)),
+                "radiation_wm2": max(20, rng.normal(200, 80)),
+                "vpd_kpa": max(0, rng.normal(1.5, 0.8)),
+            })
+    return pd.DataFrame(records)
+
+
+class TestWindPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        support = grid.copy()
+        support["elevation_m"] = 50.0
+        support["slope_deg"] = 2.0
+        support["z0_m"] = 0.5
+        support["roughness_class"] = "rough"
+        support["distance_to_coast_km"] = 15.0
+        support["marine_exposure"] = 0.2
+        support["gust_factor"] = 1.7
+        result = WindHazardPipeline().run(met, support)
+        assert len(result) == 90  # 3 cells * 30 days
+        assert "hazard_index" in result.columns
+        assert (result["hazard_index"] > 0).all()
+        assert (result["hazard_index"] < 1).all()
+
+
+class TestIcePipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        result = IceHazardPipeline().run(met, grid)
+        assert len(result) == 90
+        assert "ice_hazard_index" in result.columns
+        assert (result["ice_hazard_index"] > 0).all()
+        assert (result["ice_hazard_index"] < 1).all()
+
+
+class TestSnowPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        result = SnowHazardPipeline().run(met, grid)
+        assert len(result) == 90
+        assert "snow_hazard_index" in result.columns
+        assert (result["snow_hazard_index"] > 0).all()
+        assert (result["snow_hazard_index"] < 1).all()
+
+
+class TestThermalPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        support = grid.copy()
+        support["elevation_m"] = 50.0
+        support["slope_deg"] = 2.0
+        result = ThermalHazardPipeline().run(met, support)
+        assert len(result) == 90
+        assert "thermal_hazard_index" in result.columns
+        assert (result["thermal_hazard_index"] > 0).all()
+        assert (result["thermal_hazard_index"] < 1).all()
+
+
+class TestSoilPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        met["temperature_mean_c"] = (met["temperature_min_c"] + met["temperature_max_c"]) / 2
+        support = grid.copy()
+        support["elevation_m"] = 50.0
+        support["slope_deg"] = 2.0
+        support["runoff_coefficient"] = 0.3
+        support["infiltration_capacity_mm_hr"] = 13.0
+        support["drainage_factor"] = 0.5
+        support["storage_capacity_mm"] = 150.0
+        support["surface_wetness_index"] = 0.4
+        support["lateral_redistribution_factor"] = 0.3
+        result = SoilHazardPipeline().run(met, support)
+        assert len(result) == 90
+        assert "hazard_index" in result.columns
+        assert (result["hazard_index"] > 0).all()
+        assert (result["hazard_index"] < 1).all()
+
+
+class TestCorrosionPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 30)
+        # Add humidity columns that corrosion expects
+        met["rh_mean_pct"] = met["relative_humidity_mean_pct"]
+        met["rh_max_pct"] = met["relative_humidity_mean_pct"] + 5
+        met["temperature_mean_c"] = (met["temperature_min_c"] + met["temperature_max_c"]) / 2
+
+        rng = np.random.default_rng(99)
+        n = len(met)
+        chem = met[["h3_index_res9", "date"]].copy()
+        chem["chloride_dry_mg_m2_day"] = rng.uniform(1, 30, n)
+        chem["chloride_wet_mg_m2_day"] = rng.uniform(0.5, 20, n)
+        chem["chloride_total_mg_m2_day"] = chem["chloride_dry_mg_m2_day"] + chem["chloride_wet_mg_m2_day"]
+        chem["chloride_concentration_mg_l"] = rng.uniform(0.5, 10, n)
+        chem["sulfur_dry_mg_m2_day"] = rng.uniform(0.5, 15, n)
+        chem["sulfur_wet_mg_m2_day"] = rng.uniform(0.2, 8, n)
+
+        support = grid.copy()
+        support["marine_exposure"] = 0.3
+
+        result = CorrosionHazardPipeline().run(met, chem, support)
+        assert len(result) == 90
+        assert "corrosion_hazard_index" in result.columns
+        assert (result["corrosion_hazard_index"] > 0).all()
+        assert (result["corrosion_hazard_index"] < 1).all()
+
+
+class TestSnowSheddingPipelineIntegration:
+    """End-to-end integration of 5E precursors → 5F shedding model → gold output."""
+
+    def _build_ri_grid(self, n_cells=3):
+        """Grid with full spatial metadata that the 5E pipeline requires."""
+        return pd.DataFrame({
+            "h3_index_res9": [f"cell_{i}" for i in range(n_cells)],
+            "grid_cell_id":  [f"g4k_{i}" for i in range(n_cells)],
+            "h3_res7":       [f"p{i}" for i in range(n_cells)],
+            "h3_res8":       [f"m{i}" for i in range(n_cells)],
+            "centroid_lat":  np.linspace(41.5, 41.9, n_cells),
+            "centroid_lon":  np.linspace(-71.5, -71.1, n_cells),
+        })
+
+    def _domain_config(self):
+        from hazard_platform.config.models import (
+            BoundingBox, CoastMockConfig, DomainConfig, LandcoverMockConfig,
+            MarineMockConfig, MockConfig, SoilsMockConfig, TerrainMockConfig,
+        )
+        return DomainConfig(
+            name="rhode_island", state_fips="44",
+            bounding_box=BoundingBox(min_lon=-71.9, max_lon=-71.1,
+                                     min_lat=41.1, max_lat=42.0),
+            mock=MockConfig(seed=42,
+                terrain=TerrainMockConfig(elevation_range_m=(0, 250),
+                                           mean_elevation_m=60),
+                soils=SoilsMockConfig(dominant_textures=["loam"],
+                                       drainage_classes=["well_drained"]),
+                landcover=LandcoverMockConfig(nlcd_classes=[11, 21, 41]),
+                coast=CoastMockConfig(max_distance_km=60),
+                marine=MarineMockConfig(wave_height_range_m=(0, 3),
+                                         surge_height_range_m=(0, 2)),
+            ),
+        )
+
+    def test_end_to_end(self):
+        import datetime
+
+        from hazard_platform.features.snow_shedding.config import (
+            SnowSheddingModelConfig,
+        )
+        from hazard_platform.features.snow_shedding.shedding_pipeline import (
+            SnowSheddingSupportPipeline,
+        )
+        from hazard_platform.features.snow_shedding_support.config import (
+            SheddingSupportConfig,
+        )
+        from hazard_platform.features.snow_shedding_support.shedding_support_builder import (  # noqa: E501
+            SheddingSupportPipeline,
+        )
+
+        grid = self._build_ri_grid(3)
+        domain = self._domain_config()
+
+        # 1) Build 5E precursors
+        precursors = SheddingSupportPipeline(
+            domain, SheddingSupportConfig(),
+        ).run(grid, datetime.date(2020, 1, 1), datetime.date(2020, 1, 10))
+
+        # 2) Run 5F shedding model
+        result = SnowSheddingSupportPipeline(
+            SnowSheddingModelConfig(),
+        ).run(precursors, grid, source_forcing="historical")
+
+        # 3 cells × 10 days = 30 rows
+        assert len(result) == 30
+        assert "snow_shedding_support_index" in result.columns
+
+        idx = result["snow_shedding_support_index"].dropna()
+        assert (idx >= 0).all() and (idx <= 1).all()
+
+        # Every required gold column is present
+        for col in ("temperature_trigger", "radiation_trigger", "wind_trigger",
+                     "load_instability", "retention_loss",
+                     "shedding_baseline", "shedding_probability",
+                     "shedding_intensity",
+                     "cumulative_shedding_opportunity_7d",
+                     "chronic_shedding_functional",
+                     "shedding_anomaly", "shedding_percentile",
+                     "source_forcing", "model_version", "run_id"):
+            assert col in result.columns, f"missing {col}"
+
+
+class TestLineSlapPipelineIntegration:
+    """End-to-end: 5G precursors → 5H line slap model → gold output."""
+
+    def _build_ri_grid(self, n_cells=3):
+        return pd.DataFrame({
+            "h3_index_res9": [f"cell_{i}" for i in range(n_cells)],
+            "grid_cell_id":  [f"g4k_{i}" for i in range(n_cells)],
+            "h3_res7":       [f"p{i}" for i in range(n_cells)],
+            "h3_res8":       [f"m{i}" for i in range(n_cells)],
+            "centroid_lat":  np.linspace(41.5, 41.9, n_cells),
+            "centroid_lon":  np.linspace(-71.5, -71.1, n_cells),
+        })
+
+    def _domain_config(self):
+        from hazard_platform.config.models import (
+            BoundingBox, CoastMockConfig, DomainConfig, LandcoverMockConfig,
+            MarineMockConfig, MockConfig, SoilsMockConfig, TerrainMockConfig,
+        )
+        return DomainConfig(
+            name="rhode_island", state_fips="44",
+            bounding_box=BoundingBox(min_lon=-71.9, max_lon=-71.1,
+                                     min_lat=41.1, max_lat=42.0),
+            mock=MockConfig(seed=42,
+                terrain=TerrainMockConfig(elevation_range_m=(0, 250),
+                                           mean_elevation_m=60),
+                soils=SoilsMockConfig(dominant_textures=["loam"],
+                                       drainage_classes=["well_drained"]),
+                landcover=LandcoverMockConfig(nlcd_classes=[11, 21, 41]),
+                coast=CoastMockConfig(max_distance_km=60),
+                marine=MarineMockConfig(wave_height_range_m=(0, 3),
+                                         surge_height_range_m=(0, 2)),
+            ),
+        )
+
+    def test_end_to_end(self):
+        import datetime
+
+        from hazard_platform.features.dynamic_release_support.config import (
+            DynamicReleaseSupportConfig,
+        )
+        from hazard_platform.features.dynamic_release_support.dynamic_release_support_builder import (  # noqa: E501
+            DynamicReleaseSupportPipeline,
+        )
+        from hazard_platform.features.line_slap_support.config import (
+            LineSlapModelConfig,
+        )
+        from hazard_platform.features.line_slap_support.line_slap_pipeline import (
+            LineSlapSupportPipeline,
+        )
+
+        grid = self._build_ri_grid(3)
+        domain = self._domain_config()
+
+        # 1) 5G precursors
+        precursors = DynamicReleaseSupportPipeline(
+            domain, DynamicReleaseSupportConfig(),
+        ).run(grid, datetime.date(2020, 1, 1), datetime.date(2020, 1, 10))
+
+        # 2) 5H line slap model
+        result = LineSlapSupportPipeline(
+            LineSlapModelConfig(),
+        ).run(precursors, grid, source_forcing="historical")
+
+        # 3 cells × 10 days = 30 rows
+        assert len(result) == 30
+        assert "line_slap_support_index" in result.columns
+
+        idx = result["line_slap_support_index"].dropna()
+        assert (idx >= 0).all() and (idx <= 1).all()
+
+        for col in ("recent_release_support", "release_transition_support",
+                     "asymmetric_loading_support", "dynamic_excitation_support",
+                     "rebound_opportunity_support",
+                     "line_slap_baseline", "line_slap_probability",
+                     "line_slap_intensity",
+                     "cumulative_line_slap_opportunity_7d",
+                     "chronic_line_slap_functional",
+                     "line_slap_anomaly", "line_slap_percentile",
+                     "source_forcing", "model_version", "run_id"):
+            assert col in result.columns, f"missing {col}"

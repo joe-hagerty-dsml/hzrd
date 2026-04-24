@@ -1,0 +1,78 @@
+bundle:
+  name: hazard-platform
+
+workspace:
+  host: ${DATABRICKS_HOST}
+
+artifacts:
+  hazard_platform_wheel:
+    type: whl
+    path: .
+    build: pip wheel --no-deps -w dist .
+
+resources:
+  jobs:
+    generate_mock_data:
+      name: "[${bundle.target}] Generate Mock Data"
+      tasks:
+        - task_key: generate_mocks
+          python_wheel_task:
+            package_name: hazard_platform
+            entry_point: hazard-platform
+            parameters:
+              - generate-mocks
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+              - "--catalog-config"
+              - "/Workspace/${workspace.root_path}/configs/catalog/unity_catalog.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster:
+            spark_version: "14.3.x-scala2.12"
+            num_workers: 2
+            node_type_id: "Standard_DS3_v2"
+
+    run_etl_pipeline:
+      name: "[${bundle.target}] ETL Pipeline"
+      tasks:
+        - task_key: run_etl
+          python_wheel_task:
+            package_name: hazard_platform
+            entry_point: hazard-platform
+            parameters:
+              - run-etl
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+              - "--bronze-config"
+              - "/Workspace/${workspace.root_path}/configs/pipelines/bronze.yaml"
+              - "--silver-config"
+              - "/Workspace/${workspace.root_path}/configs/pipelines/silver.yaml"
+              - "--gold-config"
+              - "/Workspace/${workspace.root_path}/configs/pipelines/gold.yaml"
+              - "--catalog-config"
+              - "/Workspace/${workspace.root_path}/configs/catalog/unity_catalog.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster:
+            spark_version: "14.3.x-scala2.12"
+            num_workers: 4
+            node_type_id: "Standard_DS4_v2"
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+  staging:
+    mode: development
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: ${PROD_SERVICE_PRINCIPAL}

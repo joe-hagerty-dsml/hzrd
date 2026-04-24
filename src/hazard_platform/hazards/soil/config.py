@@ -1,0 +1,110 @@
+"""Configuration for the soil saturation hazard model."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class ValidationConfig(BaseModel):
+    """Data quality bounds for meteorological inputs."""
+
+    precip_max_mm: float = Field(default=500.0, gt=0)
+    temp_min_c: float = Field(default=-60.0)
+    temp_max_c: float = Field(default=60.0)
+
+
+class ETConfig(BaseModel):
+    """Evapotranspiration estimation parameters."""
+
+    method: str = Field(default="hargreaves")
+    hargreaves_coeff: float = Field(default=0.0023, gt=0)
+    hargreaves_exponent: float = Field(default=0.5, gt=0, le=1.0)
+    temp_offset_c: float = Field(default=17.8)
+    ra_default_wm2: float = Field(default=200.0, gt=0)
+    et_min_mm: float = Field(default=0.0, ge=0)
+    et_max_mm: float = Field(default=15.0, gt=0)
+
+
+class WaterBalanceConfig(BaseModel):
+    """Soil water balance parameters."""
+
+    initial_saturation_fraction: float = Field(
+        default=0.40, ge=0, le=1.0,
+        description="Initial soil moisture as fraction of storage capacity",
+    )
+    drainage_exponent: float = Field(
+        default=2.5, ge=1.0, le=5.0,
+        description="Nonlinear drainage exponent (Brooks-Corey style)",
+    )
+    max_drainage_rate_fraction: float = Field(
+        default=0.25, gt=0, le=1.0,
+        description="Max daily drainage as fraction of storage capacity",
+    )
+
+
+class LateralConfig(BaseModel):
+    """Lateral redistribution parameters."""
+
+    weight: float = Field(
+        default=0.10, ge=0, le=1.0,
+        description="Weight of lateral contribution to moisture update",
+    )
+    smoothing_iterations: int = Field(default=1, ge=0, le=5)
+
+
+class TemporalWindowConfig(BaseModel):
+    """Temporal operator window sizes."""
+
+    windows_days: list[int] = Field(
+        default_factory=lambda: [3, 7, 14, 30, 90],
+        description="Rolling window sizes in days",
+    )
+
+
+class ThresholdConfig(BaseModel):
+    """Soil moisture threshold fractions."""
+
+    field_capacity_fraction: float = Field(default=0.65, gt=0, lt=1.0)
+    saturation_fraction: float = Field(default=0.95, gt=0, le=1.0)
+    wilting_point_fraction: float = Field(default=0.20, ge=0, lt=1.0)
+
+    @model_validator(mode="after")
+    def validate_ordering(self) -> ThresholdConfig:
+        if not (self.wilting_point_fraction < self.field_capacity_fraction < self.saturation_fraction):
+            raise ValueError(
+                "Must have wilting_point < field_capacity < saturation"
+            )
+        return self
+
+
+class ClimatologyConfig(BaseModel):
+    """Climatology parameters."""
+
+    baseline_years: int = Field(default=30, ge=1)
+    percentiles: list[int] = Field(default_factory=lambda: [50, 75, 90, 95, 99])
+
+
+class HazardIndexConfig(BaseModel):
+    """Hazard index component weights."""
+
+    a_saturation: float = Field(default=0.30, description="Saturation ratio weight")
+    b_exceedance: float = Field(default=0.20, description="Threshold exceedance weight")
+    c_anomaly: float = Field(default=0.15, description="Saturation anomaly weight")
+    d_lateral: float = Field(default=0.15, description="Lateral wetness weight")
+    e_persistence: float = Field(default=0.20, description="Precipitation persistence weight")
+
+
+class SoilHazardModelConfig(BaseModel):
+    """Complete soil saturation hazard model configuration."""
+
+    model_version: str = "1.0.0"
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    et: ETConfig = Field(default_factory=ETConfig)
+    water_balance: WaterBalanceConfig = Field(default_factory=WaterBalanceConfig)
+    lateral: LateralConfig = Field(default_factory=LateralConfig)
+    temporal: TemporalWindowConfig = Field(default_factory=TemporalWindowConfig)
+    threshold: ThresholdConfig = Field(default_factory=ThresholdConfig)
+    climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
+    hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    outlier_percentile_low: float = Field(default=1.0, ge=0, le=50)
+    outlier_percentile_high: float = Field(default=99.0, ge=50, le=100)

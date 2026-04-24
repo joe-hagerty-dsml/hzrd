@@ -1,0 +1,52 @@
+soil_support:
+  units:
+    precipitation: "mm"
+    temperature: "celsius"
+    vpd: "kPa"
+    radiation: "W/m2"
+    humidity: "percent"
+    permeability: "um/s"
+    awc: "cm/cm"
+    slope: "radians"
+    elevation: "meters"
+    flow_accumulation: "cells"
+    storage_capacity: "mm"
+    infiltration_capacity: "mm/hr"
+
+  mock:
+    seed: 100
+    precip_daily_range_mm: [0.0, 80.0]
+    precip_mean_annual_mm: 1200
+    temp_range_c: [-15.0, 35.0]
+    temp_mean_annual_c: 10.5
+    vpd_range_kpa: [0.0, 4.0]
+    radiation_range_wm2: [50.0, 350.0]
+    humidity_range_pct: [30.0, 100.0]
+    soil_depth_range_cm: [30.0, 200.0]
+    restrictive_depth_range_cm: [50.0, 300.0]
+    awc_range_cm_cm: [0.05, 0.25]
+    permeability_range_um_s: [0.1, 50.0]
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    twi_min: 0.0
+    twi_max: 25.0
+    runoff_coeff_min: 0.0
+    runoff_coeff_max: 1.0
+    infiltration_cap_min: 0.0
+    infiltration_cap_max: 500.0
+    drainage_factor_min: 0.0
+    drainage_factor_max: 1.0
+    storage_cap_min: 0.0
+    storage_cap_max: 500.0
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6

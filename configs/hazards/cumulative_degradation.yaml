@@ -1,0 +1,55 @@
+cumulative_degradation:
+  horizon:
+    projection_years: [5, 10, 25, 40]
+    threshold_exceedance_probabilities: [0.10, 0.25, 0.50, 0.75, 0.90]
+    n_samples: 500
+    rate_cv: 0.25
+
+  inspection:
+    w_state: 0.35
+    w_rate: 0.30
+    w_age: 0.20
+    w_env: 0.15
+
+  corrosion:
+    k_base_um_per_year: 15.0
+    tow_exponent: 0.8
+    chloride_scale: 2.5
+    sulfur_scale: 0.8
+    marine_amplification: 1.8
+    n_exponent: 0.65
+    warning_threshold_um: 150.0
+    critical_threshold_um: 300.0
+    failure_threshold_um: 500.0
+    temp_ref_c: 20.0
+    temp_sensitivity: 0.03
+
+  wood_decay:
+    k_base_mm_per_year: 3.5
+    moisture_optimal_fraction: 0.6
+    moisture_sigma: 0.20
+    temp_optimal_c: 28.0
+    temp_sigma_c: 10.0
+    temp_floor_c: 5.0
+    preservative_retention_initial: 0.95
+    preservative_half_life_years: 25.0
+    original_diameter_mm: 240.0
+    min_shell_thickness_mm: 50.0
+    warning_threshold_mm: 25.0
+    critical_threshold_mm: 50.0
+    failure_threshold_mm: 75.0
+    ph_sensitivity: 0.15
+    default_soil_ph: 6.0
+
+  thermal_aging:
+    annealing_onset_c: 90.0
+    annealing_rate_pct_per_1000h: 2.0
+    max_strength_loss_pct: 30.0
+    cycle_fatigue_exponent: 1.3
+    delta_t_ref_c: 30.0
+    cycles_to_failure: 15000.0
+    warning_threshold_frac: 0.10
+    critical_threshold_frac: 0.25
+    failure_threshold_frac: 0.50
+    solar_gain_c: 15.0
+    load_gain_c: 10.0

@@ -1,0 +1,1 @@
+"""Thermal stress hazard model."""

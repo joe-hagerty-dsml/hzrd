@@ -1,0 +1,58 @@
+thermal_support:
+  units:
+    temperature: "celsius"
+    radiation: "W/m2"
+    humidity: "percent"
+    vpd: "kPa"
+    degree_days: "degree-days"
+    diurnal_range: "celsius"
+    solar_loading: "dimensionless"
+
+  mock:
+    seed: 300
+    temp_min_range_c: [-20.0, 25.0]
+    temp_max_range_c: [-10.0, 38.0]
+    temp_mean_annual_c: 10.5
+    temp_seasonal_amplitude_c: 13.0
+    radiation_range_wm2: [20.0, 350.0]
+    humidity_range_pct: [30.0, 100.0]
+    min_humidity_range_pct: [20.0, 85.0]
+    max_humidity_range_pct: [50.0, 100.0]
+    vpd_range_kpa: [0.0, 4.5]
+    min_diurnal_range_c: 3.0
+    max_diurnal_range_c: 18.0
+
+  thresholds:
+    hot_day_threshold_c: 32.2
+    extreme_hot_threshold_c: 37.8
+    freeze_threshold_c: 0.0
+    hard_freeze_threshold_c: -6.7
+    base_heat_c: 18.3
+    base_cool_c: 18.3
+
+  cycle:
+    diurnal_range_clip_min_c: 0.0
+    diurnal_range_clip_max_c: 40.0
+    freeze_thaw_threshold_c: 0.0
+
+  climatology:
+    percentiles: [1, 5, 10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    hdd_max: 50.0
+    cdd_max: 50.0
+    solar_loading_min: 0.0
+    solar_loading_max: 1.0
+    thermal_baseline_min: 0.0
+    thermal_baseline_max: 1.0
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6

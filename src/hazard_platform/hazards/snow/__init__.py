@@ -1,0 +1,1 @@
+"""Snow accretion hazard model."""

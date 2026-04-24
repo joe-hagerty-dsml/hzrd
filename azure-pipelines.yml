@@ -1,0 +1,121 @@
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+  paths:
+    include:
+      - src/**
+      - tests/**
+      - pyproject.toml
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: "ubuntu-latest"
+
+variables:
+  pythonVersion: "3.11"
+
+stages:
+  - stage: Validate
+    displayName: "Lint & Test"
+    jobs:
+      - job: LintAndTest
+        displayName: "Lint and Unit Tests"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "$(pythonVersion)"
+            displayName: "Use Python $(pythonVersion)"
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -e ".[dev]"
+            displayName: "Install dependencies"
+
+          - script: ruff check src/ tests/
+            displayName: "Run ruff linter"
+
+          - script: ruff format --check src/ tests/
+            displayName: "Check formatting"
+
+          - script: |
+              pytest tests/unit/ -v --tb=short -m "not integration and not slow" --junitxml=test-results.xml
+            displayName: "Run unit tests"
+
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFormat: "JUnit"
+              testResultsFiles: "test-results.xml"
+            condition: always()
+            displayName: "Publish test results"
+
+  - stage: Build
+    displayName: "Build Package"
+    dependsOn: Validate
+    jobs:
+      - job: BuildWheel
+        displayName: "Build Python Wheel"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "$(pythonVersion)"
+
+          - script: |
+              pip install build
+              python -m build --wheel
+            displayName: "Build wheel"
+
+          - task: PublishBuildArtifacts@1
+            inputs:
+              pathToPublish: "dist"
+              artifactName: "python-wheel"
+            displayName: "Publish wheel artifact"
+
+  - stage: DeployDev
+    displayName: "Deploy to Dev"
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/develop'))
+    jobs:
+      - job: DeployDev
+        displayName: "Deploy to Databricks Dev"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "$(pythonVersion)"
+
+          - script: |
+              pip install databricks-cli
+              databricks bundle deploy --target dev
+            displayName: "Deploy bundle to dev"
+            env:
+              DATABRICKS_HOST: $(DATABRICKS_HOST)
+              DATABRICKS_TOKEN: $(DATABRICKS_TOKEN)
+
+  - stage: DeployProd
+    displayName: "Deploy to Production"
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployProd
+        displayName: "Deploy to Databricks Prod"
+        environment: "production"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: "$(pythonVersion)"
+
+                - script: |
+                    pip install databricks-cli
+                    databricks bundle deploy --target prod
+                  displayName: "Deploy bundle to prod"
+                  env:
+                    DATABRICKS_HOST: $(DATABRICKS_HOST_PROD)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_PROD)

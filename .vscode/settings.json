@@ -1,0 +1,9 @@
+{
+    "python.defaultInterpreterPath": "/home/hagerty7/Documents/repos/hzrd/.venv/bin/python",
+    "python.terminal.activateEnvironment": true,
+    "python.venvPath": "/home/hagerty7/Documents/repos/hzrd",
+    "python.venvFolders": [".venv"],
+    "jupyter.notebookFileRoot": "${workspaceFolder}",
+    "python.envFile": "${workspaceFolder}/.env",
+    "notebook.kernelPickerType": "mru"
+}

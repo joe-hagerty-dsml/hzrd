@@ -1,0 +1,29 @@
+release_transition_thresholds:
+  # Thresholds used by the release-transition and dynamic-release-temperature
+  # builders to distinguish no-event / moderate / strong / severe regimes.
+  freezing_threshold_c: 0.0
+  wet_snow_band_lower_c: -2.0
+  wet_snow_band_upper_c: 2.0
+  rapid_warming_rate_c_per_day: 3.0
+
+  # Above-freezing margin support sigmoid.
+  above_freezing_margin_sigmoid:
+    scale: 1.0
+    center_c: 1.5
+
+  # Weights inside the unified dynamic-release temperature support.
+  dynamic_release_temperature:
+    w_transition_magnitude: 0.40
+    w_above_freezing: 0.40
+    w_freezing_exit: 0.20
+
+  # Sigmoid used by release_transition_support to squash its weighted mix.
+  release_transition_sigmoid:
+    scale: 4.0
+    center: 0.4
+
+  # Component weights inside release_transition_support.
+  release_transition_weights:
+    w_temperature_transition: 0.35
+    w_freezing_exit: 0.30
+    w_shedding_support: 0.35

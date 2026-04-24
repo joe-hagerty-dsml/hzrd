@@ -1,0 +1,28 @@
+temperature_transition_support:
+  # Freezing threshold used for above-freezing detection and margin calc.
+  freezing_threshold_c: 0.0
+
+  # Wet-snow sticking band. An "exit" from this band on the warming side
+  # is a strong shedding trigger; the cooling side is a retention event.
+  wet_snow_band:
+    lower_c: -2.0
+    upper_c: 2.0
+
+  # Daily warming threshold above which we tag rapid_warming_flag = True.
+  rapid_warming_rate_c_per_day: 3.0
+
+  # Sigmoid used to map above-freezing margin → [0,1] support magnitude.
+  transition_sigmoid:
+    scale: 1.5
+    center_c: 2.0
+
+  # Component weights for the unified temperature trigger.
+  trigger_weights:
+    w_transition_magnitude: 0.45
+    w_above_freezing_margin: 0.35
+    w_wet_band_exit: 0.20
+
+  # Warming rate clipping bounds (match SheddingClippingConfig).
+  warming_rate_clip:
+    min_c_per_day: -20.0
+    max_c_per_day: 20.0

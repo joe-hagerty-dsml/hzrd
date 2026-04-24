@@ -1,0 +1,7 @@
+freezing_thresholds:
+  freeze_threshold_c: 0.0
+  near_freeze_lower_c: -3.0
+  near_freeze_upper_c: 1.0
+  hard_freeze_c: -10.0
+  glaze_ice_optimal_min_c: -5.0
+  glaze_ice_optimal_max_c: 0.0

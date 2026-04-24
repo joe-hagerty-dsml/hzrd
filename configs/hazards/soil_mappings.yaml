@@ -1,0 +1,53 @@
+soil_mappings:
+  hydrologic_group_runoff:
+    A: 0.15
+    B: 0.30
+    C: 0.50
+    D: 0.70
+
+  hydrologic_group_infiltration:
+    A: 25.0    # mm/hr
+    B: 13.0
+    C: 6.5
+    D: 2.5
+
+  drainage_class_coefficient:
+    excessively_drained: 0.95
+    well_drained: 0.80
+    moderately_well: 0.60
+    somewhat_poorly: 0.40
+    poorly: 0.20
+    very_poorly: 0.10
+
+  texture_infiltration_factor:
+    sand: 1.0
+    loamy_sand: 0.85
+    sandy_loam: 0.70
+    loam: 0.55
+    silt_loam: 0.45
+    silt: 0.40
+    sandy_clay_loam: 0.35
+    clay_loam: 0.25
+    silty_clay_loam: 0.20
+    sandy_clay: 0.15
+    silty_clay: 0.10
+    clay: 0.08
+
+  texture_storage_factor:
+    sand: 0.35
+    loamy_sand: 0.45
+    sandy_loam: 0.55
+    loam: 0.70
+    silt_loam: 0.80
+    silt: 0.75
+    sandy_clay_loam: 0.60
+    clay_loam: 0.65
+    silty_clay_loam: 0.70
+    sandy_clay: 0.50
+    silty_clay: 0.55
+    clay: 0.45
+
+  restrictive_depth_drainage_penalty:
+    shallow: { max_depth_cm: 50, penalty: 0.7 }
+    moderate: { max_depth_cm: 100, penalty: 0.85 }
+    deep: { max_depth_cm: 300, penalty: 1.0 }

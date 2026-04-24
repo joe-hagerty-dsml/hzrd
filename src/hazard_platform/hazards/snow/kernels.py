@@ -1,0 +1,447 @@
+"""Pure-Python computation kernels for the snow accretion hazard model.
+
+All functions operate on numpy arrays. Each maps directly to a spec equation.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+# ===========================================================================
+# Section 2 -- Validation
+# ===========================================================================
+
+
+def validate_temperature(
+    t: NDArray[np.float64], t_min: float = -60.0, t_max: float = 60.0,
+) -> NDArray[np.float64]:
+    """Clip temperature to physical bounds, preserve NaN."""
+    result = t.copy().astype(np.float64)
+    valid = ~np.isnan(result)
+    result[valid] = np.clip(result[valid], t_min, t_max)
+    return result
+
+
+def validate_precipitation(
+    p: NDArray[np.float64], p_max: float = 300.0,
+) -> NDArray[np.float64]:
+    """Clip precipitation: negative->0, >p_max->capped."""
+    result = p.copy().astype(np.float64)
+    result[result < 0] = 0.0
+    return np.where(np.isnan(result), result, np.clip(result, 0.0, p_max))
+
+
+def validate_wind(
+    v: NDArray[np.float64], v_max: float = 60.0,
+) -> NDArray[np.float64]:
+    """Clip wind speed: NaN->0, negative->0, >v_max->capped."""
+    result = np.nan_to_num(v.copy().astype(np.float64), nan=0.0)
+    return np.clip(result, 0.0, v_max)
+
+
+# ===========================================================================
+# Section 3 -- Wet Snow Temperature Band
+# ===========================================================================
+
+
+def wet_snow_temp_band(
+    t_mean: NDArray[np.float64],
+    t_wet: float = 0.5,
+    sigma: float = 1.5,
+) -> NDArray[np.float64]:
+    """Compute wet-snow temperature band.
+
+    W_band(x,t) = exp(-(T_mean - T_wet)^2 / (2*sigma^2))
+
+    Args:
+        t_mean: Mean temperature (C).
+        t_wet: Center of wet-snow Gaussian band (C).
+        sigma: Width parameter.
+
+    Returns:
+        Wet-snow band score [0, 1].
+    """
+    band = np.exp(-((t_mean - t_wet) ** 2) / (2 * sigma ** 2))
+    return np.clip(band, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 4 -- Phase Partition
+# ===========================================================================
+
+
+def snow_phase_fraction(
+    t_mean: NDArray[np.float64],
+    rain_thresh: float = 2.0,
+    snow_thresh: float = -2.0,
+) -> NDArray[np.float64]:
+    """Compute snow fraction via linear ramp.
+
+    f_snow = 1 at snow_thresh, 0 at rain_thresh, linear between.
+
+    Args:
+        t_mean: Mean temperature (C).
+        rain_thresh: All-rain threshold (C).
+        snow_thresh: All-snow threshold (C).
+
+    Returns:
+        Snow fraction [0, 1].
+    """
+    total_range = rain_thresh - snow_thresh
+    if total_range < 1e-10:
+        return np.where(t_mean <= snow_thresh, 1.0, 0.0)
+    rain_frac = np.clip((t_mean - snow_thresh) / total_range, 0.0, 1.0)
+    return 1.0 - rain_frac
+
+
+def liquid_equivalent(
+    precip: NDArray[np.float64],
+    snow_fraction: NDArray[np.float64],
+    swr: float = 0.1,
+) -> NDArray[np.float64]:
+    """Compute liquid-equivalent precipitation.
+
+    P_liq = P * (1 - snow_fraction) + P * snow_fraction * swr
+
+    Args:
+        precip: Total precipitation (mm).
+        snow_fraction: Snow fraction [0, 1].
+        swr: Snow-to-water equivalent ratio.
+
+    Returns:
+        Liquid equivalent (mm, non-negative).
+    """
+    rain_frac = 1.0 - snow_fraction
+    return np.maximum(precip * rain_frac + precip * snow_fraction * swr, 0.0)
+
+
+# ===========================================================================
+# Section 5 -- Wet Snow Precipitation
+# ===========================================================================
+
+
+def wet_snow_precipitation(
+    precip: NDArray[np.float64],
+    snow_fraction: NDArray[np.float64],
+    wet_band: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Compute wet snow precipitation.
+
+    P_ws(x,t) = P * snow_fraction * wet_band
+
+    Args:
+        precip: Total precipitation (mm).
+        snow_fraction: Snow fraction [0, 1].
+        wet_band: Wet-snow band score [0, 1].
+
+    Returns:
+        Wet snow precipitation (mm, non-negative).
+    """
+    return np.maximum(precip * snow_fraction * wet_band, 0.0)
+
+
+# ===========================================================================
+# Section 6 -- Sticking Efficiency
+# ===========================================================================
+
+
+def sticking_efficiency(
+    wet_band: NDArray[np.float64],
+    rh: NDArray[np.float64],
+    wind: NDArray[np.float64],
+    rh_threshold: float = 70.0,
+    wind_optimal: float = 4.0,
+    wind_max: float = 20.0,
+) -> NDArray[np.float64]:
+    """Compute snow sticking efficiency.
+
+    eta_stick = wet_band * rh_score * wind_bell
+
+    Args:
+        wet_band: Wet-snow band score [0, 1].
+        rh: Relative humidity (%).
+        wind: Wind speed (m/s).
+        rh_threshold: Minimum RH for significant sticking.
+        wind_optimal: Optimal wind speed for accretion (m/s).
+        wind_max: Max wind for normalization (m/s).
+
+    Returns:
+        Sticking efficiency [0, 1].
+    """
+    rh_score = np.clip((rh - rh_threshold) / (100.0 - rh_threshold + 1e-10), 0.0, 1.0)
+
+    wind_norm = wind / (wind_max + 1e-10)
+    opt_norm = wind_optimal / (wind_max + 1e-10)
+    wind_bell = np.exp(-2.0 * (wind_norm - opt_norm) ** 2)
+    wind_bell = np.clip(wind_bell, 0.0, 1.0)
+
+    return np.clip(wet_band * rh_score * wind_bell, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 7 -- Wetness Retention
+# ===========================================================================
+
+
+def wetness_retention(
+    rh: NDArray[np.float64],
+    wet_band: NDArray[np.float64],
+    rh_threshold: float = 70.0,
+) -> NDArray[np.float64]:
+    """Compute wetness retention.
+
+    W_ret = rh_score * wet_band
+
+    Args:
+        rh: Relative humidity (%).
+        wet_band: Wet-snow band score [0, 1].
+        rh_threshold: Minimum RH for significant retention.
+
+    Returns:
+        Wetness retention [0, 1].
+    """
+    rh_score = np.clip((rh - rh_threshold) / (100.0 - rh_threshold + 1e-10), 0.0, 1.0)
+    return np.clip(rh_score * wet_band, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 8 -- Snow Density Proxy
+# ===========================================================================
+
+
+def snow_density_factor(
+    t_mean: NDArray[np.float64],
+    rh: NDArray[np.float64],
+    t_ref: float = 0.0,
+    t_sigma: float = 5.0,
+) -> NDArray[np.float64]:
+    """Compute snow density proxy factor.
+
+    rho_factor = Gaussian(T_mean, T_ref, t_sigma) * rh_factor
+
+    High-density (wet, heavy) snow is most likely near 0 C with high RH.
+
+    Args:
+        t_mean: Mean temperature (C).
+        rh: Relative humidity (%).
+        t_ref: Reference temperature for density peak (C).
+        t_sigma: Gaussian width for temperature sensitivity.
+
+    Returns:
+        Normalized snow density factor [0, 1].
+    """
+    temp_factor = np.exp(-((t_mean - t_ref) ** 2) / (2 * t_sigma ** 2))
+    rh_factor = np.clip(rh / 100.0, 0.0, 1.0)
+    raw = temp_factor * rh_factor
+    return np.clip(raw, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 9 -- Snow Accretion Baseline
+# ===========================================================================
+
+
+def snow_baseline(
+    p_ws_norm: NDArray[np.float64],
+    sticking: NDArray[np.float64],
+    retention: NDArray[np.float64],
+    density_n: NDArray[np.float64],
+    w1: float = 0.35,
+    w2: float = 0.30,
+    w3: float = 0.20,
+    w4: float = 0.15,
+) -> NDArray[np.float64]:
+    """Compute snow accretion baseline favorability (additive form).
+
+    S_base = w1*P_ws_norm + w2*sticking + w3*retention + w4*density_n
+
+    Args:
+        p_ws_norm: Normalized wet snow precipitation [0, 1].
+        sticking: Sticking efficiency [0, 1].
+        retention: Wetness retention [0, 1].
+        density_n: Normalized snow density factor [0, 1].
+        w1-w4: Component weights.
+
+    Returns:
+        Snow accretion baseline [0, 1].
+    """
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    total = w1 + w2 + w3 + w4
+    result = (
+        w1 * safe(p_ws_norm) + w2 * safe(sticking)
+        + w3 * safe(retention) + w4 * safe(density_n)
+    ) / max(total, 1e-10)
+    return np.clip(result, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 10 -- Temporal Operators
+# ===========================================================================
+
+
+def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling sum (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.sum(valid)
+    return result
+
+
+def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling mean (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.mean(valid)
+    return result
+
+
+def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling max (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.max(valid)
+    return result
+
+
+def rolling_exceedance_count(
+    x: NDArray[np.float64], window: int, threshold: float,
+) -> NDArray[np.float64]:
+    """Rolling count of values exceeding threshold."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = float(np.sum(valid > threshold))
+    return result
+
+
+# ===========================================================================
+# Section 11 -- Climatology and Anomaly
+# ===========================================================================
+
+
+def monthly_climatology(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    clim: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim[m] = float(np.mean(values[mask])) if np.any(mask) else 0.0
+    return clim
+
+
+def monthly_climatology_std(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    clim_std: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim_std[m] = float(np.std(values[mask])) if np.sum(mask) > 1 else 1.0
+    return clim_std
+
+
+def anomaly(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    clim_mean: dict[int, float],
+) -> NDArray[np.float64]:
+    result = np.full_like(values, np.nan)
+    for i in range(len(values)):
+        if not np.isnan(values[i]):
+            result[i] = values[i] - clim_mean.get(months[i], 0.0)
+    return result
+
+
+def normalized_anomaly(
+    a: NDArray[np.float64], months: NDArray[np.int32],
+    clim_std: dict[int, float],
+) -> NDArray[np.float64]:
+    result = np.full_like(a, np.nan)
+    for i in range(len(a)):
+        if not np.isnan(a[i]):
+            result[i] = a[i] / max(clim_std.get(months[i], 1.0), 1e-6)
+    return result
+
+
+def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    result = np.full_like(values, np.nan)
+    valid_mask = ~np.isnan(values)
+    valid = values[valid_mask]
+    if len(valid) == 0:
+        return result
+    sorted_vals = np.sort(valid)
+    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
+    result[valid_mask] = ranks
+    return result
+
+
+# ===========================================================================
+# Section 12 -- Chronic Snow Functional
+# ===========================================================================
+
+
+def chronic_snow_functional(
+    s_base: NDArray[np.float64], kappa: float = 1.5,
+) -> NDArray[np.float64]:
+    """D_snow(x,t) = cumsum(S_base^kappa)."""
+    powered = np.power(np.maximum(s_base, 0.0), kappa)
+    return np.nancumsum(powered)
+
+
+# ===========================================================================
+# Section 13 -- Hazard Index
+# ===========================================================================
+
+
+def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
+    z_clipped = np.clip(z, -500, 500)
+    return 1.0 / (1.0 + np.exp(-z_clipped))
+
+
+def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    valid = x[~np.isnan(x)]
+    if len(valid) == 0:
+        return np.full_like(x, np.nan)
+    x_min, x_max = np.min(valid), np.max(valid)
+    denom = x_max - x_min
+    if denom < 1e-10:
+        return np.where(np.isnan(x), np.nan, 0.5)
+    return (x - x_min) / denom
+
+
+def snow_hazard_index(
+    pws_n: NDArray[np.float64],
+    stick_n: NDArray[np.float64],
+    ret_n: NDArray[np.float64],
+    cum_n: NDArray[np.float64],
+    chronic_n: NDArray[np.float64],
+    anom_n: NDArray[np.float64],
+    d1: float = 0.25, d2: float = 0.15, d3: float = 0.15,
+    d4: float = 0.20, d5: float = 0.10, d6: float = 0.15,
+    scale: float = 6.0, center: float = 0.5,
+) -> NDArray[np.float64]:
+    """H(x,t) = sigma(scale * (z - center)) with 6 components."""
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    z = (
+        d1 * safe(pws_n) + d2 * safe(stick_n) + d3 * safe(ret_n)
+        + d4 * safe(cum_n) + d5 * safe(chronic_n) + d6 * safe(anom_n)
+    )
+    return sigmoid(scale * (z - center))

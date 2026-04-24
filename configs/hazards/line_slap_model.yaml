@@ -1,0 +1,77 @@
+line_slap_model:
+  model_version: "1.0.0"
+  config_version: "1.0.0"
+
+  trigger_refinement:
+    sigmoid_scale: 1.0
+    sigmoid_center: 0.5
+    floor_threshold: 0.0
+    apply_sigmoid: false
+
+  # Default: pass-through of the 5G line-slap favorability baseline.
+  baseline:
+    recompute: false
+    a1_recent_release: 0.20
+    a2_release_transition: 0.20
+    a3_asymmetric_loading: 0.20
+    a4_dynamic_excitation: 0.20
+    a5_rebound_opportunity: 0.20
+    sigmoid_scale: 5.0
+    sigmoid_center: 0.5
+
+  probability:
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  intensity:
+    # How the combined ice+snow state becomes [0,1]:
+    #   "min_max"    — global min/max across the input window
+    #   "saturation" — (ice + snow) / load_saturation clipped to [0,1]
+    load_normalization: "min_max"
+    load_saturation: 1.5
+    ice_weight: 0.5
+    snow_weight: 0.5
+
+  temporal:
+    rolling_windows_days: [1, 3, 7, 30]
+    exceedance_threshold: 0.3
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    min_obs_for_std: 2
+
+  smoothing:
+    enabled: false
+    smooth_probability: true
+    smooth_intensity: true
+    smooth_hazard_index: false
+    self_weight: 0.5
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    b1_probability: 0.30
+    b2_intensity: 0.25
+    b3_cumulative: 0.20
+    b4_chronic: 0.10
+    b5_anomaly: 0.15
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  forecast:
+    load_decay_per_day: 0.10
+    ensemble_exceedance_thresholds: [0.25, 0.50, 0.75]
+
+  normalization:
+    method: "min_max"
+    outlier_percentile_low: 1.0
+    outlier_percentile_high: 99.0
+
+  clipping:
+    probability_min: 0.0
+    probability_max: 1.0
+    intensity_min: 0.0
+    intensity_max: 1.0
+    index_min: 0.0
+    index_max: 1.0
