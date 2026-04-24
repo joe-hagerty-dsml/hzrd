@@ -1,0 +1,12 @@
+temperature_thresholds:
+  # Hot day thresholds (NOAA conventions)
+  hot_day_threshold_c: 32.2        # 90°F
+  extreme_hot_threshold_c: 37.8    # 100°F
+
+  # Cold/freeze thresholds
+  freeze_threshold_c: 0.0          # 32°F
+  hard_freeze_threshold_c: -6.7    # 20°F
+
+  # Degree-day base temperatures (ASHRAE convention)
+  base_heat_c: 18.3                # 65°F
+  base_cool_c: 18.3                # 65°F

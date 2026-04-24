@@ -1,0 +1,110 @@
+"""Configuration for the ice accretion hazard model."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class ValidationConfig(BaseModel):
+    """Input data quality bounds."""
+
+    temp_min_c: float = Field(default=-60.0)
+    temp_max_c: float = Field(default=60.0)
+    precip_max_mm: float = Field(default=300.0, gt=0)
+    wind_max_mps: float = Field(default=60.0, gt=0)
+
+
+class FreezingOpportunityConfig(BaseModel):
+    """Freezing opportunity parameters (Section 3)."""
+
+    t0_c: float = Field(default=0.0, description="Center of near-freeze Gaussian")
+    sigma_c: float = Field(default=2.5, gt=0, description="Width of near-freeze Gaussian")
+    cross_boost: float = Field(default=0.2, ge=0, description="Boost when Tmin < 0")
+    straddle_boost: float = Field(default=0.15, ge=0, description="Boost when diurnal straddles 0")
+
+
+class PhasePartitionConfig(BaseModel):
+    """Liquid-equivalent phase partition parameters (Section 5)."""
+
+    rain_threshold_c: float = Field(default=2.0)
+    snow_threshold_c: float = Field(default=-2.0)
+    freezing_rain_min_c: float = Field(default=-3.0)
+    freezing_rain_max_c: float = Field(default=1.0)
+    snow_water_ratio: float = Field(default=0.1, gt=0, le=1.0)
+
+
+class WetnessRetentionConfig(BaseModel):
+    """Wetness retention parameters (Section 6)."""
+
+    rh_threshold_pct: float = Field(default=70.0, ge=0, le=100)
+    temp_sigma_c: float = Field(default=3.0, gt=0)
+
+
+class IcingEfficiencyConfig(BaseModel):
+    """Icing efficiency parameters (Section 7)."""
+
+    optimal_temp_c: float = Field(default=-1.0)
+    temp_sigma_c: float = Field(default=2.0, gt=0)
+    rh_threshold_pct: float = Field(default=70.0, ge=0, le=100)
+    wind_optimal_mps: float = Field(default=5.0, ge=0)
+    wind_max_mps: float = Field(default=20.0, gt=0)
+
+
+class BaselineConfig(BaseModel):
+    """Icing baseline favorability weights (Section 8)."""
+
+    w_precip: float = Field(default=0.40, ge=0, le=1.0)
+    w_retention: float = Field(default=0.25, ge=0, le=1.0)
+    w_efficiency: float = Field(default=0.35, ge=0, le=1.0)
+
+
+class TemporalConfig(BaseModel):
+    """Temporal operator parameters (Section 9)."""
+
+    rolling_windows_days: list[int] = Field(
+        default_factory=lambda: [3, 7, 30, 90],
+    )
+    exceedance_threshold: float = Field(default=0.3, ge=0, le=1.0)
+
+
+class ClimatologyConfig(BaseModel):
+    """Climatology parameters (Section 10)."""
+
+    percentiles: list[int] = Field(
+        default_factory=lambda: [50, 75, 90, 95, 99],
+    )
+
+
+class ChronicConfig(BaseModel):
+    """Chronic icing functional parameters (Section 12)."""
+
+    kappa: float = Field(default=1.5, gt=0)
+
+
+class HazardIndexConfig(BaseModel):
+    """Hazard index component weights (Section 13)."""
+
+    d1_precip: float = Field(default=0.25, description="Near-freezing precip weight")
+    d2_retention: float = Field(default=0.15, description="Wetness retention weight")
+    d3_efficiency: float = Field(default=0.20, description="Icing efficiency weight")
+    d4_cumulative: float = Field(default=0.15, description="Cumulative exposure weight")
+    d5_chronic: float = Field(default=0.10, description="Chronic functional weight")
+    d6_anomaly: float = Field(default=0.15, description="Anomaly weight")
+    sigmoid_scale: float = Field(default=6.0, gt=0)
+    sigmoid_center: float = Field(default=0.5)
+
+
+class IceHazardModelConfig(BaseModel):
+    """Complete ice accretion hazard model configuration."""
+
+    model_version: str = "1.0.0"
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    freezing: FreezingOpportunityConfig = Field(default_factory=FreezingOpportunityConfig)
+    phase: PhasePartitionConfig = Field(default_factory=PhasePartitionConfig)
+    wetness: WetnessRetentionConfig = Field(default_factory=WetnessRetentionConfig)
+    efficiency: IcingEfficiencyConfig = Field(default_factory=IcingEfficiencyConfig)
+    baseline: BaselineConfig = Field(default_factory=BaselineConfig)
+    temporal: TemporalConfig = Field(default_factory=TemporalConfig)
+    climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
+    chronic: ChronicConfig = Field(default_factory=ChronicConfig)
+    hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)

@@ -1,0 +1,378 @@
+"""Pure-Python computation kernels for the thermal stress hazard model.
+
+All functions operate on numpy arrays. Each maps directly to a spec equation.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+# ===========================================================================
+# Section 2 — Validation
+# ===========================================================================
+
+
+def validate_temperature(
+    t: NDArray[np.float64], t_min: float = -60.0, t_max: float = 60.0,
+) -> NDArray[np.float64]:
+    """Clip temperature to physical bounds, preserve NaN."""
+    result = t.copy().astype(np.float64)
+    valid = ~np.isnan(result)
+    result[valid] = np.clip(result[valid], t_min, t_max)
+    return result
+
+
+def validate_radiation(
+    r: NDArray[np.float64], r_max: float = 500.0,
+) -> NDArray[np.float64]:
+    """Clip radiation: negative->0, >r_max->capped."""
+    result = np.clip(np.nan_to_num(r, nan=0.0), 0.0, r_max)
+    return result
+
+
+# ===========================================================================
+# Section 3 — Core Derived Quantities
+# ===========================================================================
+
+
+def mean_temperature(
+    t_min: NDArray[np.float64], t_max: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """T_mean(x,t) = 0.5 * (T_min + T_max)."""
+    return 0.5 * (t_min + t_max)
+
+
+def diurnal_range(
+    t_min: NDArray[np.float64], t_max: NDArray[np.float64],
+    clip_max: float = 40.0,
+) -> NDArray[np.float64]:
+    """DeltaT(x,t) = T_max - T_min, clipped nonnegative."""
+    return np.clip(t_max - t_min, 0.0, clip_max)
+
+
+# ===========================================================================
+# Section 4 — Heating / Cooling Degree Support
+# ===========================================================================
+
+
+def heating_degree_days(
+    t_mean: NDArray[np.float64], base_c: float = 18.3,
+) -> NDArray[np.float64]:
+    """HDD(x,t) = max(0, T_base_heat - T_mean)."""
+    return np.maximum(base_c - t_mean, 0.0)
+
+
+def cooling_degree_days(
+    t_mean: NDArray[np.float64], base_c: float = 18.3,
+) -> NDArray[np.float64]:
+    """CDD(x,t) = max(0, T_mean - T_base_cool)."""
+    return np.maximum(t_mean - base_c, 0.0)
+
+
+# ===========================================================================
+# Section 5 — Hot / Cold Threshold States
+# ===========================================================================
+
+
+def hot_day_indicator(
+    t_max: NDArray[np.float64], threshold_c: float = 32.2,
+) -> NDArray[np.bool_]:
+    """I_hot(x,t) = 1[T_max > T_hot_threshold]."""
+    return t_max > threshold_c
+
+
+def freeze_indicator(
+    t_min: NDArray[np.float64], threshold_c: float = 0.0,
+) -> NDArray[np.bool_]:
+    """I_freeze(x,t) = 1[T_min < T_freeze_threshold]."""
+    return t_min < threshold_c
+
+
+def extreme_hot_indicator(
+    t_max: NDArray[np.float64], threshold_c: float = 37.8,
+) -> NDArray[np.bool_]:
+    """I_extreme_hot(x,t) = 1[T_max > T_extreme_hot]."""
+    return t_max > threshold_c
+
+
+def hard_freeze_indicator(
+    t_min: NDArray[np.float64], threshold_c: float = -6.7,
+) -> NDArray[np.bool_]:
+    """I_hard_freeze(x,t) = 1[T_min < T_hard_freeze]."""
+    return t_min < threshold_c
+
+
+# ===========================================================================
+# Section 6 — Solar Thermal Loading
+# ===========================================================================
+
+
+def solar_thermal_loading(
+    radiation: NDArray[np.float64],
+    t_mean: NDArray[np.float64],
+    vpd: NDArray[np.float64],
+    w_rad: float = 0.50,
+    w_temp: float = 0.35,
+    w_vpd: float = 0.15,
+) -> NDArray[np.float64]:
+    """Q_solar(x,t) = w_rad*Rad_n + w_temp*T_n + w_vpd*VPD_n.
+
+    All components are min-max normalized before weighting.
+    Bounded [0, 1].
+    """
+    total = w_rad + w_temp + w_vpd
+    q = (
+        w_rad * _safe_normalize(radiation)
+        + w_temp * _safe_normalize(t_mean)
+        + w_vpd * _safe_normalize(vpd)
+    )
+    if total > 0:
+        q = q / total
+    return np.clip(q, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 7 — Thermal Cycle Support
+# ===========================================================================
+
+
+def freeze_thaw_cycle(
+    t_min: NDArray[np.float64], t_max: NDArray[np.float64],
+    threshold_c: float = 0.0,
+) -> NDArray[np.bool_]:
+    """Freeze-thaw cycle: Tmin < threshold AND Tmax > threshold."""
+    return (t_min < threshold_c) & (t_max > threshold_c)
+
+
+def chronic_cycle_functional(
+    delta_t: NDArray[np.float64], kappa: float = 1.3,
+) -> NDArray[np.float64]:
+    """C_cycle_cum(x,t) = cumsum(DeltaT^kappa)."""
+    powered = np.power(np.maximum(delta_t, 0.0), kappa)
+    return np.nancumsum(powered)
+
+
+# ===========================================================================
+# Section 8 — Baseline Thermal Favorability
+# ===========================================================================
+
+
+def thermal_baseline_favorability(
+    t_mean_n: NDArray[np.float64],
+    delta_t_n: NDArray[np.float64],
+    q_solar_n: NDArray[np.float64],
+    cdd_n: NDArray[np.float64],
+    hdd_n: NDArray[np.float64],
+    b1: float = 0.25, b2: float = 0.20, b3: float = 0.20,
+    b4: float = 0.20, b5: float = 0.15,
+) -> NDArray[np.float64]:
+    """T_base = b1*T_n + b2*DT_n + b3*Q_n + b4*CDD_n + b5*HDD_n.
+
+    All inputs should be pre-normalized [0,1].
+    """
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    return (
+        b1 * safe(t_mean_n)
+        + b2 * safe(delta_t_n)
+        + b3 * safe(q_solar_n)
+        + b4 * safe(cdd_n)
+        + b5 * safe(hdd_n)
+    )
+
+
+# ===========================================================================
+# Section 9 — Temporal Operators
+# ===========================================================================
+
+
+def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling sum over window (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.sum(valid)
+    return result
+
+
+def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling mean over window (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.mean(valid)
+    return result
+
+
+def rolling_count_true(
+    indicator: NDArray[np.bool_], window: int,
+) -> NDArray[np.float64]:
+    """Rolling count of True values over window."""
+    n = len(indicator)
+    result = np.full(n, np.nan)
+    ind_int = indicator.astype(np.float64)
+    for i in range(window - 1, n):
+        result[i] = np.sum(ind_int[i - window + 1: i + 1])
+    return result
+
+
+# ===========================================================================
+# Section 10 — Climatology and Anomaly
+# ===========================================================================
+
+
+def monthly_climatology(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    """Monthly mean climatology."""
+    clim: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim[m] = float(np.mean(values[mask])) if np.any(mask) else 0.0
+    return clim
+
+
+def monthly_climatology_std(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    """Monthly std climatology."""
+    clim_std: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim_std[m] = float(np.std(values[mask])) if np.sum(mask) > 1 else 1.0
+    return clim_std
+
+
+def anomaly(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    clim_mean: dict[int, float],
+) -> NDArray[np.float64]:
+    """T_anom = T_mean - mu_clim(month)."""
+    result = np.full_like(values, np.nan)
+    for i in range(len(values)):
+        if not np.isnan(values[i]):
+            result[i] = values[i] - clim_mean.get(months[i], 0.0)
+    return result
+
+
+def normalized_anomaly(
+    a: NDArray[np.float64], months: NDArray[np.int32],
+    clim_std: dict[int, float],
+) -> NDArray[np.float64]:
+    """Z-score anomaly."""
+    result = np.full_like(a, np.nan)
+    for i in range(len(a)):
+        if not np.isnan(a[i]):
+            sigma = max(clim_std.get(months[i], 1.0), 1e-6)
+            result[i] = a[i] / sigma
+    return result
+
+
+def empirical_percentile_rank(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Empirical percentile rank (0-100)."""
+    result = np.full_like(values, np.nan)
+    valid_mask = ~np.isnan(values)
+    valid = values[valid_mask]
+    if len(valid) == 0:
+        return result
+    sorted_vals = np.sort(valid)
+    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
+    result[valid_mask] = ranks
+    return result
+
+
+# ===========================================================================
+# Section 12 — Chronic Thermal Fatigue
+# ===========================================================================
+
+
+def chronic_baseline_functional(
+    t_base: NDArray[np.float64], kappa: float = 1.5,
+) -> NDArray[np.float64]:
+    """D_thermal(x,t) = cumsum(T_base^kappa)."""
+    powered = np.power(np.maximum(t_base, 0.0), kappa)
+    return np.nancumsum(powered)
+
+
+# ===========================================================================
+# Section 13 — Hazard Index
+# ===========================================================================
+
+
+def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Logistic sigmoid."""
+    z_clipped = np.clip(z, -500, 500)
+    return 1.0 / (1.0 + np.exp(-z_clipped))
+
+
+def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Min-max normalize to [0,1]."""
+    valid = x[~np.isnan(x)]
+    if len(valid) == 0:
+        return np.full_like(x, np.nan)
+    x_min, x_max = np.min(valid), np.max(valid)
+    denom = x_max - x_min
+    if denom < 1e-10:
+        return np.where(np.isnan(x), np.nan, 0.5)
+    return (x - x_min) / denom
+
+
+def thermal_hazard_index(
+    tmean_n: NDArray[np.float64],
+    diurnal_n: NDArray[np.float64],
+    solar_n: NDArray[np.float64],
+    hot_n: NDArray[np.float64],
+    freeze_n: NDArray[np.float64],
+    cumulative_n: NDArray[np.float64],
+    chronic_n: NDArray[np.float64],
+    anomaly_n: NDArray[np.float64],
+    c1: float = 0.15, c2: float = 0.10, c3: float = 0.10,
+    c4: float = 0.15, c5: float = 0.15, c6: float = 0.15,
+    c7: float = 0.10, c8: float = 0.10,
+    scale: float = 6.0, center: float = 0.5,
+) -> NDArray[np.float64]:
+    """H(x,t) = sigma(scale * (z - center)).
+
+    z = sum(ci * Xi) for 8 components.
+    """
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    z = (
+        c1 * safe(tmean_n)
+        + c2 * safe(diurnal_n)
+        + c3 * safe(solar_n)
+        + c4 * safe(hot_n)
+        + c5 * safe(freeze_n)
+        + c6 * safe(cumulative_n)
+        + c7 * safe(chronic_n)
+        + c8 * safe(anomaly_n)
+    )
+    return sigmoid(scale * (z - center))
+
+
+# ===========================================================================
+# Shared Utilities
+# ===========================================================================
+
+
+def _safe_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Min-max normalize, handling edge cases."""
+    valid = x[~np.isnan(x)]
+    if len(valid) == 0:
+        return np.full_like(x, 0.0)
+    x_min, x_max = np.min(valid), np.max(valid)
+    denom = x_max - x_min
+    if denom < 1e-10:
+        return np.where(np.isnan(x), np.nan, 0.5)
+    return np.clip((x - x_min) / denom, 0.0, 1.0)

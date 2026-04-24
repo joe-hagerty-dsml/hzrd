@@ -1,0 +1,27 @@
+chemistry_mappings:
+  chloride_exposure_regime:
+    low: [0.0, 10.0]
+    moderate: [10.0, 30.0]
+    high: [30.0, 60.0]
+    severe: [60.0, 200.0]
+
+  sulfur_exposure_regime:
+    low: [0.0, 5.0]
+    moderate: [5.0, 15.0]
+    high: [15.0, 40.0]
+    severe: [40.0, 100.0]
+
+  corrosivity_category:
+    C1: [0.0, 0.1]
+    C2: [0.1, 0.25]
+    C3: [0.25, 0.45]
+    C4: [0.45, 0.65]
+    C5: [0.65, 0.85]
+    CX: [0.85, 1.0]
+
+  tow_class:
+    tau1: [0.0, 0.1]
+    tau2: [0.1, 0.25]
+    tau3: [0.25, 0.5]
+    tau4: [0.5, 0.75]
+    tau5: [0.75, 1.0]

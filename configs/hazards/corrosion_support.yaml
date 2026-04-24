@@ -1,0 +1,79 @@
+corrosion_support:
+  units:
+    chloride_deposition: "mg/m2/day"
+    chloride_concentration: "mg/L"
+    sulfur_deposition: "mg/m2/day"
+    humidity: "percent"
+    specific_humidity: "g/kg"
+    precipitation: "mm"
+    temperature: "celsius"
+    radiation: "W/m2"
+    distance: "km"
+    time_of_wetness: "fraction"
+    loading_index: "dimensionless"
+
+  mock:
+    seed: 200
+    chloride_dry_range_mg_m2_day: [0.5, 50.0]
+    chloride_wet_range_mg_m2_day: [0.2, 30.0]
+    chloride_concentration_range_mg_l: [0.1, 15.0]
+    sulfur_dry_range_mg_m2_day: [0.1, 20.0]
+    sulfur_nitrogen_wet_range_mg_m2_day: [0.05, 10.0]
+    humidity_range_pct: [30.0, 100.0]
+    min_humidity_range_pct: [20.0, 85.0]
+    max_humidity_range_pct: [50.0, 100.0]
+    specific_humidity_range_g_kg: [2.0, 18.0]
+    precip_daily_range_mm: [0.0, 80.0]
+    temp_range_c: [-15.0, 35.0]
+    temp_mean_annual_c: 10.5
+    radiation_range_wm2: [50.0, 350.0]
+    max_coast_distance_km: 60.0
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    tow_min: 0.0
+    tow_max: 1.0
+    chloride_loading_min: 0.0
+    chloride_loading_max: 200.0
+    sulfur_loading_min: 0.0
+    sulfur_loading_max: 100.0
+    marine_chloride_min: 0.0
+    marine_chloride_max: 500.0
+    wet_dry_cycle_min: 0
+    wet_dry_cycle_max: 365
+    corrosion_baseline_min: 0.0
+    corrosion_baseline_max: 1.0
+    marine_exposure_min: 0.0
+    marine_exposure_max: 1.0
+    salt_spray_min: 0.0
+    salt_spray_max: 1.0
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6
+
+  wetness:
+    humidity_wet_threshold_pct: 80.0
+    humidity_dry_threshold_pct: 60.0
+    precipitation_wet_threshold_mm: 0.5
+    temperature_dew_offset_c: 2.0
+
+  marine:
+    lambda_decay_km: 0.15
+    salt_spray_decay_km: 0.3
+    open_water_influence_km: 5.0
+    marine_amplification_factor: 1.5
+
+  chemistry_weights:
+    chloride_dry_weight: 0.4
+    chloride_wet_weight: 0.35
+    chloride_concentration_weight: 0.25
+    sulfur_dry_weight: 0.6
+    sulfur_nitrogen_wet_weight: 0.4

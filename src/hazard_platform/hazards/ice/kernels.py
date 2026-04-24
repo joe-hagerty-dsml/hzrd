@@ -1,0 +1,443 @@
+"""Pure-Python computation kernels for the ice accretion hazard model.
+
+All functions operate on numpy arrays. Each maps directly to a spec equation.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+# ===========================================================================
+# Section 2 — Validation
+# ===========================================================================
+
+
+def validate_temperature(
+    t: NDArray[np.float64], t_min: float = -60.0, t_max: float = 60.0,
+) -> NDArray[np.float64]:
+    """Clip temperature to physical bounds, preserve NaN."""
+    result = t.copy().astype(np.float64)
+    valid = ~np.isnan(result)
+    result[valid] = np.clip(result[valid], t_min, t_max)
+    return result
+
+
+def validate_precipitation(
+    p: NDArray[np.float64], p_max: float = 300.0,
+) -> NDArray[np.float64]:
+    """Clip precipitation: negative->0, >p_max->capped."""
+    result = p.copy().astype(np.float64)
+    result[result < 0] = 0.0
+    return np.where(np.isnan(result), result, np.clip(result, 0.0, p_max))
+
+
+def validate_wind(
+    v: NDArray[np.float64], v_max: float = 60.0,
+) -> NDArray[np.float64]:
+    """Clip wind speed: negative->0, >v_max->capped."""
+    result = np.nan_to_num(v.copy().astype(np.float64), nan=0.0)
+    return np.clip(result, 0.0, v_max)
+
+
+# ===========================================================================
+# Section 3 — Freezing Opportunity
+# ===========================================================================
+
+
+def freezing_opportunity(
+    t_mean: NDArray[np.float64],
+    t_min: NDArray[np.float64],
+    t_max: NDArray[np.float64],
+    t0: float = 0.0,
+    sigma: float = 2.5,
+    cross_boost: float = 0.2,
+    straddle_boost: float = 0.15,
+) -> NDArray[np.float64]:
+    """Compute freezing opportunity.
+
+    F_opp(x,t) = exp(-(T_mean - T0)^2 / (2*sigma^2)) + boosts
+
+    Args:
+        t_mean: Mean temperature (C).
+        t_min: Min temperature (C).
+        t_max: Max temperature (C).
+        t0: Center temperature for Gaussian.
+        sigma: Width parameter.
+        cross_boost: Boost when Tmin < 0.
+        straddle_boost: Boost when diurnal range straddles 0.
+
+    Returns:
+        Freezing opportunity [0, 1].
+    """
+    f_opp = np.exp(-((t_mean - t0) ** 2) / (2 * sigma ** 2))
+
+    # Boost when actual freezing occurred
+    f_opp = f_opp + np.where(t_min < 0.0, cross_boost, 0.0)
+    # Boost when day straddles freeze point
+    f_opp = f_opp + np.where((t_min < 0.0) & (t_max > 0.0), straddle_boost, 0.0)
+
+    return np.clip(f_opp, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 4 — Near-Freezing Precipitation
+# ===========================================================================
+
+
+def near_freezing_precipitation(
+    p_liq: NDArray[np.float64],
+    f_opp: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Compute near-freezing precipitation.
+
+    P_nf(x,t) = P_liq(x,t) * F_opp(x,t)
+
+    Args:
+        p_liq: Liquid-equivalent precipitation (mm).
+        f_opp: Freezing opportunity [0, 1].
+
+    Returns:
+        Near-freezing precipitation (mm, non-negative).
+    """
+    return np.maximum(p_liq * f_opp, 0.0)
+
+
+# ===========================================================================
+# Section 5 — Liquid-Equivalent Precipitation
+# ===========================================================================
+
+
+def phase_fraction(
+    t_mean: NDArray[np.float64],
+    rain_thresh: float = 2.0,
+    snow_thresh: float = -2.0,
+) -> NDArray[np.float64]:
+    """Compute icing-relevant liquid fraction.
+
+    f_phase = linear ramp from 0 (all snow) at snow_thresh to 1 (all rain) at rain_thresh.
+
+    Args:
+        t_mean: Mean temperature (C).
+        rain_thresh: All-rain threshold (C).
+        snow_thresh: All-snow threshold (C).
+
+    Returns:
+        Rain fraction [0, 1].
+    """
+    total_range = rain_thresh - snow_thresh
+    if total_range < 1e-10:
+        return np.where(t_mean >= rain_thresh, 1.0, 0.0)
+    return np.clip((t_mean - snow_thresh) / total_range, 0.0, 1.0)
+
+
+def liquid_equivalent_precipitation(
+    precip: NDArray[np.float64],
+    rain_fraction: NDArray[np.float64],
+    snow_water_ratio: float = 0.1,
+) -> NDArray[np.float64]:
+    """Compute liquid-equivalent precipitation.
+
+    P_liq = P * rain_fraction + P * (1 - rain_fraction) * snow_water_ratio
+
+    Args:
+        precip: Total precipitation (mm).
+        rain_fraction: Rain fraction [0, 1].
+        snow_water_ratio: Snow-to-water equivalent ratio.
+
+    Returns:
+        Liquid equivalent (mm, non-negative).
+    """
+    snow_fraction = 1.0 - rain_fraction
+    return np.maximum(precip * rain_fraction + precip * snow_fraction * snow_water_ratio, 0.0)
+
+
+def freezing_rain_fraction(
+    t_mean: NDArray[np.float64],
+    rain_fraction: NDArray[np.float64],
+    fr_min: float = -3.0,
+    fr_max: float = 1.0,
+) -> NDArray[np.float64]:
+    """Compute freezing rain fraction.
+
+    Args:
+        t_mean: Mean temperature (C).
+        rain_fraction: Rain fraction [0, 1].
+        fr_min: Lower bound of freezing-rain band.
+        fr_max: Upper bound of freezing-rain band.
+
+    Returns:
+        Freezing rain fraction [0, 1].
+    """
+    mask = (t_mean >= fr_min) & (t_mean <= fr_max)
+    return np.where(mask, rain_fraction * 0.8, 0.0)
+
+
+# ===========================================================================
+# Section 6 — Wetness Retention
+# ===========================================================================
+
+
+def wetness_retention(
+    rh: NDArray[np.float64],
+    f_opp: NDArray[np.float64],
+    rh_threshold: float = 70.0,
+) -> NDArray[np.float64]:
+    """Compute wetness retention.
+
+    W_ret = g1(RH_norm) * g2(F_opp)
+
+    Args:
+        rh: Relative humidity (%).
+        f_opp: Freezing opportunity [0, 1].
+        rh_threshold: Minimum RH for significant retention.
+
+    Returns:
+        Wetness retention [0, 1].
+    """
+    rh_score = np.clip((rh - rh_threshold) / (100.0 - rh_threshold + 1e-10), 0.0, 1.0)
+    return np.clip(rh_score * f_opp, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 7 — Icing Efficiency
+# ===========================================================================
+
+
+def icing_efficiency(
+    f_opp: NDArray[np.float64],
+    rh: NDArray[np.float64],
+    wind: NDArray[np.float64],
+    rh_threshold: float = 70.0,
+    wind_optimal: float = 5.0,
+    wind_max: float = 20.0,
+) -> NDArray[np.float64]:
+    """Compute icing efficiency.
+
+    eta_ice = h1(F_opp) * h2(RH_norm) * h3(V_norm)
+
+    h3 is bell-shaped: peak at wind_optimal, drops at high wind.
+
+    Args:
+        f_opp: Freezing opportunity [0, 1].
+        rh: Relative humidity (%).
+        wind: Wind speed (m/s).
+        rh_threshold: Minimum RH.
+        wind_optimal: Optimal wind speed (m/s).
+        wind_max: Max wind for normalization.
+
+    Returns:
+        Icing efficiency [0, 1].
+    """
+    rh_score = np.clip((rh - rh_threshold) / (100.0 - rh_threshold + 1e-10), 0.0, 1.0)
+
+    wind_norm = wind / (wind_max + 1e-10)
+    opt_norm = wind_optimal / (wind_max + 1e-10)
+    wind_score = np.exp(-2.0 * (wind_norm - opt_norm) ** 2)
+    wind_score = np.clip(wind_score, 0.0, 1.0)
+
+    return np.clip(f_opp * rh_score * wind_score, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 8 — Icing Baseline Favorability
+# ===========================================================================
+
+
+def icing_baseline(
+    p_nf_norm: NDArray[np.float64],
+    w_ret: NDArray[np.float64],
+    eta: NDArray[np.float64],
+    w1: float = 0.40,
+    w2: float = 0.25,
+    w3: float = 0.35,
+) -> NDArray[np.float64]:
+    """Compute icing baseline favorability (additive form).
+
+    I_base = w1*P_nf_norm + w2*W_ret + w3*eta_ice
+
+    Args:
+        p_nf_norm: Normalized near-freezing precipitation [0, 1].
+        w_ret: Wetness retention [0, 1].
+        eta: Icing efficiency [0, 1].
+        w1-w3: Component weights.
+
+    Returns:
+        Icing baseline [0, 1].
+    """
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    total = w1 + w2 + w3
+    result = (w1 * safe(p_nf_norm) + w2 * safe(w_ret) + w3 * safe(eta)) / max(total, 1e-10)
+    return np.clip(result, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 9 — Temporal Operators
+# ===========================================================================
+
+
+def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling sum (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.sum(valid)
+    return result
+
+
+def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling mean (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.mean(valid)
+    return result
+
+
+def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling max (NaN-padded)."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = np.max(valid)
+    return result
+
+
+def rolling_exceedance_count(
+    x: NDArray[np.float64], window: int, threshold: float,
+) -> NDArray[np.float64]:
+    """Rolling count of values exceeding threshold."""
+    n = len(x)
+    result = np.full(n, np.nan)
+    for i in range(window - 1, n):
+        vals = x[i - window + 1: i + 1]
+        valid = vals[~np.isnan(vals)]
+        if len(valid) > 0:
+            result[i] = float(np.sum(valid > threshold))
+    return result
+
+
+# ===========================================================================
+# Section 10 — Climatology and Anomaly
+# ===========================================================================
+
+
+def monthly_climatology(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    clim: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim[m] = float(np.mean(values[mask])) if np.any(mask) else 0.0
+    return clim
+
+
+def monthly_climatology_std(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    clim_std: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(values)
+        clim_std[m] = float(np.std(values[mask])) if np.sum(mask) > 1 else 1.0
+    return clim_std
+
+
+def anomaly(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    clim_mean: dict[int, float],
+) -> NDArray[np.float64]:
+    result = np.full_like(values, np.nan)
+    for i in range(len(values)):
+        if not np.isnan(values[i]):
+            result[i] = values[i] - clim_mean.get(months[i], 0.0)
+    return result
+
+
+def normalized_anomaly(
+    a: NDArray[np.float64], months: NDArray[np.int32],
+    clim_std: dict[int, float],
+) -> NDArray[np.float64]:
+    result = np.full_like(a, np.nan)
+    for i in range(len(a)):
+        if not np.isnan(a[i]):
+            result[i] = a[i] / max(clim_std.get(months[i], 1.0), 1e-6)
+    return result
+
+
+def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    result = np.full_like(values, np.nan)
+    valid_mask = ~np.isnan(values)
+    valid = values[valid_mask]
+    if len(valid) == 0:
+        return result
+    sorted_vals = np.sort(valid)
+    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
+    result[valid_mask] = ranks
+    return result
+
+
+# ===========================================================================
+# Section 12 — Chronic Icing Functional
+# ===========================================================================
+
+
+def chronic_icing_functional(
+    i_base: NDArray[np.float64], kappa: float = 1.5,
+) -> NDArray[np.float64]:
+    """D_ice(x,t) = cumsum(I_base^kappa)."""
+    powered = np.power(np.maximum(i_base, 0.0), kappa)
+    return np.nancumsum(powered)
+
+
+# ===========================================================================
+# Section 13 — Hazard Index
+# ===========================================================================
+
+
+def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
+    z_clipped = np.clip(z, -500, 500)
+    return 1.0 / (1.0 + np.exp(-z_clipped))
+
+
+def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    valid = x[~np.isnan(x)]
+    if len(valid) == 0:
+        return np.full_like(x, np.nan)
+    x_min, x_max = np.min(valid), np.max(valid)
+    denom = x_max - x_min
+    if denom < 1e-10:
+        return np.where(np.isnan(x), np.nan, 0.5)
+    return (x - x_min) / denom
+
+
+def ice_hazard_index(
+    pnf_n: NDArray[np.float64],
+    wret_n: NDArray[np.float64],
+    eta_n: NDArray[np.float64],
+    cum_n: NDArray[np.float64],
+    chronic_n: NDArray[np.float64],
+    anom_n: NDArray[np.float64],
+    d1: float = 0.25, d2: float = 0.15, d3: float = 0.20,
+    d4: float = 0.15, d5: float = 0.10, d6: float = 0.15,
+    scale: float = 6.0, center: float = 0.5,
+) -> NDArray[np.float64]:
+    """H(x,t) = sigma(scale * (z - center)) with 6 components."""
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    z = (
+        d1 * safe(pnf_n) + d2 * safe(wret_n) + d3 * safe(eta_n)
+        + d4 * safe(cum_n) + d5 * safe(chronic_n) + d6 * safe(anom_n)
+    )
+    return sigmoid(scale * (z - center))

@@ -1,0 +1,15 @@
+line-length = 99
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "ANN", "D", "RUF"]
+ignore = ["ANN101", "ANN102", "D100", "D104", "D107"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["ANN", "D"]
+
+[lint.isort]
+known-first-party = ["hazard_platform"]

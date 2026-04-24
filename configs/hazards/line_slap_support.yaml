@@ -1,0 +1,50 @@
+line_slap_support:
+  # Weights applied inside the line-slap favorability baseline sigmoid.
+  # These mirror the dynamic_release_support.line_slap section, but can be
+  # overridden per-domain when the line-slap model is built downstream.
+  baseline:
+    w_recent_release: 0.20
+    w_release_transition: 0.20
+    w_asymmetric_loading: 0.20
+    w_dynamic_excitation: 0.20
+    w_rebound_opportunity: 0.20
+    sigmoid_scale: 5.0
+    sigmoid_center: 0.5
+
+  # Threshold table used to tag exposure regimes from the baseline output.
+  regimes:
+    low:
+      recent_release: 0.15
+      release_transition: 0.15
+      asymmetric_loading: 0.15
+      dynamic_excitation: 0.15
+      line_slap_baseline: 0.15
+    moderate:
+      recent_release: 0.35
+      release_transition: 0.35
+      asymmetric_loading: 0.30
+      dynamic_excitation: 0.35
+      line_slap_baseline: 0.30
+    high:
+      recent_release: 0.60
+      release_transition: 0.60
+      asymmetric_loading: 0.55
+      dynamic_excitation: 0.60
+      line_slap_baseline: 0.55
+    severe:
+      recent_release: 0.80
+      release_transition: 0.80
+      asymmetric_loading: 0.80
+      dynamic_excitation: 0.80
+      line_slap_baseline: 0.80
+
+  # Default wind weights when a downstream conductor-orientation model
+  # reprojects the crosswind_support_proxy onto span directions.
+  wind:
+    gust_factor_default: 1.4
+    excitation_wind_threshold_mps: 6.0
+    excitation_wind_saturation_mps: 25.0
+
+  # Event-baseline threshold used by the release_transition_baseline_support
+  # builder when counting "event days" per month.
+  event_threshold: 0.5

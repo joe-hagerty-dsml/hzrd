@@ -1,0 +1,71 @@
+icing_support:
+  units:
+    temperature: "celsius"
+    precipitation: "mm"
+    humidity: "percent"
+    specific_humidity: "g/kg"
+    wind_speed: "m/s"
+    wind_direction: "degrees"
+    icing_efficiency: "dimensionless"
+    liquid_equivalent: "mm"
+
+  mock:
+    seed: 400
+    temp_min_range_c: [-25.0, 20.0]
+    temp_max_range_c: [-15.0, 30.0]
+    temp_mean_annual_c: 10.5
+    temp_seasonal_amplitude_c: 13.0
+    precip_daily_range_mm: [0.0, 60.0]
+    humidity_range_pct: [30.0, 100.0]
+    min_humidity_range_pct: [20.0, 85.0]
+    max_humidity_range_pct: [50.0, 100.0]
+    specific_humidity_range_g_kg: [1.0, 15.0]
+    wind_speed_range_mps: [0.5, 25.0]
+    wind_direction_range_deg: [0.0, 360.0]
+    gust_factor_range: [1.2, 2.0]
+
+  freezing:
+    freeze_threshold_c: 0.0
+    near_freeze_lower_c: -3.0
+    near_freeze_upper_c: 1.0
+    hard_freeze_c: -10.0
+    glaze_ice_optimal_min_c: -5.0
+    glaze_ice_optimal_max_c: 0.0
+
+  precip_phase:
+    rain_threshold_c: 2.0
+    snow_threshold_c: -2.0
+    mixed_band_width_c: 4.0
+    freezing_rain_min_c: -3.0
+    freezing_rain_max_c: 1.0
+
+  efficiency:
+    optimal_temp_c: -1.0
+    temp_sigma_c: 2.0
+    rh_threshold_pct: 70.0
+    wind_optimal_mps: 5.0
+    wind_max_mps: 20.0
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    freezing_opportunity_min: 0.0
+    freezing_opportunity_max: 1.0
+    icing_efficiency_min: 0.0
+    icing_efficiency_max: 1.0
+    wetness_retention_min: 0.0
+    wetness_retention_max: 1.0
+    icing_baseline_min: 0.0
+    icing_baseline_max: 1.0
+    liquid_equivalent_min: 0.0
+    liquid_equivalent_max: 200.0
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6

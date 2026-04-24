@@ -1,0 +1,56 @@
+bronze:
+  sources:
+    terrain:
+      input_path: "${DATA_ROOT}/raw/terrain"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_terrain"
+    soils:
+      input_path: "${DATA_ROOT}/raw/soils"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_soils"
+    landcover:
+      input_path: "${DATA_ROOT}/raw/landcover"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_landcover"
+    coast:
+      input_path: "${DATA_ROOT}/raw/coast"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_coast"
+    marine:
+      input_path: "${DATA_ROOT}/raw/marine"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_marine"
+    temperature:
+      input_path: "${DATA_ROOT}/raw/temperature"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_temperature"
+    precipitation:
+      input_path: "${DATA_ROOT}/raw/precipitation"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_precipitation"
+    humidity:
+      input_path: "${DATA_ROOT}/raw/humidity"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_humidity"
+    chemistry:
+      input_path: "${DATA_ROOT}/raw/chemistry"
+      file_format: "parquet"
+      partition_by: ["ingestion_date"]
+      write_mode: "append"
+      schema_name: "bronze_chemistry"

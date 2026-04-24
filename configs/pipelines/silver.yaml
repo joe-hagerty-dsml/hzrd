@@ -1,0 +1,57 @@
+silver:
+  sources:
+    terrain:
+      bronze_table: "bronze.terrain"
+      h3_resolution: 9
+      temporal_strategy: "snapshot"
+      interpolation_method: "bilinear"
+      unit_conversions: {}
+    soils:
+      bronze_table: "bronze.soils"
+      h3_resolution: 9
+      temporal_strategy: "snapshot"
+      interpolation_method: "nearest"
+      unit_conversions: {}
+    landcover:
+      bronze_table: "bronze.landcover"
+      h3_resolution: 9
+      temporal_strategy: "snapshot"
+      interpolation_method: "nearest"
+      unit_conversions: {}
+    coast:
+      bronze_table: "bronze.coast"
+      h3_resolution: 9
+      temporal_strategy: "snapshot"
+      interpolation_method: "bilinear"
+      unit_conversions:
+        distance_to_coast_m: "km_to_m"
+    marine:
+      bronze_table: "bronze.marine"
+      h3_resolution: 9
+      temporal_strategy: "time_series"
+      interpolation_method: "bilinear"
+      unit_conversions: {}
+    temperature:
+      bronze_table: "bronze.temperature"
+      h3_resolution: 9
+      temporal_strategy: "time_series"
+      interpolation_method: "bilinear"
+      unit_conversions: {}
+    precipitation:
+      bronze_table: "bronze.precipitation"
+      h3_resolution: 9
+      temporal_strategy: "time_series"
+      interpolation_method: "bilinear"
+      unit_conversions: {}
+    humidity:
+      bronze_table: "bronze.humidity"
+      h3_resolution: 9
+      temporal_strategy: "time_series"
+      interpolation_method: "bilinear"
+      unit_conversions: {}
+    chemistry:
+      bronze_table: "bronze.chemistry"
+      h3_resolution: 9
+      temporal_strategy: "time_series"
+      interpolation_method: "nearest"
+      unit_conversions: {}

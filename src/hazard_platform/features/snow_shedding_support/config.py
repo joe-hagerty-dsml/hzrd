@@ -1,0 +1,254 @@
+"""Configuration models for snow shedding support precursor data.
+
+All physics coefficients, thresholds, and bounds are config-driven so the
+downstream Snow Shedding Support Model can tune behavior without code changes.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Units
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingUnitsConfig(BaseModel):
+    """Unit conventions for shedding support tables."""
+
+    temperature: str = "celsius"
+    precipitation: str = "mm"
+    humidity: str = "percent"
+    wind_speed: str = "m/s"
+    wind_direction: str = "degrees"
+    radiation: str = "W/m2"
+    warming_rate: str = "C/day"
+    snow_load: str = "kg/m2"
+    trigger: str = "dimensionless"
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Antecedent snow state (consumed from snow hazard output or mocked)
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class AntecedentSnowConfig(BaseModel):
+    """Antecedent snow accretion state parameters.
+
+    When the wet snow hazard model has not yet produced outputs for the
+    target domain, this config drives mocked generation of antecedent
+    radial snow state / load / persistence.
+    """
+
+    load_min_kg_m2: float = 0.0
+    load_max_kg_m2: float = 40.0
+    persistence_max_days: int = 14
+    baseline_persistence_decay: float = Field(
+        default=0.10, ge=0.0, le=1.0,
+        description="Daily exponential decay applied when no new snow arrives",
+    )
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Temperature transition support
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class TemperatureTransitionConfig(BaseModel):
+    """Temperature transition support configuration."""
+
+    freezing_threshold_c: float = 0.0
+    wet_snow_band_lower_c: float = -2.0
+    wet_snow_band_upper_c: float = 2.0
+    rapid_warming_rate_c_per_day: float = Field(
+        default=3.0, gt=0.0,
+        description="dT/dt threshold above which warming is tagged rapid",
+    )
+    # Sigmoid scaling for transition magnitude → [0,1] support
+    transition_sigmoid_scale: float = 1.5
+    transition_sigmoid_center_c: float = 2.0
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Radiation / surface warming support
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class RadiationReleaseConfig(BaseModel):
+    """Radiation-driven surface warming support configuration."""
+
+    release_threshold_wm2: float = Field(default=150.0, gt=0.0)
+    saturation_wm2: float = Field(default=450.0, gt=0.0)
+    temperature_gate_c: float = Field(
+        default=-2.0,
+        description="Below this temperature, radiation contributes little to release",
+    )
+    temperature_gate_sigma_c: float = 3.0
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Wind dislodgement support
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class WindReleaseConfig(BaseModel):
+    """Wind-driven dislodgement support configuration."""
+
+    release_threshold_mps: float = Field(default=6.0, gt=0.0)
+    saturation_mps: float = Field(default=25.0, gt=0.0)
+    gust_factor_default: float = Field(default=1.4, ge=1.0)
+    shear_sensitivity: float = Field(
+        default=1.0, gt=0.0,
+        description="Exponent applied to normalized wind forcing",
+    )
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Humidity / retention-loss support
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class RetentionLossConfig(BaseModel):
+    """Retention-loss support configuration."""
+
+    humidity_ref_pct: float = 75.0
+    humidity_sigma_pct: float = 10.0
+    # weights must sum to ~1 for readability; applied via safe normalization
+    w_temperature: float = 0.40
+    w_radiation: float = 0.30
+    w_humidity: float = 0.30
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Load instability support
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class LoadInstabilityConfig(BaseModel):
+    """Load instability support configuration."""
+
+    critical_load_kg_m2: float = Field(
+        default=15.0, gt=0.0,
+        description="Load above which stability decreases markedly",
+    )
+    saturation_load_kg_m2: float = Field(default=35.0, gt=0.0)
+    persistence_weight: float = Field(default=0.30, ge=0.0, le=1.0)
+    state_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    load_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Shedding baseline
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingBaselineConfig(BaseModel):
+    """Shedding favorability baseline weights (5 components)."""
+
+    w_temperature_trigger: float = 0.25
+    w_radiation_trigger: float = 0.20
+    w_wind_trigger: float = 0.20
+    w_load_instability: float = 0.20
+    w_retention_loss: float = 0.15
+    # Smoothing sigmoid applied after weighted sum
+    sigmoid_scale: float = Field(default=5.0, gt=0.0)
+    sigmoid_center: float = 0.5
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Climatology
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingClimatologyConfig(BaseModel):
+    """Climatology parameters."""
+
+    percentiles: list[int] = Field(default_factory=lambda: [10, 25, 50, 75, 90, 95, 99])
+    seasons: dict[str, list[int]] = Field(default_factory=lambda: {
+        "winter": [12, 1, 2], "spring": [3, 4, 5],
+        "summer": [6, 7, 8], "fall": [9, 10, 11],
+    })
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Clipping
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingClippingConfig(BaseModel):
+    """Clipping bounds for derived quantities."""
+
+    trigger_min: float = 0.0
+    trigger_max: float = 1.0
+    load_min_kg_m2: float = 0.0
+    load_max_kg_m2: float = 100.0
+    warming_rate_min_c_per_day: float = -20.0
+    warming_rate_max_c_per_day: float = 20.0
+    baseline_min: float = 0.0
+    baseline_max: float = 1.0
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Mock data
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingMockConfig(BaseModel):
+    """Mock data generation parameters.
+
+    Seed offsets are staggered from snow_support to avoid correlation
+    between shedding and snow mock fields generated in the same run.
+    """
+
+    seed: int = Field(default=700, ge=0)
+    # Antecedent snow state
+    load_range_kg_m2: tuple[float, float] = (0.0, 40.0)
+    persistence_range_days: tuple[int, int] = (0, 14)
+    antecedent_snow_probability: float = Field(default=0.45, ge=0.0, le=1.0)
+    # Temperature / radiation / wind / humidity (used when a forcing not supplied)
+    temperature_mean_annual_c: float = 10.5
+    temperature_seasonal_amplitude_c: float = 13.0
+    temperature_min_range_c: tuple[float, float] = (-25.0, 20.0)
+    temperature_max_range_c: tuple[float, float] = (-15.0, 30.0)
+    radiation_range_wm2: tuple[float, float] = (20.0, 450.0)
+    wind_range_mps: tuple[float, float] = (0.5, 25.0)
+    humidity_range_pct: tuple[float, float] = (30.0, 100.0)
+    gust_factor_range: tuple[float, float] = (1.2, 2.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Forecast
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingForecastConfig(BaseModel):
+    """Forecast interface parameters."""
+
+    horizons_hours: list[int] = Field(default_factory=lambda: [6, 12, 24, 48, 72, 120, 168])
+    issue_frequency_hours: int = Field(default=6, ge=1)
+    sample_fraction: float = Field(default=0.02, gt=0.0, le=1.0)
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# Top-level shedding support config
+# ───────────────────────────────────────────────────────────────────────────
+
+
+class SheddingSupportConfig(BaseModel):
+    """Aggregate configuration for the full shedding support framework."""
+
+    units: SheddingUnitsConfig = Field(default_factory=SheddingUnitsConfig)
+    antecedent: AntecedentSnowConfig = Field(default_factory=AntecedentSnowConfig)
+    temperature_transition: TemperatureTransitionConfig = Field(
+        default_factory=TemperatureTransitionConfig,
+    )
+    radiation: RadiationReleaseConfig = Field(default_factory=RadiationReleaseConfig)
+    wind: WindReleaseConfig = Field(default_factory=WindReleaseConfig)
+    retention: RetentionLossConfig = Field(default_factory=RetentionLossConfig)
+    load_instability: LoadInstabilityConfig = Field(default_factory=LoadInstabilityConfig)
+    baseline: SheddingBaselineConfig = Field(default_factory=SheddingBaselineConfig)
+    climatology: SheddingClimatologyConfig = Field(default_factory=SheddingClimatologyConfig)
+    clipping: SheddingClippingConfig = Field(default_factory=SheddingClippingConfig)
+    mock: SheddingMockConfig = Field(default_factory=SheddingMockConfig)
+    forecast: SheddingForecastConfig = Field(default_factory=SheddingForecastConfig)

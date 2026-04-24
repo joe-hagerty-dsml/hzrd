@@ -1,0 +1,100 @@
+dynamic_release_support:
+  units:
+    temperature: "celsius"
+    humidity: "percent"
+    wind_speed: "m/s"
+    wind_direction: "degrees"
+    radiation: "W/m2"
+    support: "dimensionless"
+
+  antecedent:
+    ice_max_baseline: 1.0
+    snow_max_baseline: 1.0
+    shedding_probability_threshold: 0.3
+    recent_window_days: 3
+
+  wind_excitation:
+    variability_window_days: 7
+    excitation_wind_threshold_mps: 6.0
+    excitation_wind_saturation_mps: 25.0
+    gust_factor_default: 1.4
+    w_speed: 0.50
+    w_gust: 0.25
+    w_variability: 0.25
+
+  crosswind:
+    variability_weight: 0.60
+    speed_weight: 0.40
+    min_speed_mps: 2.0
+
+  release_transition:
+    w_temperature_transition: 0.35
+    w_freezing_exit: 0.30
+    w_shedding_support: 0.35
+    sigmoid_scale: 4.0
+    sigmoid_center: 0.4
+
+  dynamic_release_temperature:
+    w_transition_magnitude: 0.40
+    w_above_freezing: 0.40
+    w_freezing_exit: 0.20
+
+  recent_release:
+    window_days: 3
+    intensity_weight: 0.6
+    state_change_weight: 0.4
+
+  asymmetric_loading:
+    w_mixed_presence: 0.40
+    w_heterogeneity: 0.30
+    w_release_transition: 0.30
+    state_floor: 0.05
+
+  dynamic_excitation:
+    threshold_mps: 5.0
+    saturation_mps: 25.0
+    w_speed: 0.50
+    w_gust: 0.25
+    w_variability: 0.25
+
+  rebound:
+    w_recent_release: 0.40
+    w_dynamic_excitation: 0.35
+    w_asymmetric_loading: 0.25
+
+  line_slap:
+    w_recent_release: 0.20
+    w_release_transition: 0.20
+    w_asymmetric_loading: 0.20
+    w_dynamic_excitation: 0.20
+    w_rebound_opportunity: 0.20
+    sigmoid_scale: 5.0
+    sigmoid_center: 0.5
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    support_min: 0.0
+    support_max: 1.0
+    variability_min: 0.0
+    variability_max: 1.0
+    baseline_min: 0.0
+    baseline_max: 1.0
+
+  mock:
+    seed: 900
+    ice_hazard_probability: 0.30
+    snow_hazard_probability: 0.40
+    shedding_probability_mean: 0.25
+    shedding_intensity_mean: 0.15
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6
+    sample_fraction: 0.02

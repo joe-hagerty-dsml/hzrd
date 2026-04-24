@@ -1,0 +1,10 @@
+thermal_cycle_support:
+  # Diurnal range bounds
+  diurnal_range_clip_min_c: 0.0
+  diurnal_range_clip_max_c: 40.0
+
+  # Freeze-thaw cycling threshold
+  freeze_thaw_threshold_c: 0.0
+
+  # Thermal cycling windows for rolling computations
+  rolling_windows_days: [7, 30, 90, 365]

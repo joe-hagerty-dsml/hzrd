@@ -1,0 +1,48 @@
+release_thresholds:
+  # Regimes used by ri_shedding_threshold_support and downstream classifiers.
+  # Each regime lists the per-trigger bounds used to tag a cell-day as being
+  # in that regime when ALL trigger supports exceed their corresponding bound.
+  regimes:
+    low:
+      temperature_trigger: 0.15
+      radiation_trigger: 0.15
+      wind_trigger: 0.15
+      shedding_baseline: 0.15
+    moderate:
+      temperature_trigger: 0.35
+      radiation_trigger: 0.30
+      wind_trigger: 0.35
+      shedding_baseline: 0.30
+    high:
+      temperature_trigger: 0.60
+      radiation_trigger: 0.55
+      wind_trigger: 0.60
+      shedding_baseline: 0.55
+    severe:
+      temperature_trigger: 0.80
+      radiation_trigger: 0.80
+      wind_trigger: 0.80
+      shedding_baseline: 0.80
+
+  # Radiation-release triggers. Sigmoid-gated by temperature so radiation
+  # alone cannot fire a release below temperature_gate_c.
+  radiation:
+    release_threshold_wm2: 150.0
+    saturation_wm2: 450.0
+    temperature_gate_c: -2.0
+    temperature_gate_sigma_c: 3.0
+
+  # Wind-release triggers. Wind is amplified by a cell-level gust_factor
+  # before comparison to release_threshold_mps.
+  wind:
+    release_threshold_mps: 6.0
+    saturation_mps: 25.0
+    gust_factor_default: 1.4
+    shear_sensitivity: 1.0
+
+  # Load-instability triggers. Below critical_load_kg_m2 a soft baseline
+  # contribution still applies; above it, the main component kicks in.
+  load_instability:
+    critical_load_kg_m2: 15.0
+    saturation_load_kg_m2: 35.0
+    persistence_max_days: 14

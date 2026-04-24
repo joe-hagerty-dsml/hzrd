@@ -1,0 +1,7 @@
+catalog:
+  backend: "local"
+  root_path: "./output/delta"
+  layers:
+    bronze: "bronze"
+    silver: "silver"
+    gold: "gold"

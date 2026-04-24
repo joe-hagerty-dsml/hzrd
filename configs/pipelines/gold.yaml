@@ -1,0 +1,52 @@
+gold:
+  tables:
+    source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.soils"
+        - "silver.landcover"
+        - "silver.coast"
+        - "silver.marine"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Unified source-support table joining all environmental features per H3 cell"
+    wind_source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.roughness"
+        - "silver.coastal_exposure"
+        - "silver.gust_factor"
+        - "silver.wind_climatology"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Wind-specific source-support table with roughness, coastal, and gust features"
+    corrosion_source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.coast"
+        - "silver.chemistry"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Corrosion source-support with chemistry, marine, and wetness features"
+    soil_source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.soils"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Soil source-support with soil properties and hydrologic features"
+    thermal_source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.landcover"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Thermal source-support with terrain and vegetation features"
+    ice_source_support:
+      source_tables:
+        - "silver.terrain"
+        - "silver.coast"
+        - "silver.landcover"
+      join_keys: ["h3_index_res9"]
+      partition_by: ["h3_res7"]
+      description: "Ice source-support with terrain, coastal, and canopy features"

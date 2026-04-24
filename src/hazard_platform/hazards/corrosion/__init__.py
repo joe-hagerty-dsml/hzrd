@@ -1,0 +1,1 @@
+"""Atmospheric corrosion hazard model."""

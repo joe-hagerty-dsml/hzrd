@@ -1,0 +1,97 @@
+shedding_support:
+  units:
+    temperature: "celsius"
+    precipitation: "mm"
+    humidity: "percent"
+    wind_speed: "m/s"
+    wind_direction: "degrees"
+    radiation: "W/m2"
+    warming_rate: "C/day"
+    snow_load: "kg/m2"
+    trigger: "dimensionless"
+
+  antecedent:
+    load_min_kg_m2: 0.0
+    load_max_kg_m2: 40.0
+    persistence_max_days: 14
+    baseline_persistence_decay: 0.10
+
+  temperature_transition:
+    freezing_threshold_c: 0.0
+    wet_snow_band_lower_c: -2.0
+    wet_snow_band_upper_c: 2.0
+    rapid_warming_rate_c_per_day: 3.0
+    transition_sigmoid_scale: 1.5
+    transition_sigmoid_center_c: 2.0
+
+  radiation:
+    release_threshold_wm2: 150.0
+    saturation_wm2: 450.0
+    temperature_gate_c: -2.0
+    temperature_gate_sigma_c: 3.0
+
+  wind:
+    release_threshold_mps: 6.0
+    saturation_mps: 25.0
+    gust_factor_default: 1.4
+    shear_sensitivity: 1.0
+
+  retention:
+    humidity_ref_pct: 75.0
+    humidity_sigma_pct: 10.0
+    w_temperature: 0.40
+    w_radiation: 0.30
+    w_humidity: 0.30
+
+  load_instability:
+    critical_load_kg_m2: 15.0
+    saturation_load_kg_m2: 35.0
+    persistence_weight: 0.30
+    state_weight: 0.35
+    load_weight: 0.35
+
+  baseline:
+    w_temperature_trigger: 0.25
+    w_radiation_trigger: 0.20
+    w_wind_trigger: 0.20
+    w_load_instability: 0.20
+    w_retention_loss: 0.15
+    sigmoid_scale: 5.0
+    sigmoid_center: 0.5
+
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    seasons:
+      winter: [12, 1, 2]
+      spring: [3, 4, 5]
+      summer: [6, 7, 8]
+      fall: [9, 10, 11]
+
+  clipping:
+    trigger_min: 0.0
+    trigger_max: 1.0
+    load_min_kg_m2: 0.0
+    load_max_kg_m2: 100.0
+    warming_rate_min_c_per_day: -20.0
+    warming_rate_max_c_per_day: 20.0
+    baseline_min: 0.0
+    baseline_max: 1.0
+
+  mock:
+    seed: 700
+    load_range_kg_m2: [0.0, 40.0]
+    persistence_range_days: [0, 14]
+    antecedent_snow_probability: 0.45
+    temperature_mean_annual_c: 10.5
+    temperature_seasonal_amplitude_c: 13.0
+    temperature_min_range_c: [-25.0, 20.0]
+    temperature_max_range_c: [-15.0, 30.0]
+    radiation_range_wm2: [20.0, 450.0]
+    wind_range_mps: [0.5, 25.0]
+    humidity_range_pct: [30.0, 100.0]
+    gust_factor_range: [1.2, 2.0]
+
+  forecast:
+    horizons_hours: [6, 12, 24, 48, 72, 120, 168]
+    issue_frequency_hours: 6
+    sample_fraction: 0.02

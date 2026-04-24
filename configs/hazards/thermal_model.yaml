@@ -1,0 +1,59 @@
+thermal_model:
+  model_version: "1.0.0"
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    radiation_max_wm2: 500.0
+    precip_max_mm: 500.0
+
+  degree_day:
+    base_heat_c: 18.3
+    base_cool_c: 18.3
+
+  threshold:
+    hot_day_c: 32.2
+    extreme_hot_c: 37.8
+    freeze_c: 0.0
+    hard_freeze_c: -6.7
+
+  solar:
+    w_rad: 0.50
+    w_temp: 0.35
+    w_vpd: 0.15
+
+  thermal_cycle:
+    kappa: 1.3
+    freeze_thaw_threshold_c: 0.0
+
+  baseline:
+    b1_tmean: 0.25
+    b2_diurnal: 0.20
+    b3_solar: 0.20
+    b4_cdd: 0.20
+    b5_hdd: 0.15
+
+  temporal:
+    rolling_windows_days: [7, 30, 90, 365]
+
+  climatology:
+    percentiles: [50, 75, 90, 95, 99]
+
+  chronic:
+    kappa_baseline: 1.5
+    kappa_cycle: 1.3
+
+  hazard_index:
+    c1_tmean: 0.15
+    c2_diurnal: 0.10
+    c3_solar: 0.10
+    c4_hot: 0.15
+    c5_freeze: 0.15
+    c6_cumulative: 0.15
+    c7_chronic: 0.10
+    c8_anomaly: 0.10
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  outlier_percentile_low: 1.0
+  outlier_percentile_high: 99.0

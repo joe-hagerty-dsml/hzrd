@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html>
+<head>
+    
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
+    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    
+            <meta name="viewport" content="width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                #map_5a889cfe1d126c6d0970605fe06245ca {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            </style>
+
+            <style>html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            </style>
+
+            <style>#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            </style>
+
+            <script>
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            </script>
+
+        
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/3.5.5/d3.min.js"></script>
+</head>
+<body>
+    
+    
+            <div class="folium-map" id="map_5a889cfe1d126c6d0970605fe06245ca" ></div>
+        
+</body>
+<script>
+    
+    
+            var map_5a889cfe1d126c6d0970605fe06245ca = L.map(
+                "map_5a889cfe1d126c6d0970605fe06245ca",
+                {
+                    center: [41.6, -71.5],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  "zoom": 10,
+  "zoomControl": true,
+  "preferCanvas": false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_68f2b4cb6014aa1bf28e6c149e68c2c5 = L.tileLayer(
+                "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+                {
+  "minZoom": 0,
+  "maxZoom": 20,
+  "maxNativeZoom": 20,
+  "noWrap": false,
+  "attribution": "\u0026copy; \u003ca href=\"https://www.openstreetmap.org/copyright\"\u003eOpenStreetMap\u003c/a\u003e contributors \u0026copy; \u003ca href=\"https://carto.com/attributions\"\u003eCARTO\u003c/a\u003e",
+  "subdomains": "abcd",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+        
+    
+            tile_layer_68f2b4cb6014aa1bf28e6c149e68c2c5.addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+            var polygon_6f4a8cac38e249d79c5fc5399539a31c = L.polygon(
+                [[41.76150749502613, -71.4599121886269], [41.71736024404715, -71.56731800013054], [41.63019348939884, -71.56840372724369], [41.58718768131193, -71.4624831976055], [41.63117538227366, -71.35529401159327], [41.71832810356809, -71.3538087951121]],
+                {"bubblingMouseEvents": true, "color": "#ffffffff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#ffffffff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_f9dfec962a30077aa9e5264deb3505c1 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_28c9501d2bdd87127c00db3b47f4bb19 = $(`<div id="html_28c9501d2bdd87127c00db3b47f4bb19" style="width: 100.0%; height: 100.0%;">852a3307fffffff<br>hazard_index: 0.5628</div>`)[0];
+                popup_f9dfec962a30077aa9e5264deb3505c1.setContent(html_28c9501d2bdd87127c00db3b47f4bb19);
+            
+        
+
+        polygon_6f4a8cac38e249d79c5fc5399539a31c.bindPopup(popup_f9dfec962a30077aa9e5264deb3505c1)
+        ;
+
+        
+    
+    
+            var polygon_79c782b5d09bc4cb681470db3d8bbd72 = L.polygon(
+                [[41.76034849207711, -71.67364761302252], [41.71599676858706, -71.78087743816829], [41.62881759517157, -71.78156345800502], [41.58600222573582, -71.67541941497457], [41.63019348939884, -71.56840372724369], [41.71736024404715, -71.56731800013054]],
+                {"bubblingMouseEvents": true, "color": "#b8e3c1ff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#b8e3c1ff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_ee62480beb9cc81ced07c8e6cffc0595 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_db5ff893aaee0322256acb00b315edef = $(`<div id="html_db5ff893aaee0322256acb00b315edef" style="width: 100.0%; height: 100.0%;">852a330ffffffff<br>hazard_index: 0.5882</div>`)[0];
+                popup_ee62480beb9cc81ced07c8e6cffc0595.setContent(html_db5ff893aaee0322256acb00b315edef);
+            
+        
+
+        polygon_79c782b5d09bc4cb681470db3d8bbd72.bindPopup(popup_ee62480beb9cc81ced07c8e6cffc0595)
+        ;
+
+        
+    
+    
+            var polygon_4b6e3098254b271224100ce852f1d8f8 = L.polygon(
+                [[41.50016383417192, -71.4637615036193], [41.4561323008735, -71.57056303227509], [41.3692383852759, -71.5716366554236], [41.32638955505723, -71.46630385255476], [41.37026208581715, -71.3597164895778], [41.45714211424108, -71.35824782790112]],
+                {"bubblingMouseEvents": true, "color": "#a5dbb7ff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#a5dbb7ff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_590eff5647e6d2df8f28fa00d5ab603c = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_735e7d0337c045eafd18dde0d0250235 = $(`<div id="html_735e7d0337c045eafd18dde0d0250235" style="width: 100.0%; height: 100.0%;">852a3323fffffff<br>hazard_index: 0.5939</div>`)[0];
+                popup_590eff5647e6d2df8f28fa00d5ab603c.setContent(html_735e7d0337c045eafd18dde0d0250235);
+            
+        
+
+        polygon_4b6e3098254b271224100ce852f1d8f8.bindPopup(popup_590eff5647e6d2df8f28fa00d5ab603c)
+        ;
+
+        
+    
+    
+            var polygon_85faf22c699ad0b13793a766c76cec0c = L.polygon(
+                [[41.498965221036414, -71.67630035437975], [41.454731697897174, -71.78292782009554], [41.36782549231971, -71.78360619093678], [41.325164764270085, -71.6780524023276], [41.3692383852759, -71.5716366554236], [41.4561323008735, -71.57056303227509]],
+                {"bubblingMouseEvents": true, "color": "#1e2f87ff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#1e2f87ff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_2b06b4d43ccc0c0f670cd8df55ac5ed9 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_865f7b072636864edcb595a6469b4bb7 = $(`<div id="html_865f7b072636864edcb595a6469b4bb7" style="width: 100.0%; height: 100.0%;">852a332bfffffff<br>hazard_index: 0.6520</div>`)[0];
+                popup_2b06b4d43ccc0c0f670cd8df55ac5ed9.setContent(html_865f7b072636864edcb595a6469b4bb7);
+            
+        
+
+        polygon_85faf22c699ad0b13793a766c76cec0c.bindPopup(popup_2b06b4d43ccc0c0f670cd8df55ac5ed9)
+        ;
+
+        
+    
+    
+            var polygon_48995f4a27d9ab3f6f41c6c13cdc47c2 = L.polygon(
+                [[41.63117538227366, -71.35529401159327], [41.58718768131193, -71.4624831976055], [41.50016383417192, -71.4637615036193], [41.45714211424108, -71.35824782790112], [41.50097099545977, -71.2512752585401], [41.58798008019803, -71.24959981811473]],
+                {"bubblingMouseEvents": true, "color": "#bbe5c5ff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#bbe5c5ff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_ddf1c7022f2d399c7943dc4a0107a350 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_789e505e745fc8271d486d73fedeb43c = $(`<div id="html_789e505e745fc8271d486d73fedeb43c" style="width: 100.0%; height: 100.0%;">852a3333fffffff<br>hazard_index: 0.5869</div>`)[0];
+                popup_ddf1c7022f2d399c7943dc4a0107a350.setContent(html_789e505e745fc8271d486d73fedeb43c);
+            
+        
+
+        polygon_48995f4a27d9ab3f6f41c6c13cdc47c2.bindPopup(popup_ddf1c7022f2d399c7943dc4a0107a350)
+        ;
+
+        
+    
+    
+            var polygon_075808a1c4cbc1ae3e37284a0c9a157f = L.polygon(
+                [[41.63019348939884, -71.56840372724369], [41.58600222573582, -71.67541941497457], [41.498965221036414, -71.67630035437975], [41.4561323008735, -71.57056303227509], [41.50016383417192, -71.4637615036193], [41.58718768131193, -71.4624831976055]],
+                {"bubblingMouseEvents": true, "color": "#dbf1e0ff", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#dbf1e0ff", "fillOpacity": 0.7, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 0.5}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+        var popup_7532cf7a43efad18f820d33f9e04faf0 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_0e094e656cfd91dd3fdc38980782e232 = $(`<div id="html_0e094e656cfd91dd3fdc38980782e232" style="width: 100.0%; height: 100.0%;">852a333bfffffff<br>hazard_index: 0.5757</div>`)[0];
+                popup_7532cf7a43efad18f820d33f9e04faf0.setContent(html_0e094e656cfd91dd3fdc38980782e232);
+            
+        
+
+        polygon_075808a1c4cbc1ae3e37284a0c9a157f.bindPopup(popup_7532cf7a43efad18f820d33f9e04faf0)
+        ;
+
+        
+    
+    
+    var color_map_9b6674f17e2d6afdf98b00cfaaab299a = {};
+
+    
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.color = d3.scale.threshold()
+              .domain([0.562812, 0.5629907094188377, 0.5631694188376754, 0.563348128256513, 0.5635268376753507, 0.5637055470941884, 0.563884256513026, 0.5640629659318637, 0.5642416753507014, 0.564420384769539, 0.5645990941883767, 0.5647778036072144, 0.5649565130260521, 0.5651352224448898, 0.5653139318637275, 0.5654926412825652, 0.5656713507014027, 0.5658500601202404, 0.5660287695390781, 0.5662074789579158, 0.5663861883767535, 0.5665648977955912, 0.5667436072144288, 0.5669223166332665, 0.5671010260521042, 0.5672797354709419, 0.5674584448897796, 0.5676371543086172, 0.5678158637274549, 0.5679945731462925, 0.5681732825651302, 0.5683519919839679, 0.5685307014028056, 0.5687094108216433, 0.568888120240481, 0.5690668296593187, 0.5692455390781563, 0.569424248496994, 0.5696029579158316, 0.5697816673346693, 0.569960376753507, 0.5701390861723447, 0.5703177955911823, 0.57049650501002, 0.5706752144288577, 0.5708539238476954, 0.5710326332665331, 0.5712113426853708, 0.5713900521042083, 0.571568761523046, 0.5717474709418837, 0.5719261803607214, 0.5721048897795591, 0.5722835991983968, 0.5724623086172345, 0.5726410180360721, 0.5728197274549098, 0.5729984368737475, 0.5731771462925852, 0.5733558557114228, 0.5735345651302605, 0.5737132745490982, 0.5738919839679358, 0.5740706933867735, 0.5742494028056112, 0.5744281122244489, 0.5746068216432866, 0.5747855310621243, 0.574964240480962, 0.5751429498997995, 0.5753216593186372, 0.5755003687374749, 0.5756790781563126, 0.5758577875751503, 0.576036496993988, 0.5762152064128256, 0.5763939158316633, 0.576572625250501, 0.5767513346693387, 0.5769300440881764, 0.577108753507014, 0.5772874629258516, 0.5774661723446893, 0.577644881763527, 0.5778235911823647, 0.5780023006012024, 0.5781810100200401, 0.5783597194388778, 0.5785384288577154, 0.5787171382765531, 0.5788958476953907, 0.5790745571142284, 0.5792532665330661, 0.5794319759519038, 0.5796106853707415, 0.5797893947895791, 0.5799681042084168, 0.5801468136272545, 0.5803255230460922, 0.5805042324649299, 0.5806829418837676, 0.5808616513026053, 0.5810403607214428, 0.5812190701402805, 0.5813977795591182, 0.5815764889779559, 0.5817551983967936, 0.5819339078156313, 0.5821126172344689, 0.5822913266533066, 0.5824700360721443, 0.582648745490982, 0.5828274549098196, 0.5830061643286573, 0.583184873747495, 0.5833635831663326, 0.5835422925851703, 0.583721002004008, 0.5838997114228457, 0.5840784208416834, 0.5842571302605211, 0.5844358396793587, 0.5846145490981964, 0.584793258517034, 0.5849719679358717, 0.5851506773547094, 0.5853293867735471, 0.5855080961923848, 0.5856868056112224, 0.5858655150300601, 0.5860442244488978, 0.5862229338677355, 0.5864016432865732, 0.5865803527054108, 0.5867590621242484, 0.5869377715430861, 0.5871164809619238, 0.5872951903807615, 0.5874738997995992, 0.5876526092184369, 0.5878313186372746, 0.5880100280561122, 0.5881887374749499, 0.5883674468937876, 0.5885461563126252, 0.5887248657314629, 0.5889035751503006, 0.5890822845691382, 0.5892609939879759, 0.5894397034068136, 0.5896184128256513, 0.589797122244489, 0.5899758316633267, 0.5901545410821644, 0.5903332505010019, 0.5905119599198396, 0.5906906693386773, 0.590869378757515, 0.5910480881763527, 0.5912267975951904, 0.591405507014028, 0.5915842164328657, 0.5917629258517034, 0.5919416352705411, 0.5921203446893788, 0.5922990541082164, 0.5924777635270541, 0.5926564729458917, 0.5928351823647294, 0.5930138917835671, 0.5931926012024048, 0.5933713106212425, 0.5935500200400802, 0.5937287294589179, 0.5939074388777555, 0.5940861482965931, 0.5942648577154308, 0.5944435671342685, 0.5946222765531062, 0.5948009859719439, 0.5949796953907815, 0.5951584048096192, 0.5953371142284569, 0.5955158236472946, 0.5956945330661323, 0.59587324248497, 0.5960519519038077, 0.5962306613226452, 0.5964093707414829, 0.5965880801603206, 0.5967667895791583, 0.596945498997996, 0.5971242084168337, 0.5973029178356714, 0.597481627254509, 0.5976603366733467, 0.5978390460921844, 0.598017755511022, 0.5981964649298597, 0.5983751743486974, 0.598553883767535, 0.5987325931863727, 0.5989113026052104, 0.5990900120240481, 0.5992687214428858, 0.5994474308617235, 0.5996261402805612, 0.5998048496993988, 0.5999835591182364, 0.6001622685370741, 0.6003409779559118, 0.6005196873747495, 0.6006983967935872, 0.6008771062124248, 0.6010558156312625, 0.6012345250501002, 0.6014132344689379, 0.6015919438877756, 0.6017706533066132, 0.6019493627254509, 0.6021280721442885, 0.6023067815631262, 0.6024854909819639, 0.6026642004008016, 0.6028429098196393, 0.603021619238477, 0.6032003286573147, 0.6033790380761523, 0.60355774749499, 0.6037364569138276, 0.6039151663326653, 0.604093875751503, 0.6042725851703407, 0.6044512945891783, 0.604630004008016, 0.6048087134268537, 0.6049874228456914, 0.6051661322645291, 0.6053448416833668, 0.6055235511022043, 0.605702260521042, 0.6058809699398797, 0.6060596793587174, 0.6062383887775551, 0.6064170981963928, 0.6065958076152305, 0.6067745170340682, 0.6069532264529058, 0.6071319358717435, 0.6073106452905812, 0.6074893547094188, 0.6076680641282565, 0.6078467735470942, 0.6080254829659318, 0.6082041923847695, 0.6083829018036072, 0.6085616112224449, 0.6087403206412826, 0.6089190300601203, 0.609097739478958, 0.6092764488977955, 0.6094551583166332, 0.6096338677354709, 0.6098125771543086, 0.6099912865731463, 0.610169995991984, 0.6103487054108216, 0.6105274148296593, 0.610706124248497, 0.6108848336673347, 0.6110635430861724, 0.6112422525050101, 0.6114209619238477, 0.6115996713426853, 0.611778380761523, 0.6119570901803607, 0.6121357995991984, 0.6123145090180361, 0.6124932184368738, 0.6126719278557115, 0.6128506372745491, 0.6130293466933868, 0.6132080561122244, 0.6133867655310621, 0.6135654749498998, 0.6137441843687375, 0.6139228937875751, 0.6141016032064128, 0.6142803126252505, 0.6144590220440882, 0.6146377314629259, 0.6148164408817636, 0.6149951503006013, 0.6151738597194388, 0.6153525691382765, 0.6155312785571142, 0.6157099879759519, 0.6158886973947896, 0.6160674068136273, 0.616246116232465, 0.6164248256513026, 0.6166035350701403, 0.616782244488978, 0.6169609539078156, 0.6171396633266533, 0.617318372745491, 0.6174970821643286, 0.6176757915831663, 0.617854501002004, 0.6180332104208417, 0.6182119198396794, 0.6183906292585171, 0.6185693386773548, 0.6187480480961924, 0.61892675751503, 0.6191054669338677, 0.6192841763527054, 0.6194628857715431, 0.6196415951903808, 0.6198203046092184, 0.6199990140280561, 0.6201777234468938, 0.6203564328657315, 0.6205351422845692, 0.6207138517034068, 0.6208925611222444, 0.6210712705410821, 0.6212499799599198, 0.6214286893787575, 0.6216073987975952, 0.6217861082164329, 0.6219648176352706, 0.6221435270541082, 0.6223222364729459, 0.6225009458917836, 0.6226796553106212, 0.6228583647294589, 0.6230370741482966, 0.6232157835671343, 0.6233944929859719, 0.6235732024048096, 0.6237519118236473, 0.623930621242485, 0.6241093306613227, 0.6242880400801604, 0.6244667494989979, 0.6246454589178356, 0.6248241683366733, 0.625002877755511, 0.6251815871743487, 0.6253602965931864, 0.6255390060120241, 0.6257177154308617, 0.6258964248496994, 0.6260751342685371, 0.6262538436873748, 0.6264325531062125, 0.6266112625250501, 0.6267899719438877, 0.6269686813627254, 0.6271473907815631, 0.6273261002004008, 0.6275048096192385, 0.6276835190380762, 0.6278622284569139, 0.6280409378757515, 0.6282196472945891, 0.6283983567134268, 0.6285770661322645, 0.6287557755511022, 0.6289344849699399, 0.6291131943887776, 0.6292919038076152, 0.6294706132264529, 0.6296493226452906, 0.6298280320641283, 0.630006741482966, 0.6301854509018037, 0.6303641603206414, 0.6305428697394789, 0.6307215791583166, 0.6309002885771543, 0.631078997995992, 0.6312577074148297, 0.6314364168336674, 0.631615126252505, 0.6317938356713427, 0.6319725450901803, 0.632151254509018, 0.6323299639278557, 0.6325086733466934, 0.632687382765531, 0.6328660921843687, 0.6330448016032064, 0.6332235110220441, 0.6334022204408818, 0.6335809298597195, 0.6337596392785572, 0.6339383486973948, 0.6341170581162324, 0.6342957675350701, 0.6344744769539078, 0.6346531863727455, 0.6348318957915832, 0.6350106052104209, 0.6351893146292585, 0.6353680240480962, 0.6355467334669339, 0.6357254428857716, 0.6359041523046092, 0.6360828617234469, 0.6362615711422845, 0.6364402805611222, 0.6366189899799599, 0.6367976993987976, 0.6369764088176353, 0.637155118236473, 0.6373338276553107, 0.6375125370741483, 0.637691246492986, 0.6378699559118236, 0.6380486653306613, 0.638227374749499, 0.6384060841683367, 0.6385847935871743, 0.638763503006012, 0.6389422124248497, 0.6391209218436874, 0.6392996312625251, 0.6394783406813628, 0.6396570501002004, 0.639835759519038, 0.6400144689378757, 0.6401931783567134, 0.6403718877755511, 0.6405505971943888, 0.6407293066132265, 0.6409080160320642, 0.6410867254509018, 0.6412654348697395, 0.6414441442885772, 0.6416228537074149, 0.6418015631262525, 0.6419802725450902, 0.6421589819639278, 0.6423376913827655, 0.6425164008016032, 0.6426951102204409, 0.6428738196392786, 0.6430525290581163, 0.6432312384769538, 0.6434099478957915, 0.6435886573146292, 0.6437673667334669, 0.6439460761523046, 0.6441247855711423, 0.64430349498998, 0.6444822044088176, 0.6446609138276553, 0.644839623246493, 0.6450183326653307, 0.6451970420841684, 0.6453757515030061, 0.6455544609218437, 0.6457331703406813, 0.645911879759519, 0.6460905891783567, 0.6462692985971944, 0.6464480080160321, 0.6466267174348698, 0.6468054268537075, 0.6469841362725451, 0.6471628456913828, 0.6473415551102204, 0.6475202645290581, 0.6476989739478958, 0.6478776833667335, 0.6480563927855711, 0.6482351022044088, 0.6484138116232465, 0.6485925210420842, 0.6487712304609219, 0.6489499398797596, 0.6491286492985973, 0.6493073587174348, 0.6494860681362725, 0.6496647775551102, 0.6498434869739479, 0.6500221963927856, 0.6502009058116233, 0.650379615230461, 0.6505583246492986, 0.6507370340681363, 0.6509157434869739, 0.6510944529058116, 0.6512731623246493, 0.651451871743487, 0.6516305811623246, 0.6518092905811623, 0.651988])
+              .range(['#ffffffff', '#ffffffff', '#feffffff', '#fefffeff', '#fdfffeff', '#fdfffdff', '#fcfefdff', '#fcfefcff', '#fbfefcff', '#fbfefcff', '#fafefbff', '#fafdfbff', '#f9fdfaff', '#f9fdfaff', '#f8fdf9ff', '#f8fdf9ff', '#f7fcf9ff', '#f7fcf8ff', '#f6fcf8ff', '#f6fcf7ff', '#f5fcf7ff', '#f5fbf6ff', '#f4fbf6ff', '#f4fbf5ff', '#f3fbf5ff', '#f3fbf5ff', '#f2faf4ff', '#f2faf4ff', '#f1faf3ff', '#f1faf3ff', '#f0faf2ff', '#f0f9f2ff', '#eff9f2ff', '#eff9f1ff', '#eef9f1ff', '#eef9f0ff', '#edf8f0ff', '#edf8efff', '#ecf8efff', '#ecf8eeff', '#ebf8eeff', '#ebf7eeff', '#eaf7edff', '#eaf7edff', '#e9f7ecff', '#e9f7ecff', '#e8f6ebff', '#e8f6ebff', '#e7f6ebff', '#e7f6eaff', '#e6f6eaff', '#e6f5e9ff', '#e5f5e9ff', '#e5f5e8ff', '#e4f5e8ff', '#e4f5e7ff', '#e3f4e7ff', '#e3f4e7ff', '#e2f4e6ff', '#e2f4e6ff', '#e1f4e5ff', '#e1f3e5ff', '#e0f3e4ff', '#e0f3e4ff', '#dff3e4ff', '#dff3e3ff', '#def2e3ff', '#def2e2ff', '#ddf2e2ff', '#ddf2e1ff', '#dcf2e1ff', '#dcf1e1ff', '#dbf1e0ff', '#dbf1e0ff', '#daf1dfff', '#daf1dfff', '#d9f0deff', '#d9f0deff', '#d8f0ddff', '#d8f0ddff', '#d7f0ddff', '#d7efdcff', '#d6efdcff', '#d6efdbff', '#d5efdbff', '#d5efdaff', '#d4eedaff', '#d4eedaff', '#d3eed9ff', '#d3eed9ff', '#d2eed8ff', '#d2eed8ff', '#d1edd7ff', '#d1edd7ff', '#d0edd6ff', '#d0edd6ff', '#cfedd6ff', '#cfecd5ff', '#ceecd5ff', '#ceecd4ff', '#cdecd4ff', '#ccecd3ff', '#ccebd3ff', '#cbebd3ff', '#cbebd2ff', '#caebd2ff', '#caebd1ff', '#c9ead1ff', '#c9ead0ff', '#c8ead0ff', '#c8eacfff', '#c7eacfff', '#c7e9cfff', '#c6e9ceff', '#c6e9ceff', '#c5e9cdff', '#c5e9cdff', '#c4e8ccff', '#c4e8ccff', '#c3e8ccff', '#c3e8cbff', '#c2e8cbff', '#c2e7caff', '#c1e7caff', '#c1e7c9ff', '#c0e7c9ff', '#c0e7c9ff', '#bfe6c8ff', '#bfe6c8ff', '#bee6c7ff', '#bee6c7ff', '#bde6c6ff', '#bde5c6ff', '#bce5c5ff', '#bce5c5ff', '#bbe5c5ff', '#bbe5c4ff', '#bae4c4ff', '#bae4c3ff', '#b9e4c3ff', '#b9e4c2ff', '#b8e4c2ff', '#b8e3c2ff', '#b7e3c1ff', '#b7e3c1ff', '#b6e3c0ff', '#b6e3c0ff', '#b5e2bfff', '#b5e2bfff', '#b4e2beff', '#b4e2beff', '#b3e2beff', '#b3e1bdff', '#b2e1bdff', '#b2e1bcff', '#b1e1bcff', '#b1e1bbff', '#b0e0bbff', '#b0e0bbff', '#afe0baff', '#afe0baff', '#aee0b9ff', '#aedfb9ff', '#addfb8ff', '#addfb8ff', '#acdfb7ff', '#acdfb7ff', '#abdeb7ff', '#aadeb7ff', '#a9ddb7ff', '#a9ddb7ff', '#a8ddb7ff', '#a7dcb7ff', '#a6dcb7ff', '#a5dbb7ff', '#a4dbb7ff', '#a4dbb7ff', '#a3dab8ff', '#a2dab8ff', '#a1d9b8ff', '#a0d9b8ff', '#a0d8b8ff', '#9fd8b8ff', '#9ed8b8ff', '#9dd7b8ff', '#9cd7b8ff', '#9bd6b8ff', '#9bd6b8ff', '#9ad5b8ff', '#99d5b8ff', '#98d5b8ff', '#97d4b8ff', '#97d4b8ff', '#96d3b9ff', '#95d3b9ff', '#94d3b9ff', '#93d2b9ff', '#92d2b9ff', '#92d1b9ff', '#91d1b9ff', '#90d0b9ff', '#8fd0b9ff', '#8ed0b9ff', '#8ecfb9ff', '#8dcfb9ff', '#8cceb9ff', '#8bceb9ff', '#8acdb9ff', '#8acdb9ff', '#89cdbaff', '#88ccbaff', '#87ccbaff', '#86cbbaff', '#85cbbaff', '#85cbbaff', '#84cabaff', '#83cabaff', '#82c9baff', '#81c9baff', '#81c8baff', '#80c8baff', '#7fc8baff', '#7ec7baff', '#7dc7baff', '#7cc6baff', '#7cc6baff', '#7bc5bbff', '#7ac5bbff', '#79c5bbff', '#78c4bbff', '#78c4bbff', '#77c3bbff', '#76c3bbff', '#75c3bbff', '#74c2bbff', '#73c2bbff', '#73c1bbff', '#72c1bbff', '#71c0bbff', '#70c0bbff', '#6fc0bbff', '#6fbfbbff', '#6ebfbcff', '#6dbebcff', '#6cbebcff', '#6bbdbcff', '#6bbdbcff', '#6abdbcff', '#69bcbcff', '#68bcbcff', '#67bbbcff', '#66bbbcff', '#66bbbcff', '#65babcff', '#64babcff', '#63b9bcff', '#62b9bcff', '#62b8bcff', '#61b8bcff', '#60b8bdff', '#5fb7bdff', '#5eb7bdff', '#5db6bdff', '#5db6bdff', '#5cb5bdff', '#5bb5bdff', '#5ab5bdff', '#59b4bdff', '#59b4bdff', '#58b3bdff', '#57b3bdff', '#56b2bdff', '#55b2bdff', '#55b2bdff', '#54b1bdff', '#53b1beff', '#52b0beff', '#51b0beff', '#50b0beff', '#50afbeff', '#4fafbeff', '#4eaebeff', '#4daebeff', '#4cadbeff', '#4cadbeff', '#4badbeff', '#4aacbeff', '#49acbeff', '#48abbeff', '#47abbeff', '#47aabeff', '#46aabfff', '#45aabfff', '#44a9bfff', '#43a9bfff', '#43a8bfff', '#42a8bfff', '#41a8bfff', '#40a7bfff', '#3fa7bfff', '#3ea6bfff', '#3ea6bfff', '#3da5bfff', '#3ca5bfff', '#3ba5bfff', '#3aa4bfff', '#3aa4bfff', '#39a3bfff', '#38a3c0ff', '#37a2c0ff', '#36a2c0ff', '#36a2c0ff', '#35a1c0ff', '#34a1c0ff', '#33a0c0ff', '#32a0c0ff', '#31a0c0ff', '#319fc0ff', '#309fc0ff', '#2f9ec0ff', '#2e9ec0ff', '#2d9dc0ff', '#2d9dc0ff', '#2c9dc0ff', '#2b9cc1ff', '#2a9cc1ff', '#299bc1ff', '#289bc1ff', '#289ac1ff', '#279ac1ff', '#269ac1ff', '#2599c1ff', '#2499c1ff', '#2498c1ff', '#2498c1ff', '#2497c0ff', '#2496c0ff', '#2496c0ff', '#2495bfff', '#2494bfff', '#2494bfff', '#2493beff', '#2493beff', '#2492bdff', '#2391bdff', '#2391bdff', '#2390bcff', '#238fbcff', '#238fbcff', '#238ebbff', '#238dbbff', '#238dbbff', '#238cbaff', '#238cbaff', '#238bbaff', '#238ab9ff', '#238ab9ff', '#2389b9ff', '#2388b8ff', '#2388b8ff', '#2387b8ff', '#2386b7ff', '#2386b7ff', '#2385b6ff', '#2385b6ff', '#2384b6ff', '#2383b5ff', '#2383b5ff', '#2382b5ff', '#2381b4ff', '#2381b4ff', '#2380b4ff', '#237fb3ff', '#237fb3ff', '#227eb3ff', '#227eb2ff', '#227db2ff', '#227cb2ff', '#227cb1ff', '#227bb1ff', '#227ab1ff', '#227ab0ff', '#2279b0ff', '#2278b0ff', '#2278afff', '#2277afff', '#2277aeff', '#2276aeff', '#2275aeff', '#2275adff', '#2274adff', '#2273adff', '#2273acff', '#2272acff', '#2271acff', '#2271abff', '#2270abff', '#2270abff', '#226faaff', '#226eaaff', '#226eaaff', '#226da9ff', '#226ca9ff', '#226ca9ff', '#216ba8ff', '#216aa8ff', '#216aa7ff', '#2169a7ff', '#2169a7ff', '#2168a6ff', '#2167a6ff', '#2167a6ff', '#2166a5ff', '#2165a5ff', '#2165a5ff', '#2164a4ff', '#2164a4ff', '#2163a4ff', '#2162a3ff', '#2162a3ff', '#2161a3ff', '#2160a2ff', '#2160a2ff', '#215fa2ff', '#215ea1ff', '#215ea1ff', '#215da1ff', '#215da0ff', '#215ca0ff', '#215b9fff', '#215b9fff', '#215a9fff', '#21599eff', '#21599eff', '#21589eff', '#20579dff', '#20579dff', '#20569dff', '#20569cff', '#20559cff', '#20549cff', '#20549bff', '#20539bff', '#20529bff', '#20529aff', '#20519aff', '#20509aff', '#205099ff', '#204f99ff', '#204f99ff', '#204e98ff', '#204d98ff', '#204d97ff', '#204c97ff', '#204b97ff', '#204b96ff', '#204a96ff', '#204996ff', '#204995ff', '#204895ff', '#204895ff', '#204794ff', '#204694ff', '#204694ff', '#204593ff', '#1f4493ff', '#1f4493ff', '#1f4392ff', '#1f4292ff', '#1f4292ff', '#1f4191ff', '#1f4191ff', '#1f4090ff', '#1f3f90ff', '#1f3f90ff', '#1f3e8fff', '#1f3d8fff', '#1f3d8fff', '#1f3c8eff', '#1f3b8eff', '#1f3b8eff', '#1f3a8dff', '#1f3a8dff', '#1f398dff', '#1f388cff', '#1f388cff', '#1f378cff', '#1f368bff', '#1f368bff', '#1f358bff', '#1f348aff', '#1f348aff', '#1f338aff', '#1f3389ff', '#1f3289ff', '#1e3188ff', '#1e3188ff', '#1e3088ff', '#1e2f87ff', '#1e2f87ff']);
+    
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.x = d3.scale.linear()
+              .domain([0.562812, 0.651988])
+              .range([0, 450 - 50]);
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.legend = L.control({position: 'topright'});
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.legend.onAdd = function (map) {var div = L.DomUtil.create('div', 'legend'); return div};
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.legend.addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.xAxis = d3.svg.axis()
+        .scale(color_map_9b6674f17e2d6afdf98b00cfaaab299a.x)
+        .orient("top")
+        .tickSize(1)
+        .tickValues([0.562812, 0.5925373333333334, 0.6222626666666666, 0.651988]);
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.svg = d3.select(".legend.leaflet-control").append("svg")
+        .attr("id", 'legend')
+        .attr("width", 450)
+        .attr("height", 40);
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.g = color_map_9b6674f17e2d6afdf98b00cfaaab299a.svg.append("g")
+        .attr("class", "key")
+        .attr("fill", "black")
+        .attr("transform", "translate(25,16)");
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.g.selectAll("rect")
+        .data(color_map_9b6674f17e2d6afdf98b00cfaaab299a.color.range().map(function(d, i) {
+          return {
+            x0: i ? color_map_9b6674f17e2d6afdf98b00cfaaab299a.x(color_map_9b6674f17e2d6afdf98b00cfaaab299a.color.domain()[i - 1]) : color_map_9b6674f17e2d6afdf98b00cfaaab299a.x.range()[0],
+            x1: i < color_map_9b6674f17e2d6afdf98b00cfaaab299a.color.domain().length ? color_map_9b6674f17e2d6afdf98b00cfaaab299a.x(color_map_9b6674f17e2d6afdf98b00cfaaab299a.color.domain()[i]) : color_map_9b6674f17e2d6afdf98b00cfaaab299a.x.range()[1],
+            z: d
+          };
+        }))
+      .enter().append("rect")
+        .attr("height", 40 - 30)
+        .attr("x", function(d) { return d.x0; })
+        .attr("width", function(d) { return d.x1 - d.x0; })
+        .style("fill", function(d) { return d.z; });
+
+    color_map_9b6674f17e2d6afdf98b00cfaaab299a.g.call(color_map_9b6674f17e2d6afdf98b00cfaaab299a.xAxis).append("text")
+        .attr("class", "caption")
+        .attr("y", 21)
+        .attr("fill", "black")
+        .text("Hazard Index");
+    
+            var marker_dbe57fe1d1bababa2fa4373be093b1bc = L.marker(
+                [41.65, -71.5],
+                {
+}
+            ).addTo(map_5a889cfe1d126c6d0970605fe06245ca);
+        
+    
+            var div_icon_147b6719b1fc387d61d81972db8116a3 = L.divIcon({
+  "html": "\u003cdiv style=\"font-size:14px;font-weight:bold\"\u003eWind Hazard \u2014 Winter\u003c/div\u003e",
+  "className": "empty",
+});
+        
+    
+                marker_dbe57fe1d1bababa2fa4373be093b1bc.setIcon(div_icon_147b6719b1fc387d61d81972db8116a3);
+            
+</script>
+</html>

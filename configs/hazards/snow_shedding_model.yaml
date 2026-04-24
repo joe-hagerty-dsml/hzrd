@@ -1,0 +1,87 @@
+snow_shedding_model:
+  model_version: "1.0.0"
+  config_version: "1.0.0"
+
+  # Trigger refinement applied to each of the 5 precursor trigger supports.
+  # Defaults are pass-through; set apply_sigmoid / floor_threshold / scale
+  # per-domain if additional shaping is required.
+  trigger_refinement:
+    sigmoid_scale: 1.0
+    sigmoid_center: 0.5
+    floor_threshold: 0.0
+    apply_sigmoid: false
+
+  # Baseline recombination. Default is pass-through of the precursor value.
+  baseline:
+    recompute: false
+    a1_temperature: 0.25
+    a2_radiation: 0.20
+    a3_wind: 0.20
+    a4_load_instability: 0.20
+    a5_retention_loss: 0.15
+    sigmoid_scale: 5.0
+    sigmoid_center: 0.5
+
+  # Shedding probability sigmoid (Section 9).
+  probability:
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  # Shedding intensity normalization (Section 9). Two methods:
+  #   - "min_max"     : global min/max of the input load series
+  #   - "saturation"  : L / load_saturation_kg_m2 clipped to [0,1]
+  intensity:
+    load_normalization: "min_max"
+    load_saturation_kg_m2: 40.0
+
+  # Rolling windows required by Section 10: k ∈ {1, 3, 7, 30}.
+  temporal:
+    rolling_windows_days: [1, 3, 7, 30]
+    exceedance_threshold: 0.3
+
+  # Climatology (Section 11).
+  climatology:
+    percentiles: [10, 25, 50, 75, 90, 95, 99]
+    min_obs_for_std: 2
+
+  # Spatial smoothing (Section 12). Disabled by default.
+  smoothing:
+    enabled: false
+    smooth_probability: true
+    smooth_intensity: true
+    smooth_hazard_index: false
+    self_weight: 0.5
+
+  # Chronic release functional (Section 13).
+  chronic:
+    kappa: 1.5
+
+  # Final hazard / support index (Section 14).
+  # Weights are renormalized internally if they do not sum to 1.
+  hazard_index:
+    b1_probability: 0.30
+    b2_intensity: 0.25
+    b3_cumulative: 0.20
+    b4_chronic: 0.10
+    b5_anomaly: 0.15
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  # Forecast propagation (Section 15).
+  forecast:
+    load_decay_per_day: 0.10
+    ensemble_exceedance_thresholds: [0.25, 0.50, 0.75]
+
+  # Global normalization + clipping.
+  normalization:
+    method: "min_max"
+    outlier_percentile_low: 1.0
+    outlier_percentile_high: 99.0
+
+  clipping:
+    probability_min: 0.0
+    probability_max: 1.0
+    intensity_min: 0.0
+    intensity_max: 1.0
+    index_min: 0.0
+    index_max: 1.0

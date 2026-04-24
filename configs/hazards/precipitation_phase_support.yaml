@@ -1,0 +1,7 @@
+precipitation_phase_support:
+  rain_threshold_c: 2.0
+  snow_threshold_c: -2.0
+  mixed_band_width_c: 4.0
+  freezing_rain_min_c: -3.0
+  freezing_rain_max_c: 1.0
+  snow_water_ratio: 0.1

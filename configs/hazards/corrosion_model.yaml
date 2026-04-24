@@ -1,0 +1,67 @@
+corrosion_model:
+  model_version: "1.0.0"
+
+  validation:
+    deposition_max_mg_m2_day: 500.0
+    concentration_max_mg_l: 100.0
+    humidity_min_pct: 0.0
+    humidity_max_pct: 100.0
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    precip_max_mm: 500.0
+
+  tow:
+    rh_wet_threshold_pct: 80.0
+    rh_dry_threshold_pct: 60.0
+    precip_wet_threshold_mm: 0.5
+    frozen_penalty: 0.5
+    humidity_weight: 0.60
+    dew_boost: 0.15
+    max_precip_contribution: 0.30
+    rolling_windows_days: [7, 30, 90]
+
+  chloride:
+    w_dry: 0.35
+    w_wet: 0.30
+    w_total: 0.10
+    w_conc: 0.25
+
+  sulfur:
+    w_dry: 0.60
+    w_wet: 0.40
+
+  marine:
+    alpha: 0.50
+
+  wet_dry:
+    cycle_window_days: 30
+
+  temperature:
+    gamma: 0.03
+    t_ref_c: 25.0
+    t_floor_c: -10.0
+    t_ceiling_c: 45.0
+
+  cumulative:
+    windows_days: [30, 90, 365]
+
+  chronic:
+    kappa: 1.5
+
+  climatology:
+    baseline_years: 30
+    percentiles: [50, 75, 90, 95, 99]
+
+  hazard_index:
+    c1_tow: 0.25
+    c2_chloride: 0.20
+    c3_sulfur: 0.10
+    c4_wet_dry: 0.10
+    c5_cumulative: 0.15
+    c6_chronic: 0.10
+    c7_anomaly: 0.10
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  outlier_percentile_low: 1.0
+  outlier_percentile_high: 99.0

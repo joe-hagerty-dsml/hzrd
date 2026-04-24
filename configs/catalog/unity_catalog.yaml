@@ -1,0 +1,8 @@
+catalog:
+  backend: "unity_catalog"
+  catalog_name: "hazard_dev"
+  schema_prefix: "section0"
+  layers:
+    bronze: "bronze"
+    silver: "silver"
+    gold: "gold"

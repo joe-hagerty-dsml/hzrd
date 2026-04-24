@@ -1,0 +1,54 @@
+wind_hazard_model:
+  model_version: "1.0.0"
+
+  terrain:
+    z_ref_m: 10.0
+    beta: 0.15
+    gamma: 0.5
+    z0_min: 0.0001
+    z0_max: 2.0
+    f_s_max: 2.0
+    f_e_min: 0.5
+    f_e_max: 3.0
+
+  coastal:
+    alpha: 0.3
+    lambda_decay: 0.1
+    f_c_min: 1.0
+    f_c_max: 1.5
+
+  gust:
+    g_min: 1.1
+    g_max: 2.0
+
+  pressure:
+    rho_kg_m3: 1.225
+
+  temporal:
+    windows_days: [3, 7, 30, 90, 365]
+
+  extreme:
+    t1_mps: 25.0
+    t2_mps: 35.0
+
+  smoothing:
+    sigma_m: 500.0
+    min_neighbors: 2
+    self_weight: 0.5
+
+  climatology:
+    baseline_years: 30
+    percentiles: [50, 75, 90, 95, 99]
+
+  fatigue:
+    kappa: 2.0
+
+  hazard_index:
+    a_pressure: 0.30
+    b_exceedance: 0.20
+    c_variability: 0.15
+    d_cumulative: 0.20
+    e_fatigue: 0.15
+
+  outlier_percentile_low: 1.0
+  outlier_percentile_high: 99.0
