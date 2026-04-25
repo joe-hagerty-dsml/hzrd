@@ -1,0 +1,240 @@
+"""Unit tests for foundation/climatology/kernels.py."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from hazard_platform.foundation.climatology import kernels
+
+
+@pytest.mark.unit
+class TestSeasonFromMonth:
+    def test_known_months(self) -> None:
+        months = np.array([1, 2, 3, 5, 6, 8, 9, 11, 12])
+        seasons = kernels.season_from_month(months)
+        assert list(seasons) == ["DJF", "DJF", "MAM", "MAM", "JJA", "JJA", "SON", "SON", "DJF"]
+
+    def test_invalid_month_returns_empty_string(self) -> None:
+        seasons = kernels.season_from_month(np.array([0, 13]))
+        assert list(seasons) == ["", ""]
+
+
+@pytest.mark.unit
+class TestMonthlyClimatology:
+    def test_per_month_mean(self) -> None:
+        # 24 months: each month has values [m, m+12], so mean is m+6.
+        months = np.tile(np.arange(1, 13), 2)
+        values = np.concatenate([np.arange(1, 13).astype(float),
+                                 np.arange(13, 25).astype(float)])
+        clim = kernels.monthly_climatology(values, months)
+        expected = np.arange(1, 13) + 6.0
+        assert np.allclose(clim, expected)
+
+    def test_missing_month_returns_nan(self) -> None:
+        months = np.array([1, 1, 5])
+        values = np.array([2.0, 4.0, 10.0])
+        clim = kernels.monthly_climatology(values, months)
+        assert clim[0] == pytest.approx(3.0)  # Jan
+        assert np.isnan(clim[1])  # Feb missing
+        assert clim[4] == pytest.approx(10.0)  # May
+
+    def test_nan_values_ignored(self) -> None:
+        months = np.array([3, 3, 3])
+        values = np.array([2.0, np.nan, 4.0])
+        clim = kernels.monthly_climatology(values, months)
+        assert clim[2] == pytest.approx(3.0)
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologyStd:
+    def test_per_month_std(self) -> None:
+        months = np.array([1, 1, 1, 1])
+        values = np.array([2.0, 4.0, 4.0, 6.0])  # std (ddof=1) = sqrt(8/3)
+        std = kernels.monthly_climatology_std(values, months)
+        assert std[0] == pytest.approx(np.std(values, ddof=1))
+
+    def test_single_observation_returns_zero(self) -> None:
+        months = np.array([5])
+        values = np.array([10.0])
+        std = kernels.monthly_climatology_std(values, months)
+        assert std[4] == pytest.approx(0.0)
+
+
+@pytest.mark.unit
+class TestSeasonalClimatology:
+    def test_keys_are_all_four_seasons(self) -> None:
+        seasons = np.array(["DJF", "MAM", "JJA", "SON"])
+        values = np.array([1.0, 2.0, 3.0, 4.0])
+        out = kernels.seasonal_climatology(values, seasons)
+        assert set(out.keys()) == {"DJF", "MAM", "JJA", "SON"}
+        assert out["DJF"] == pytest.approx(1.0)
+        assert out["MAM"] == pytest.approx(2.0)
+
+    def test_missing_season_is_nan(self) -> None:
+        seasons = np.array(["DJF", "MAM"])
+        values = np.array([1.0, 2.0])
+        out = kernels.seasonal_climatology(values, seasons)
+        assert np.isnan(out["JJA"])
+        assert np.isnan(out["SON"])
+
+
+@pytest.mark.unit
+class TestAnomaly:
+    def test_basic_subtraction(self) -> None:
+        clim = np.array([10.0] * 12)
+        values = np.array([12.0, 9.0, 11.0])
+        months = np.array([1, 6, 12])
+        a = kernels.anomaly(values, months, clim)
+        assert np.allclose(a, [2.0, -1.0, 1.0])
+
+
+@pytest.mark.unit
+class TestZAnomaly:
+    def test_standardization(self) -> None:
+        clim_mean = np.full(12, 10.0)
+        clim_std = np.full(12, 2.0)
+        values = np.array([12.0, 8.0])
+        months = np.array([1, 6])
+        z = kernels.z_anomaly(values, months, clim_mean, clim_std)
+        assert np.allclose(z, [1.0, -1.0])
+
+    def test_zero_std_uses_floor(self) -> None:
+        clim_mean = np.array([10.0])
+        clim_std = np.array([0.0])
+        z = kernels.z_anomaly(
+            np.array([10.0001]), np.array([1]), clim_mean, clim_std, sigma_floor=1e-3,
+        )
+        # 0.0001 / 1e-3 = 0.1
+        assert z[0] == pytest.approx(0.1, rel=1e-3)
+
+
+@pytest.mark.unit
+class TestEmpiricalPercentile:
+    def test_monotonic_with_values(self) -> None:
+        v = np.array([5.0, 1.0, 3.0, 4.0, 2.0])
+        p = kernels.empirical_percentile(v)
+        # Smallest -> 0.2; largest -> 1.0.
+        assert p[1] == pytest.approx(0.2)  # value 1
+        assert p[0] == pytest.approx(1.0)  # value 5
+        assert p[4] == pytest.approx(0.4)  # value 2
+
+    def test_ties_get_average_rank(self) -> None:
+        v = np.array([1.0, 1.0, 2.0, 3.0])
+        p = kernels.empirical_percentile(v)
+        # Ranks: 1,1 -> avg 1.5; 2 -> 3; 3 -> 4. Percentiles /4.
+        assert p[0] == pytest.approx(1.5 / 4)
+        assert p[1] == pytest.approx(1.5 / 4)
+        assert p[2] == pytest.approx(3 / 4)
+
+    def test_nan_passes_through(self) -> None:
+        v = np.array([1.0, np.nan, 3.0])
+        p = kernels.empirical_percentile(v)
+        assert np.isnan(p[1])
+        assert p[0] == pytest.approx(0.5)
+        assert p[2] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+class TestThresholdExceedance:
+    def test_basic(self) -> None:
+        v = np.array([1.0, 5.0, 2.0, 7.0])
+        e = kernels.threshold_exceedance(v, 3.0)
+        assert list(e) == [0, 1, 0, 1]
+
+    def test_nan_maps_to_zero(self) -> None:
+        v = np.array([1.0, np.nan, 5.0])
+        e = kernels.threshold_exceedance(v, 3.0)
+        assert list(e) == [0, 0, 1]
+
+
+@pytest.mark.unit
+class TestEventSegments:
+    def test_simple_segmentation(self) -> None:
+        e = np.array([0, 1, 1, 0, 0, 1, 0])
+        ids = kernels.event_segments(e, gap_tolerance=0)
+        assert list(ids) == [-1, 0, 0, -1, -1, 1, -1]
+
+    def test_gap_tolerance_bridges_short_gap(self) -> None:
+        e = np.array([1, 1, 0, 1, 1])
+        ids = kernels.event_segments(e, gap_tolerance=1)
+        assert list(ids) == [0, 0, 0, 0, 0]
+
+    def test_gap_tolerance_does_not_bridge_long_gap(self) -> None:
+        e = np.array([1, 1, 0, 0, 0, 1, 1])
+        ids = kernels.event_segments(e, gap_tolerance=2)
+        assert list(ids) == [0, 0, -1, -1, -1, 1, 1]
+
+    def test_negative_tolerance_raises(self) -> None:
+        with pytest.raises(ValueError, match="gap_tolerance"):
+            kernels.event_segments(np.array([1, 0]), gap_tolerance=-1)
+
+    def test_empty_input(self) -> None:
+        ids = kernels.event_segments(np.array([], dtype=int), gap_tolerance=1)
+        assert ids.size == 0
+
+
+@pytest.mark.unit
+class TestEventFeatures:
+    def test_one_event(self) -> None:
+        v = np.array([1.0, 5.0, 7.0, 4.0, 1.0])
+        ids = np.array([-1, 0, 0, 0, -1])
+        feats = kernels.event_features(v, ids)
+        assert len(feats) == 1
+        f = feats[0]
+        assert f.event_id == 0
+        assert f.start_idx == 1
+        assert f.end_idx == 3
+        assert f.duration == 3
+        assert f.max_intensity == pytest.approx(7.0)
+        assert f.cumulative_intensity == pytest.approx(16.0)
+
+    def test_antecedent_state_window(self) -> None:
+        v = np.array([2.0, 4.0, 10.0, 12.0])  # event at idx 2..3
+        ids = np.array([-1, -1, 0, 0])
+        feats = kernels.event_features(v, ids, antecedent_window=2)
+        assert feats[0].antecedent_state == pytest.approx(3.0)  # mean of [2.0, 4.0]
+
+    def test_no_events_returns_empty(self) -> None:
+        v = np.array([1.0, 2.0])
+        ids = np.array([-1, -1])
+        assert kernels.event_features(v, ids) == []
+
+
+@pytest.mark.unit
+class TestRollingExceedanceCount:
+    def test_window_count(self) -> None:
+        e = np.array([0, 1, 1, 0, 1, 0, 0])
+        out = kernels.rolling_exceedance_count(e, window=3)
+        # trailing 3-day counts at each idx
+        assert list(out) == [0, 1, 2, 2, 2, 1, 1]
+
+    def test_window_one_equals_input(self) -> None:
+        e = np.array([0, 1, 0, 1, 1])
+        out = kernels.rolling_exceedance_count(e, window=1)
+        assert list(out) == [0, 1, 0, 1, 1]
+
+    def test_zero_window_raises(self) -> None:
+        with pytest.raises(ValueError, match="window"):
+            kernels.rolling_exceedance_count(np.array([0]), window=0)
+
+
+@pytest.mark.unit
+class TestReturnPeriodProxy:
+    def test_largest_value_has_longest_rp(self) -> None:
+        v = np.array([1.0, 2.0, 5.0, 3.0])
+        rp = kernels.return_period_proxy(v, n_years=4.0)
+        # rank-1 (5.0) -> RP = (4+1)/1 * 4/4 = 5.0
+        # rank-2 (3.0) -> RP = (4+1)/2 * 1 = 2.5
+        # rank-3 (2.0) -> RP = (4+1)/3 ~ 1.667
+        # rank-4 (1.0) -> RP = (4+1)/4 = 1.25
+        idx_max = np.argmax(v)
+        assert rp[idx_max] == pytest.approx(5.0)
+        assert rp[np.argmin(v)] == pytest.approx(1.25)
+
+    def test_nan_passthrough(self) -> None:
+        v = np.array([1.0, np.nan, 3.0])
+        rp = kernels.return_period_proxy(v, n_years=3.0)
+        assert np.isnan(rp[1])
+        assert np.isfinite(rp[0])
+        assert np.isfinite(rp[2])
