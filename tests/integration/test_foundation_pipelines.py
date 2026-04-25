@@ -12,6 +12,10 @@ import pandas as pd
 import pytest
 
 from hazard_platform.foundation._base import VALID_MODES
+from hazard_platform.foundation.climatology import (
+    ClimatologyFoundationConfig,
+    ClimatologyFoundationPipeline,
+)
 from hazard_platform.foundation.terrain import TerrainFoundationPipeline
 from hazard_platform.foundation.terrain.config import TerrainFoundationConfig
 from hazard_platform.foundation.terrain.schemas import TABLE_SCHEMAS as TERRAIN_TABLE_SCHEMAS
@@ -239,3 +243,136 @@ class TestTerrainFoundationPipeline:
         default_outputs = TerrainFoundationPipeline().run(terrain_df, landcover_df, coast_df)
         ce_default = default_outputs["terrain_coastal_exposure"]["coastal_exposure"].to_numpy()
         assert np.all(ce_strong <= ce_default + 1e-9)
+
+
+def _silver_observations_fixture(
+    *, n_cells: int = 3, n_days: int = 730, variables: tuple[str, ...] = ("temp", "precip"),
+) -> pd.DataFrame:
+    """Build a long-format observations frame for the climatology pipeline."""
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2024-01-01", periods=n_days, freq="D")
+    rows = []
+    for i in range(n_cells):
+        hex_id = f"89283473{i:03d}ffffff"
+        for var in variables:
+            base = 10.0 if var == "temp" else 2.0
+            for d in dates:
+                doy = d.dayofyear
+                seasonal = base + 8.0 * np.sin(2 * np.pi * doy / 365)
+                v = seasonal + rng.standard_normal()
+                rows.append(
+                    {
+                        "h3_index_res9": hex_id,
+                        "grid_cell_id": f"cell_{i:03d}",
+                        "h3_res7": f"872834{i:02d}ff",
+                        "h3_res8": f"88283473{i:02d}ff",
+                        "centroid_lat": 41.5,
+                        "centroid_lon": -71.5 - 0.01 * i,
+                        "date": d,
+                        "variable": var,
+                        "value": v,
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestClimatologyFoundationPipeline:
+    @pytest.fixture
+    def observations(self) -> pd.DataFrame:
+        return _silver_observations_fixture(n_cells=3, n_days=730)
+
+    def test_produces_all_8_tables(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
+        expected = {
+            "climatology_monthly", "climatology_seasonal",
+            "anomaly_surfaces", "percentile_surfaces",
+            "threshold_surfaces", "event_segments",
+            "return_period_proxy", "extreme_event_counts",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_monthly_climatology_cardinality(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations)
+        # 3 cells x 2 variables x 12 months
+        assert len(outputs["climatology_monthly"]) == 3 * 2 * 12
+        assert set(outputs["climatology_monthly"]["month"].unique()) == set(range(1, 13))
+
+    def test_seasonal_climatology_cardinality(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations)
+        # 3 cells x 2 variables x 4 seasons
+        assert len(outputs["climatology_seasonal"]) == 3 * 2 * 4
+        assert set(outputs["climatology_seasonal"]["season"].unique()) == {
+            "DJF", "MAM", "JJA", "SON",
+        }
+
+    def test_anomaly_long_format_matches_input_rows(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations)
+        assert len(outputs["anomaly_surfaces"]) == len(observations)
+
+    def test_threshold_table_only_for_thresholded_variables(
+        self, observations: pd.DataFrame,
+    ) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
+        ts = outputs["threshold_surfaces"]
+        assert set(ts["variable"].unique()) == {"temp"}
+        assert (ts["threshold"] == 15.0).all()
+        # No threshold provided -> empty event_segments + extreme_event_counts.
+        empty = ClimatologyFoundationPipeline().run(observations)
+        assert len(empty["threshold_surfaces"]) == 0
+        assert len(empty["event_segments"]) == 0
+        assert len(empty["extreme_event_counts"]) == 0
+
+    def test_event_segments_have_required_columns(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
+        events = outputs["event_segments"]
+        assert len(events) > 0
+        required = {
+            "variable", "event_id", "event_start", "event_end", "duration_days",
+            "max_intensity", "cumulative_intensity", "antecedent_state",
+            "recovery_period_days",
+        }
+        assert required.issubset(events.columns)
+        # Durations are positive ints.
+        assert (events["duration_days"] >= 1).all()
+
+    def test_return_period_one_row_per_cell_variable(
+        self, observations: pd.DataFrame,
+    ) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations)
+        rp = outputs["return_period_proxy"]
+        assert len(rp) == 3 * 2
+        # RP > 0 by construction.
+        assert (rp["return_period_years"] > 0).all()
+
+    def test_canonical_envelope_attached(self, observations: pd.DataFrame) -> None:
+        outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
+        for name, df in outputs.items():
+            if df.empty:
+                continue
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+            assert df["run_id"].nunique() == 1, name
+
+    def test_missing_required_column_raises(self) -> None:
+        bad = pd.DataFrame({"h3_index_res9": ["x"], "date": [pd.Timestamp("2024-01-01")]})
+        with pytest.raises(KeyError, match=r"value|variable"):
+            ClimatologyFoundationPipeline().run(bad)
+
+    def test_empty_observations_returns_empty_dict(self) -> None:
+        empty = pd.DataFrame(
+            columns=[
+                "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+                "centroid_lat", "centroid_lon", "date", "variable", "value",
+            ]
+        )
+        assert ClimatologyFoundationPipeline().run(empty) == {}
+
+    def test_custom_config_propagates(self, observations: pd.DataFrame) -> None:
+        cfg = ClimatologyFoundationConfig(config_version="42.0-test", event_gap_tolerance_days=3)
+        outputs = ClimatologyFoundationPipeline(cfg).run(observations, thresholds={"temp": 15.0})
+        # Config version stamped into envelope.
+        for name, df in outputs.items():
+            if df.empty:
+                continue
+            assert (df["config_version"] == "42.0-test").all(), name

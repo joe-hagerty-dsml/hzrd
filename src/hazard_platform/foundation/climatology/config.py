@@ -15,4 +15,11 @@ class ClimatologyFoundationConfig(BaseModel):
         default=1,
         description="Max zero-run length allowed inside a single event.",
     )
-    # TODO: extend per variable in Phase B2.
+    z_anomaly_sigma_floor: float = Field(
+        default=1e-6,
+        description="Floor applied to climatology std when computing z-anomaly.",
+    )
+    antecedent_window_days: int = Field(default=7)
+    recovery_window_days: int = Field(default=7)
+    model_version: str = Field(default="0.1.0")
+    config_version: str = Field(default="0.1.0")
