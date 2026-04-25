@@ -9,7 +9,9 @@ from hazard_platform.foundation.climatology.config import ClimatologyFoundationC
 
 
 class ClimatologyFoundationPipeline(FoundationEnginePipeline):
-    """Compute monthly/seasonal climatology, anomalies, percentiles, thresholds,
+    """Climatology / anomaly / event segmentation engine.
+
+    Compute monthly/seasonal climatology, anomalies, percentiles, thresholds,
     events, and publish ``foundation.climatology_*``, ``foundation.anomaly_*``,
     ``foundation.percentile_*``, ``foundation.threshold_*``,
     ``foundation.event_segments``, ``foundation.extreme_event_counts``,

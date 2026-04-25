@@ -1,38 +1,25 @@
-"""Abstract base for the Spark wrapper of a foundational engine.
+"""Base class for foundational engine pipelines.
 
-Pipelines read silver/foundation inputs as Spark DataFrames, hand pure-python
-payloads to the engine core, and publish engine outputs as Delta tables under
-``foundation.*`` in Unity Catalog.
+Engine pipelines are pure pandas: they accept input DataFrames, call numpy
+kernels, and return a dict of output DataFrames keyed by short table name.
+Spark orchestration (reading silver Delta tables, writing foundation Delta
+tables) lives in the corresponding ``jobs/run_foundation_<name>.py`` script.
+
+This ABC is intentionally loose — each engine is free to declare its own
+``run`` signature because input cardinalities differ (terrain is static;
+climatology takes a historical series; forecast takes an ensemble bundle).
 """
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from typing import Any
-
-from pyspark.sql import SparkSession
+from abc import ABC
 
 
 class FoundationEnginePipeline(ABC):
-    """Spark wrapper for a :class:`FoundationEngine`.
+    """Marker base class for foundation engine pipelines."""
 
-    Subclass responsibilities:
-        * Read required inputs from the schema registry.
-        * Convert to in-memory payloads for the engine core.
-        * Call ``engine.run``.
-        * Publish outputs to Delta with canonical spatial/temporal/metadata
-          fields.
-    """
-
-    #: Engine identifier mirrored from :class:`FoundationEngine.name`.
+    #: Short, stable engine identifier (e.g., ``"terrain"``).
     name: str = ""
 
-    @abstractmethod
-    def run(self, spark: SparkSession, config: Any) -> None:
-        """Execute the full read → compute → publish cycle.
-
-        Args:
-            spark: Active Spark session.
-            config: Engine config model loaded from YAML.
-        """
-        raise NotImplementedError
+    #: Semver or git-hash string written into every output row's ``model_version``.
+    model_version: str = "0.0.0"

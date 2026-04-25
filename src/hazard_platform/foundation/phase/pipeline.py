@@ -9,7 +9,9 @@ from hazard_platform.foundation.phase.config import PhaseFoundationConfig
 
 
 class PhaseFoundationPipeline(FoundationEnginePipeline):
-    """Compute phase fractions, freezing-rain, wet-snow, rain-on-snow, and
+    """Precipitation phase partitioning engine.
+
+    Compute phase fractions, freezing-rain, wet-snow, rain-on-snow, and
     near-freezing precipitation supports; publish ``foundation.phase_*`` tables.
     """
 
