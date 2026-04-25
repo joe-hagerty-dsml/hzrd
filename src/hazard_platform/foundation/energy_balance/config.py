@@ -13,5 +13,8 @@ class EnergyBalanceFoundationConfig(BaseModel):
     surface_temp_solar_coef: float = Field(default=1.5, description="a2")
     surface_temp_wind_cooling_coef: float = Field(default=0.5, description="a3")
     surface_temp_wetness_cooling_coef: float = Field(default=0.8, description="a4")
-    et0_method: str = Field(default="hargreaves", description="hargreaves | priestley_taylor | pm_fao56")
+    et0_method: str = Field(
+        default="hargreaves",
+        description="hargreaves | priestley_taylor | pm_fao56",
+    )
     # TODO: expand in Phase B4.

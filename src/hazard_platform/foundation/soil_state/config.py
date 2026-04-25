@@ -6,7 +6,9 @@ from pydantic import BaseModel, Field
 
 
 class SoilStateFoundationConfig(BaseModel):
-    """Parameters for drainage limitation, frost susceptibility, shrink-swell,
+    """Soil physical state config.
+
+    Parameters for drainage limitation, frost susceptibility, shrink-swell,
     frozen state, foundation instability, underground moisture exposure.
     """
 

@@ -9,7 +9,9 @@ from hazard_platform.foundation.moisture.config import MoistureFoundationConfig
 
 
 class MoistureFoundationPipeline(FoundationEnginePipeline):
-    """Compute wetness, TOW, WDC, retention, drying rate and publish
+    """Atmospheric moisture / wetness regime engine.
+
+    Compute wetness, TOW, WDC, retention, drying rate and publish
     ``foundation.moisture_*`` tables.
     """
 

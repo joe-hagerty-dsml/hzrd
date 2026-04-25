@@ -9,7 +9,9 @@ from hazard_platform.foundation.forecast.config import ForecastFoundationConfig
 
 
 class ForecastFoundationPipeline(FoundationEnginePipeline):
-    """Harmonize historical / short / medium / long-term forecast forcing and
+    """Forecast translation engine.
+
+    Harmonize historical / short / medium / long-term forecast forcing and
     publish ``foundation.forecast_forcing_*``, ``foundation.forecast_horizon_index``,
     ``foundation.forecast_state_initialization``, ``foundation.forecast_ensemble_metadata``,
     ``foundation.forecast_quality_summary``.
