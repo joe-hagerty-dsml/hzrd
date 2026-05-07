@@ -336,7 +336,18 @@ class CatalogConfig(BaseModel):
     catalog_name: str | None = None
     schema_prefix: str | None = None
     layers: dict[str, str] = Field(
-        default_factory=lambda: {"bronze": "bronze", "silver": "silver", "gold": "gold"}
+        default_factory=lambda: {
+            "raw": "raw",
+            "bronze": "bronze",
+            "silver": "silver",
+            "foundation": "foundation",
+            "hazards": "hazards",
+            "assets": "assets",
+            "metadata": "metadata",
+            "qa": "qa",
+            "forecast": "forecast",
+            "reference": "reference",
+        }
     )
 
     @model_validator(mode="after")
