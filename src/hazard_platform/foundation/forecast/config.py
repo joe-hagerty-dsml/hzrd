@@ -19,4 +19,9 @@ class ForecastFoundationConfig(BaseModel):
     medium_term_max_hours: int = Field(default=336)  # 14 days
     long_term_max_hours: int = Field(default=8760)   # 1 year
     ensemble_members_expected: int | None = None
-    # TODO: per-source forecast ingestion config in Phase B3.
+    default_qc_group: str = Field(
+        default="overall",
+        description="Group label assigned to rows lacking an explicit qc_group.",
+    )
+    model_version: str = Field(default="0.1.0")
+    config_version: str = Field(default="0.1.0")

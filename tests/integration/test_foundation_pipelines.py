@@ -16,6 +16,10 @@ from hazard_platform.foundation.climatology import (
     ClimatologyFoundationConfig,
     ClimatologyFoundationPipeline,
 )
+from hazard_platform.foundation.forecast import (
+    ForecastFoundationConfig,
+    ForecastFoundationPipeline,
+)
 from hazard_platform.foundation.terrain import TerrainFoundationPipeline
 from hazard_platform.foundation.terrain.config import TerrainFoundationConfig
 from hazard_platform.foundation.terrain.schemas import TABLE_SCHEMAS as TERRAIN_TABLE_SCHEMAS
@@ -372,6 +376,174 @@ class TestClimatologyFoundationPipeline:
         cfg = ClimatologyFoundationConfig(config_version="42.0-test", event_gap_tolerance_days=3)
         outputs = ClimatologyFoundationPipeline(cfg).run(observations, thresholds={"temp": 15.0})
         # Config version stamped into envelope.
+        for name, df in outputs.items():
+            if df.empty:
+                continue
+            assert (df["config_version"] == "42.0-test").all(), name
+
+
+def _silver_forecast_fixture(
+    *, n_cells: int = 2, n_members: int = 5, horizons: tuple[int, ...] = (6, 24, 72, 168, 500),
+) -> pd.DataFrame:
+    """Build a synthetic forecast frame mixing short / medium / long horizons."""
+    rng = np.random.default_rng(0)
+    issue = pd.Timestamp("2026-04-25 00:00")
+    rows = []
+    for i in range(n_cells):
+        hex_id = f"89283473{i:03d}ffffff"
+        for m in range(n_members):
+            for h in horizons:
+                rows.append(
+                    {
+                        "h3_index_res9": hex_id,
+                        "grid_cell_id": f"cell_{i:03d}",
+                        "h3_res7": f"872834{i:02d}ff",
+                        "h3_res8": f"88283473{i:02d}ff",
+                        "centroid_lat": 41.5,
+                        "centroid_lon": -71.5 - 0.01 * i,
+                        "forecast_issue_time": issue,
+                        "forecast_valid_time": issue + pd.Timedelta(hours=int(h)),
+                        "forecast_horizon_hours": float(h),
+                        "ensemble_member": m,
+                        "variable": "temperature_mean_c",
+                        "value": 10.0 + rng.standard_normal(),
+                        "ensemble_system": "gefs",
+                        "quality_flag": "ok" if rng.random() > 0.1 else "stale",
+                        "qc_group": "forcing",
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestForecastFoundationPipeline:
+    @pytest.fixture
+    def forecast_df(self) -> pd.DataFrame:
+        return _silver_forecast_fixture()
+
+    @pytest.fixture
+    def historical_state(self, forecast_df: pd.DataFrame) -> pd.DataFrame:
+        cells = forecast_df["h3_index_res9"].unique()
+        return pd.DataFrame(
+            {
+                "h3_index_res9": cells,
+                "variable": ["temperature_mean_c"] * len(cells),
+                "date": [pd.Timestamp("2026-04-24")] * len(cells),
+                "value": [11.5, 12.0],
+            }
+        )
+
+    def test_produces_all_7_tables(
+        self, forecast_df: pd.DataFrame, historical_state: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(
+            forecast_df, historical_state=historical_state,
+        )
+        expected = {
+            "forecast_forcing_short_term", "forecast_forcing_medium_term",
+            "forecast_forcing_long_term", "forecast_horizon_index",
+            "forecast_state_initialization", "forecast_ensemble_metadata",
+            "forecast_quality_summary",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_forcing_tables_partition_by_horizon_bucket(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        # 5 horizons in fixture: 6, 24, 72 (short), 168 (medium), 500 (long).
+        n_cells = forecast_df["h3_index_res9"].nunique()
+        n_members = forecast_df["ensemble_member"].nunique()
+        assert len(outputs["forecast_forcing_short_term"]) == n_cells * n_members * 3
+        assert len(outputs["forecast_forcing_medium_term"]) == n_cells * n_members * 1
+        assert len(outputs["forecast_forcing_long_term"]) == n_cells * n_members * 1
+
+    def test_forcing_tables_carry_per_row_temporal_fields(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        st = outputs["forecast_forcing_short_term"]
+        assert (st["mode"] == "short_term").all()
+        # forecast_issue_time and forecast_valid_time are populated (not NaT).
+        assert pd.notna(st["forecast_issue_time"]).all()
+        assert pd.notna(st["forecast_valid_time"]).all()
+        assert (st["forecast_horizon_hours"] <= 72).all()
+
+    def test_horizon_index_one_row_per_bucket(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        idx = outputs["forecast_horizon_index"]
+        assert set(idx["horizon_bucket"].unique()) == {"short_term", "medium_term", "long_term"}
+        assert (idx["horizon_end"] >= idx["horizon_start"]).all()
+
+    def test_state_initialization_uses_history(
+        self, forecast_df: pd.DataFrame, historical_state: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(
+            forecast_df, historical_state=historical_state,
+        )
+        si = outputs["forecast_state_initialization"]
+        assert len(si) == 2  # one row per (cell, variable)
+        assert (si["init_source"] == "historical").all()
+        assert si["initial_value"].isin([11.5, 12.0]).all()
+
+    def test_state_initialization_empty_without_history(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        assert outputs["forecast_state_initialization"].empty
+
+    def test_ensemble_metadata_member_count(self, forecast_df: pd.DataFrame) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        em = outputs["forecast_ensemble_metadata"]
+        assert (em["member_count"] == 5).all()
+
+    def test_quality_summary_has_pass_fraction(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        qs = outputs["forecast_quality_summary"]
+        assert (qs["pass_fraction"] >= 0.0).all()
+        assert (qs["pass_fraction"] <= 1.0).all()
+
+    def test_canonical_envelope_present(self, forecast_df: pd.DataFrame) -> None:
+        outputs = ForecastFoundationPipeline().run(forecast_df)
+        for name, df in outputs.items():
+            if df.empty:
+                continue
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_horizon_hours_inferred_from_times(
+        self, forecast_df: pd.DataFrame,
+    ) -> None:
+        df = forecast_df.drop(columns=["forecast_horizon_hours"])
+        outputs = ForecastFoundationPipeline().run(df)
+        # Pipeline should re-compute the horizon hours and bucket correctly.
+        assert len(outputs["forecast_forcing_short_term"]) > 0
+
+    def test_missing_required_column_raises(self) -> None:
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match=r"forecast_issue_time|forecast_valid_time"):
+            ForecastFoundationPipeline().run(bad)
+
+    def test_empty_input_returns_empty(self) -> None:
+        empty = pd.DataFrame(
+            columns=[
+                "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+                "centroid_lat", "centroid_lon",
+                "forecast_issue_time", "forecast_valid_time", "variable", "value",
+            ]
+        )
+        assert ForecastFoundationPipeline().run(empty) == {}
+
+    def test_custom_config_propagates(self, forecast_df: pd.DataFrame) -> None:
+        cfg = ForecastFoundationConfig(config_version="42.0-test", short_term_max_hours=48)
+        outputs = ForecastFoundationPipeline(cfg).run(forecast_df)
+        # Tighter short-term window: only horizons 6 and 24 stay short_term.
+        st = outputs["forecast_forcing_short_term"]
+        assert (st["forecast_horizon_hours"] <= 48).all()
         for name, df in outputs.items():
             if df.empty:
                 continue
