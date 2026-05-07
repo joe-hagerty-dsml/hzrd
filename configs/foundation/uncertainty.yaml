@@ -1,0 +1,14 @@
+uncertainty:
+  framework_version: "0.1.0"
+  monte_carlo_default_samples: 200
+  ensemble_default_quantiles: [0.05, 0.5, 0.95]
+  confidence_clip_low: 0.0
+  confidence_clip_high: 1.0
+  confidence_weights:
+    source_quality: 0.20
+    spatial_coverage: 0.15
+    temporal_coverage: 0.15
+    observation_density: 0.15
+    model_calibration: 0.20
+    interpolation_penalty: 0.10
+    ensemble_spread_penalty: 0.05
