@@ -1,0 +1,15 @@
+catalog:
+  backend: "unity_catalog"
+  catalog_name: "adanexpr_glade_p"
+  schema_prefix: ""
+  layers:
+    raw: "raw"
+    bronze: "bronze"
+    silver: "silver"
+    foundation: "foundation"
+    hazards: "hazards"
+    assets: "assets"
+    metadata: "metadata"
+    qa: "qa"
+    forecast: "forecast"
+    reference: "reference"
