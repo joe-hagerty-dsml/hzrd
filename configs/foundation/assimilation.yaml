@@ -1,0 +1,4 @@
+assimilation:
+  framework_version: "0.1.0"
+  default_mode: "confidence_weighted_blend"
+  obs_quality_floor: 0.1
