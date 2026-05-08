@@ -1,0 +1,7 @@
+resolution:
+  framework_version: "0.1.0-skeleton"
+  canonical_met_resolution_m: 4000
+  canonical_hex_resolution_m: 70
+  default_continuous_method: "bilinear"
+  default_categorical_method: "modal"
+  enforce_mass_conservation: true

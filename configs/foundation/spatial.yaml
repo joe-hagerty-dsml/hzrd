@@ -1,0 +1,8 @@
+spatial:
+  framework_version: "0.1.0-skeleton"
+  storage_crs: "EPSG:4326"
+  projected_crs_ri: "EPSG:32619"
+  projected_crs_conus_default: "EPSG:5070"
+  canonical_grid_resolution_m: 4000
+  canonical_hex_resolution_m: 70
+  polygon_overlay_mode: "centroid_within"

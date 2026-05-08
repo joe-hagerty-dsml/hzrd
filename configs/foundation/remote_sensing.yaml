@@ -1,0 +1,6 @@
+remote_sensing:
+  framework_version: "0.1.0-skeleton"
+  default_compositing_window: "8d"
+  default_gap_fill_method: "nearest_temporal"
+  default_fusion_method: "confidence_weighted_blend"
+  cloud_mask_required: true
