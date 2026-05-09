@@ -16,6 +16,10 @@ from hazard_platform.foundation.climatology import (
     ClimatologyFoundationConfig,
     ClimatologyFoundationPipeline,
 )
+from hazard_platform.foundation.energy_balance import (
+    EnergyBalanceFoundationConfig,
+    EnergyBalanceFoundationPipeline,
+)
 from hazard_platform.foundation.forecast import (
     ForecastFoundationConfig,
     ForecastFoundationPipeline,
@@ -548,3 +552,132 @@ class TestForecastFoundationPipeline:
             if df.empty:
                 continue
             assert (df["config_version"] == "42.0-test").all(), name
+
+
+def _silver_energy_balance_fixture(
+    *, n_cells: int = 3, n_days: int = 14,
+) -> pd.DataFrame:
+    """Build a daily met-forcing frame with seasonal swing for cell-days."""
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2026-01-01", periods=n_days, freq="D")
+    rows = []
+    for i in range(n_cells):
+        for d in dates:
+            doy = d.dayofyear
+            seasonal = -8.0 + 18.0 * np.sin(2 * np.pi * (doy - 80) / 365)
+            rows.append(
+                {
+                    "h3_index_res9": f"89283473{i:03d}ffffff",
+                    "grid_cell_id": f"cell_{i:03d}",
+                    "h3_res7": f"872834{i:02d}ff",
+                    "h3_res8": f"88283473{i:02d}ff",
+                    "centroid_lat": 41.5,
+                    "centroid_lon": -71.5 - 0.01 * i,
+                    "date": d,
+                    "t_min_c": seasonal - 4.0 + rng.standard_normal(),
+                    "t_max_c": seasonal + 6.0 + rng.standard_normal(),
+                    "sw_in_w_m2": float(np.clip(
+                        450.0 + 250.0 * np.sin(2 * np.pi * (doy - 80) / 365)
+                        + 60.0 * rng.standard_normal(), 0.0, None,
+                    )),
+                    "vpd_kpa": float(np.clip(
+                        0.6 + 0.4 * np.sin(2 * np.pi * (doy - 80) / 365)
+                        + 0.2 * rng.standard_normal(), 0.0, None,
+                    )),
+                    "wind_mps": float(np.clip(4.0 + 1.5 * rng.standard_normal(), 0.0, None)),
+                    "humidity_proxy": 0.6,
+                    "saturation": 0.4,
+                    "time_of_wetness": 0.5,
+                    "solar_exposure": 0.6,
+                    "z0_m": 0.05,
+                    "land_cover_modifier": 0.0,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestEnergyBalanceFoundationPipeline:
+    @pytest.fixture
+    def forcing(self) -> pd.DataFrame:
+        return _silver_energy_balance_fixture(n_cells=3, n_days=14)
+
+    def test_produces_all_9_tables(self, forcing: pd.DataFrame) -> None:
+        outputs = EnergyBalanceFoundationPipeline().run(forcing)
+        expected = {
+            "grid_daily_energy_surface_temperature_proxy",
+            "grid_daily_energy_net_radiation_proxy",
+            "grid_daily_energy_solar_warming_support",
+            "grid_daily_energy_melt_support",
+            "grid_daily_energy_thaw_support",
+            "grid_daily_energy_drying_energy_support",
+            "grid_daily_energy_evaporative_demand",
+            "grid_daily_energy_reference_et_proxy",
+            "grid_daily_energy_freeze_thaw_transition",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_row_count_matches_forcing(self, forcing: pd.DataFrame) -> None:
+        outputs = EnergyBalanceFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert len(df) == len(forcing), name
+
+    def test_bounded_supports_in_unit_interval(self, forcing: pd.DataFrame) -> None:
+        outputs = EnergyBalanceFoundationPipeline().run(forcing)
+        for table, col in [
+            ("grid_daily_energy_solar_warming_support", "solar_warming"),
+            ("grid_daily_energy_melt_support", "melt_support"),
+            ("grid_daily_energy_thaw_support", "thaw_support"),
+            ("grid_daily_energy_drying_energy_support", "drying_energy"),
+            ("grid_daily_energy_freeze_thaw_transition", "ft_transition_support"),
+        ]:
+            v = outputs[table][col].to_numpy()
+            assert np.all(v >= 0.0) and np.all(v <= 1.0), f"{table}.{col}"
+
+    def test_canonical_envelope_present(self, forcing: pd.DataFrame) -> None:
+        outputs = EnergyBalanceFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_warming_rate_is_per_cell(self, forcing: pd.DataFrame) -> None:
+        outputs = EnergyBalanceFoundationPipeline().run(forcing)
+        thaw = outputs["grid_daily_energy_thaw_support"]
+        # First row of each cell should have warming_rate=0.
+        first_per_cell = thaw.groupby("hex_id").head(1)
+        assert (first_per_cell["warming_rate_c_per_day"] == 0.0).all()
+
+    def test_missing_required_column_raises(self) -> None:
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match="t_min_c|t_max_c"):
+            EnergyBalanceFoundationPipeline().run(bad)
+
+    def test_empty_returns_empty(self) -> None:
+        empty = pd.DataFrame(columns=[
+            "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+            "centroid_lat", "centroid_lon", "date",
+            "t_min_c", "t_max_c", "sw_in_w_m2", "vpd_kpa", "wind_mps",
+        ])
+        assert EnergyBalanceFoundationPipeline().run(empty) == {}
+
+    def test_custom_config_propagates(self, forcing: pd.DataFrame) -> None:
+        cfg = EnergyBalanceFoundationConfig(config_version="42.0-test", melt_temp_scale_c=1.0)
+        outputs = EnergyBalanceFoundationPipeline(cfg).run(forcing)
+        for name, df in outputs.items():
+            assert (df["config_version"] == "42.0-test").all(), name
+        # Tighter melt temp scale should produce more saturation at melt.
+        v_strict = outputs["grid_daily_energy_melt_support"]["melt_support"].to_numpy()
+        v_default = (
+            EnergyBalanceFoundationPipeline()
+            .run(forcing)["grid_daily_energy_melt_support"]["melt_support"]
+            .to_numpy()
+        )
+        assert v_strict.mean() >= v_default.mean()
+
+    def test_hargreaves_method(self, forcing: pd.DataFrame) -> None:
+        cfg = EnergyBalanceFoundationConfig(et0_method="hargreaves")
+        outputs = EnergyBalanceFoundationPipeline(cfg).run(forcing)
+        et0 = outputs["grid_daily_energy_reference_et_proxy"]
+        # Hargreaves can be 0 in winter; verify column exists and method code is 1.
+        assert "et0_mm_day" in et0.columns
+        assert (et0["et0_method"] == 1.0).all()
