@@ -1,10 +1,38 @@
-# Land-Surface Energy Balance engine config.
-# Bound to hazard_platform.foundation.energy_balance.config.EnergyBalanceFoundationConfig.
-# TODO (Phase B4): tune coefficients for RI mock; add per-land-cover albedo.
+energy_balance:
+  model_version: "0.1.0"
+  config_version: "0.1.0"
 
-albedo_default: 0.23
-surface_temp_rad_coef: 2.0
-surface_temp_solar_coef: 1.5
-surface_temp_wind_cooling_coef: 0.5
-surface_temp_wetness_cooling_coef: 0.8
-et0_method: hargreaves
+  # Surface temperature coefficients (T_surface model).
+  surface_temp_rad_coef: 2.0          # b1
+  surface_temp_solar_coef: 1.5        # b2
+  surface_temp_wind_cooling_coef: 0.5 # b3
+  surface_temp_wetness_cooling_coef: 0.8  # b4
+  surface_temp_land_cover_coef: 0.5   # b5
+
+  # Net radiation proxy.
+  rad_absorbed_fraction: 0.7
+  longwave_temperature_coef: 0.05
+  longwave_humidity_coef: 20.0
+
+  # Wind cooling.
+  wind_cooling_scale_mps: 10.0
+
+  # Albedo default.
+  albedo_default: 0.23
+
+  # ET0 (simplified linear).
+  et0_method: "simplified_linear"     # or "hargreaves"
+  et0_temperature_coef: 0.20
+  et0_radiation_coef: 2.5
+  et0_vpd_coef: 1.5
+  et0_wind_coef: 0.10
+
+  # Melt / thaw.
+  melt_temp_scale_c: 5.0
+  melt_rad_weight: 0.5
+  thaw_temp_scale_c: 8.0
+  thaw_rad_weight: 0.3
+  thaw_warming_weight: 0.2
+
+  # Freeze-thaw shape.
+  freeze_thaw_temp_sigma_c: 2.0
