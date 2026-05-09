@@ -3,14 +3,14 @@
 Consumes a long-format ``observations`` DataFrame keyed by
 ``(h3_index_res9, date, variable)`` and produces the 8 foundation tables:
 
-- ``foundation.climatology_monthly``  — cell x variable x month
-- ``foundation.climatology_seasonal`` — cell x variable x season
-- ``foundation.percentile_surfaces``  — same cardinality as observations
-- ``foundation.anomaly_surfaces``     — same cardinality as observations
-- ``foundation.threshold_surfaces``   — observations restricted to variables with thresholds
-- ``foundation.event_segments``       — one row per detected event
-- ``foundation.return_period_proxy``  — cell x variable (summary)
-- ``foundation.extreme_event_counts`` — cell x variable (summary)
+- ``foundation.grid_monthly_climatology``    — cell x variable x month
+- ``foundation.grid_seasonal_climatology``   — cell x variable x season
+- ``foundation.grid_daily_percentiles``      — same cardinality as observations
+- ``foundation.grid_daily_anomalies``        — same cardinality as observations
+- ``foundation.grid_daily_thresholds``       — observations restricted to variables with thresholds
+- ``foundation.grid_event_segments``         — one row per detected event
+- ``foundation.grid_return_period_proxy``    — cell x variable (summary)
+- ``foundation.grid_extreme_event_counts``   — cell x variable (summary)
 
 The pipeline is pure pandas/numpy. Spark orchestration lives in
 ``jobs/run_foundation_climatology.py``.
@@ -73,8 +73,8 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
             source_forcing: Provenance label for the row metadata.
 
         Returns:
-            Dict from short table name (e.g. ``"climatology_monthly"``) to
-            pandas DataFrame matching the foundation StructType.
+            Dict from short table name (e.g. ``"grid_monthly_climatology"``)
+            to pandas DataFrame matching the foundation StructType.
         """
         logger.info("Climatology foundation pipeline start (run_id=%s)", self.run_id)
         self._validate_inputs(observations)
@@ -94,14 +94,14 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
         snapshot_date = obs["date"].max().date()
 
         per_table: dict[str, list[pd.DataFrame]] = {
-            "climatology_monthly": [],
-            "climatology_seasonal": [],
-            "anomaly_surfaces": [],
-            "percentile_surfaces": [],
-            "threshold_surfaces": [],
-            "event_segments": [],
-            "return_period_proxy": [],
-            "extreme_event_counts": [],
+            "grid_monthly_climatology": [],
+            "grid_seasonal_climatology": [],
+            "grid_daily_anomalies": [],
+            "grid_daily_percentiles": [],
+            "grid_daily_thresholds": [],
+            "grid_event_segments": [],
+            "grid_return_period_proxy": [],
+            "grid_extreme_event_counts": [],
         }
 
         for (hex_id, variable), group in obs.groupby(["h3_index_res9", "variable"], sort=False):
@@ -165,14 +165,14 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
         # Climatology summaries.
         clim_mean = kernels.monthly_climatology(values, months)
         clim_std = kernels.monthly_climatology_std(values, months)
-        per_table["climatology_monthly"].append(
+        per_table["grid_monthly_climatology"].append(
             self._row_climatology_monthly(
                 hex_id, spatial, variable, snapshot_date, clim_mean, clim_std,
             )
         )
         seasonal_mean = kernels.seasonal_climatology(values, seasons)
         seasonal_std = kernels.seasonal_climatology_std(values, seasons)
-        per_table["climatology_seasonal"].append(
+        per_table["grid_seasonal_climatology"].append(
             self._row_climatology_seasonal(
                 hex_id, spatial, variable, snapshot_date, seasonal_mean, seasonal_std,
             )
@@ -181,19 +181,19 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
         # Per-timestep enrichments.
         anom = kernels.anomaly(values, months, clim_mean)
         z = kernels.z_anomaly(values, months, clim_mean, clim_std)
-        per_table["anomaly_surfaces"].append(
+        per_table["grid_daily_anomalies"].append(
             self._row_anomaly_surfaces(hex_id, spatial, variable, dates, anom, z)
         )
 
         pct = kernels.empirical_percentile(values)
-        per_table["percentile_surfaces"].append(
+        per_table["grid_daily_percentiles"].append(
             self._row_percentile_surfaces(hex_id, spatial, variable, dates, values, pct)
         )
 
         # Threshold-derived outputs (only when a threshold is configured).
         if threshold is not None:
             exceed = kernels.threshold_exceedance(values, threshold)
-            per_table["threshold_surfaces"].append(
+            per_table["grid_daily_thresholds"].append(
                 self._row_threshold_surfaces(
                     hex_id, spatial, variable, dates, threshold, exceed,
                 )
@@ -201,12 +201,12 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
             event_ids = kernels.event_segments(exceed, gap_tolerance=cfg.event_gap_tolerance_days)
             features = kernels.event_features(values, event_ids)
             if features:
-                per_table["event_segments"].append(
+                per_table["grid_event_segments"].append(
                     self._row_event_segments(
                         hex_id, spatial, variable, dates, features,
                     )
                 )
-            per_table["extreme_event_counts"].append(
+            per_table["grid_extreme_event_counts"].append(
                 self._row_extreme_event_counts(
                     hex_id, spatial, variable, snapshot_date, features, len(values),
                 )
@@ -215,7 +215,7 @@ class ClimatologyFoundationPipeline(FoundationEnginePipeline):
         # Return period summary (uses largest observed value).
         n_years = max(1.0, (group["date"].max() - group["date"].min()).days / 365.25)
         rp = kernels.return_period_proxy(values, n_years=n_years)
-        per_table["return_period_proxy"].append(
+        per_table["grid_return_period_proxy"].append(
             self._row_return_period(
                 hex_id, spatial, variable, snapshot_date, float(np.nanmax(rp)),
             )

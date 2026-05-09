@@ -3,8 +3,9 @@
 Consumes silver-layer terrain, landcover, and coast DataFrames plus an
 optional externally-sourced flow-accumulation table, and returns a dict of
 pandas DataFrames keyed by short foundation table name (e.g.,
-``"terrain_elevation"``). The caller is responsible for publishing each
-DataFrame as a Delta table under ``foundation.<name>``.
+``"grid_static_terrain_elevation"``). The caller is responsible for
+publishing each DataFrame as a Delta table under
+``foundation.<table_name>``.
 
 The pipeline is pure pandas/numpy — no Spark dependency.
 """
@@ -37,7 +38,7 @@ _SPATIAL_COLS = (
 
 
 class TerrainFoundationPipeline(FoundationEnginePipeline):
-    """Produce the 13 ``foundation.terrain_*`` tables from silver inputs."""
+    """Produce the 13 ``foundation.grid_static_*`` terrain tables from silver inputs."""
 
     name = "terrain"
     model_version = "0.1.0"
@@ -68,8 +69,8 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
             source_forcing: Provenance label for the row metadata.
 
         Returns:
-            Dict mapping short table name (e.g. ``"terrain_elevation"``) to a
-            pandas DataFrame conforming to the matching foundation StructType.
+            Dict mapping short table name (e.g. ``"grid_static_terrain_elevation"``)
+            to a pandas DataFrame conforming to the matching foundation StructType.
         """
         logger.info("Terrain foundation pipeline start (run_id=%s)", self.run_id)
         joined = self._join_silver_inputs(terrain_df, landcover_df, coast_df)
@@ -137,24 +138,24 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
             )
 
         outputs: dict[str, pd.DataFrame] = {
-            "terrain_elevation": _assemble({"elevation_m": elevation}),
-            "terrain_slope": _assemble({"slope_deg": slope}),
-            "terrain_aspect": _assemble({"aspect_deg": aspect}),
-            "terrain_flow_accumulation": _assemble({"flow_accumulation": flow_accum}),
-            "terrain_topographic_wetness_index": _assemble({"twi": twi}),
-            "terrain_relief_position": _assemble({"relief_position": relief}),
-            "terrain_wind_exposure": _assemble({"wind_exposure": wind_exp}),
-            "terrain_wind_shelter": _assemble({"wind_shelter": wind_shel}),
-            "terrain_solar_exposure": _assemble({"solar_exposure": solar_exp}),
-            "terrain_roughness_length": _assemble({"z0_m": z0}),
-            "terrain_land_water_class": _assemble({"land_water_class": land_water}),
-            "terrain_coastal_exposure": _assemble(
+            "grid_static_terrain_elevation": _assemble({"elevation_m": elevation}),
+            "grid_static_terrain_slope": _assemble({"slope_deg": slope}),
+            "grid_static_terrain_aspect": _assemble({"aspect_deg": aspect}),
+            "grid_static_flow_accumulation": _assemble({"flow_accumulation": flow_accum}),
+            "grid_static_topographic_wetness_index": _assemble({"twi": twi}),
+            "grid_static_relief_position": _assemble({"relief_position": relief}),
+            "grid_static_wind_exposure": _assemble({"wind_exposure": wind_exp}),
+            "grid_static_wind_shelter": _assemble({"wind_shelter": wind_shel}),
+            "grid_static_solar_exposure": _assemble({"solar_exposure": solar_exp}),
+            "grid_static_roughness_length": _assemble({"z0_m": z0}),
+            "grid_static_land_water_class": _assemble({"land_water_class": land_water}),
+            "grid_static_coastal_exposure": _assemble(
                 {
                     "coastal_exposure": coastal_exp,
                     "distance_to_coast_km": dist_coast,
                 }
             ),
-            "terrain_open_water_adjacency": _assemble({"open_water_fraction": open_water}),
+            "grid_static_open_water_adjacency": _assemble({"open_water_fraction": open_water}),
         }
         logger.info("Terrain foundation pipeline done: %d tables, %d rows each", len(outputs), n)
         return outputs

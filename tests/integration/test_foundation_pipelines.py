@@ -128,19 +128,19 @@ class TestTerrainFoundationPipeline:
     ) -> None:
         outputs = TerrainFoundationPipeline().run(terrain_df, landcover_df, coast_df)
         expected_value_cols = {
-            "terrain_elevation": {"elevation_m"},
-            "terrain_slope": {"slope_deg"},
-            "terrain_aspect": {"aspect_deg"},
-            "terrain_flow_accumulation": {"flow_accumulation"},
-            "terrain_topographic_wetness_index": {"twi"},
-            "terrain_relief_position": {"relief_position"},
-            "terrain_wind_exposure": {"wind_exposure"},
-            "terrain_wind_shelter": {"wind_shelter"},
-            "terrain_solar_exposure": {"solar_exposure"},
-            "terrain_roughness_length": {"z0_m"},
-            "terrain_land_water_class": {"land_water_class"},
-            "terrain_coastal_exposure": {"coastal_exposure", "distance_to_coast_km"},
-            "terrain_open_water_adjacency": {"open_water_fraction"},
+            "grid_static_terrain_elevation": {"elevation_m"},
+            "grid_static_terrain_slope": {"slope_deg"},
+            "grid_static_terrain_aspect": {"aspect_deg"},
+            "grid_static_flow_accumulation": {"flow_accumulation"},
+            "grid_static_topographic_wetness_index": {"twi"},
+            "grid_static_relief_position": {"relief_position"},
+            "grid_static_wind_exposure": {"wind_exposure"},
+            "grid_static_wind_shelter": {"wind_shelter"},
+            "grid_static_solar_exposure": {"solar_exposure"},
+            "grid_static_roughness_length": {"z0_m"},
+            "grid_static_land_water_class": {"land_water_class"},
+            "grid_static_coastal_exposure": {"coastal_exposure", "distance_to_coast_km"},
+            "grid_static_open_water_adjacency": {"open_water_fraction"},
         }
         for name, cols in expected_value_cols.items():
             assert cols.issubset(outputs[name].columns), f"{name} missing value cols: {cols}"
@@ -153,12 +153,12 @@ class TestTerrainFoundationPipeline:
     ) -> None:
         outputs = TerrainFoundationPipeline().run(terrain_df, landcover_df, coast_df)
         for name, col, lo, hi in [
-            ("terrain_wind_exposure", "wind_exposure", 0.0, 1.0),
-            ("terrain_wind_shelter", "wind_shelter", 0.0, 1.0),
-            ("terrain_solar_exposure", "solar_exposure", 0.0, 1.0),
-            ("terrain_coastal_exposure", "coastal_exposure", 0.0, 1.0),
-            ("terrain_relief_position", "relief_position", -1.0, 1.0),
-            ("terrain_open_water_adjacency", "open_water_fraction", 0.0, 1.0),
+            ("grid_static_wind_exposure", "wind_exposure", 0.0, 1.0),
+            ("grid_static_wind_shelter", "wind_shelter", 0.0, 1.0),
+            ("grid_static_solar_exposure", "solar_exposure", 0.0, 1.0),
+            ("grid_static_coastal_exposure", "coastal_exposure", 0.0, 1.0),
+            ("grid_static_relief_position", "relief_position", -1.0, 1.0),
+            ("grid_static_open_water_adjacency", "open_water_fraction", 0.0, 1.0),
         ]:
             values = outputs[name][col].to_numpy()
             assert np.all(values >= lo), f"{name}.{col} below {lo}"
@@ -171,8 +171,8 @@ class TestTerrainFoundationPipeline:
         coast_df: pd.DataFrame,
     ) -> None:
         outputs = TerrainFoundationPipeline().run(terrain_df, landcover_df, coast_df)
-        exp = outputs["terrain_wind_exposure"]["wind_exposure"].to_numpy()
-        shel = outputs["terrain_wind_shelter"]["wind_shelter"].to_numpy()
+        exp = outputs["grid_static_wind_exposure"]["wind_exposure"].to_numpy()
+        shel = outputs["grid_static_wind_shelter"]["wind_shelter"].to_numpy()
         assert np.allclose(shel, 1.0 - exp)
 
     def test_empty_inputs_return_empty_dict(self) -> None:
@@ -213,7 +213,7 @@ class TestTerrainFoundationPipeline:
             terrain_df, landcover_df, coast_df, flow_accumulation=fa,
         )
         fa_out = (
-            outputs["terrain_flow_accumulation"].sort_values("hex_id").reset_index(drop=True)
+            outputs["grid_static_flow_accumulation"].sort_values("hex_id").reset_index(drop=True)
         )
         expected = fa.sort_values("h3_index_res9").reset_index(drop=True)
         assert np.allclose(
@@ -241,11 +241,11 @@ class TestTerrainFoundationPipeline:
     ) -> None:
         cfg = TerrainFoundationConfig(config_version="99.0-test", coastal_decay_lambda_km_inv=0.5)
         outputs = TerrainFoundationPipeline(cfg).run(terrain_df, landcover_df, coast_df)
-        assert (outputs["terrain_elevation"]["config_version"] == "99.0-test").all()
+        assert (outputs["grid_static_terrain_elevation"]["config_version"] == "99.0-test").all()
         # Stronger decay -> smaller exposure values for the same distances.
-        ce_strong = outputs["terrain_coastal_exposure"]["coastal_exposure"].to_numpy()
+        ce_strong = outputs["grid_static_coastal_exposure"]["coastal_exposure"].to_numpy()
         default_outputs = TerrainFoundationPipeline().run(terrain_df, landcover_df, coast_df)
-        ce_default = default_outputs["terrain_coastal_exposure"]["coastal_exposure"].to_numpy()
+        ce_default = default_outputs["grid_static_coastal_exposure"]["coastal_exposure"].to_numpy()
         assert np.all(ce_strong <= ce_default + 1e-9)
 
 
@@ -289,47 +289,47 @@ class TestClimatologyFoundationPipeline:
     def test_produces_all_8_tables(self, observations: pd.DataFrame) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
         expected = {
-            "climatology_monthly", "climatology_seasonal",
-            "anomaly_surfaces", "percentile_surfaces",
-            "threshold_surfaces", "event_segments",
-            "return_period_proxy", "extreme_event_counts",
+            "grid_monthly_climatology", "grid_seasonal_climatology",
+            "grid_daily_anomalies", "grid_daily_percentiles",
+            "grid_daily_thresholds", "grid_event_segments",
+            "grid_return_period_proxy", "grid_extreme_event_counts",
         }
         assert set(outputs.keys()) == expected
 
     def test_monthly_climatology_cardinality(self, observations: pd.DataFrame) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations)
         # 3 cells x 2 variables x 12 months
-        assert len(outputs["climatology_monthly"]) == 3 * 2 * 12
-        assert set(outputs["climatology_monthly"]["month"].unique()) == set(range(1, 13))
+        assert len(outputs["grid_monthly_climatology"]) == 3 * 2 * 12
+        assert set(outputs["grid_monthly_climatology"]["month"].unique()) == set(range(1, 13))
 
     def test_seasonal_climatology_cardinality(self, observations: pd.DataFrame) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations)
         # 3 cells x 2 variables x 4 seasons
-        assert len(outputs["climatology_seasonal"]) == 3 * 2 * 4
-        assert set(outputs["climatology_seasonal"]["season"].unique()) == {
+        assert len(outputs["grid_seasonal_climatology"]) == 3 * 2 * 4
+        assert set(outputs["grid_seasonal_climatology"]["season"].unique()) == {
             "DJF", "MAM", "JJA", "SON",
         }
 
     def test_anomaly_long_format_matches_input_rows(self, observations: pd.DataFrame) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations)
-        assert len(outputs["anomaly_surfaces"]) == len(observations)
+        assert len(outputs["grid_daily_anomalies"]) == len(observations)
 
     def test_threshold_table_only_for_thresholded_variables(
         self, observations: pd.DataFrame,
     ) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
-        ts = outputs["threshold_surfaces"]
+        ts = outputs["grid_daily_thresholds"]
         assert set(ts["variable"].unique()) == {"temp"}
         assert (ts["threshold"] == 15.0).all()
         # No threshold provided -> empty event_segments + extreme_event_counts.
         empty = ClimatologyFoundationPipeline().run(observations)
-        assert len(empty["threshold_surfaces"]) == 0
-        assert len(empty["event_segments"]) == 0
-        assert len(empty["extreme_event_counts"]) == 0
+        assert len(empty["grid_daily_thresholds"]) == 0
+        assert len(empty["grid_event_segments"]) == 0
+        assert len(empty["grid_extreme_event_counts"]) == 0
 
     def test_event_segments_have_required_columns(self, observations: pd.DataFrame) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations, thresholds={"temp": 15.0})
-        events = outputs["event_segments"]
+        events = outputs["grid_event_segments"]
         assert len(events) > 0
         required = {
             "variable", "event_id", "event_start", "event_end", "duration_days",
@@ -344,7 +344,7 @@ class TestClimatologyFoundationPipeline:
         self, observations: pd.DataFrame,
     ) -> None:
         outputs = ClimatologyFoundationPipeline().run(observations)
-        rp = outputs["return_period_proxy"]
+        rp = outputs["grid_return_period_proxy"]
         assert len(rp) == 3 * 2
         # RP > 0 by construction.
         assert (rp["return_period_years"] > 0).all()
