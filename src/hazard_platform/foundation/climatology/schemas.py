@@ -1,4 +1,12 @@
-"""StructType definitions for ``foundation.climatology_*`` and related tables."""
+"""StructType definitions for ``foundation.grid_*_climatology`` and related tables.
+
+Naming follows the master spec: ``grid_monthly_*`` and ``grid_seasonal_*``
+for the monthly/seasonal climatology aggregates, and ``grid_daily_*`` for
+the per-observation surfaces (anomalies, percentiles, threshold flags).
+Event-segment, return-period, and extreme-event-count tables stay at
+``grid_event_segments`` / ``grid_return_period_proxy`` /
+``grid_extreme_event_counts``.
+"""
 
 from __future__ import annotations
 
@@ -14,34 +22,34 @@ from pyspark.sql.types import (
 from hazard_platform.foundation._base import foundation_table_schema
 
 _VALUE_FIELDS: dict[str, list[StructField]] = {
-    "climatology_monthly": [
+    "grid_monthly_climatology": [
         StructField("variable", StringType()),
         StructField("month", IntegerType()),
         StructField("mean", DoubleType()),
         StructField("std", DoubleType()),
     ],
-    "climatology_seasonal": [
+    "grid_seasonal_climatology": [
         StructField("variable", StringType()),
         StructField("season", StringType()),
         StructField("mean", DoubleType()),
         StructField("std", DoubleType()),
     ],
-    "percentile_surfaces": [
+    "grid_daily_percentiles": [
         StructField("variable", StringType()),
         StructField("value", DoubleType()),
         StructField("percentile", DoubleType()),
     ],
-    "anomaly_surfaces": [
+    "grid_daily_anomalies": [
         StructField("variable", StringType()),
         StructField("anomaly", DoubleType()),
         StructField("z_anomaly", DoubleType()),
     ],
-    "threshold_surfaces": [
+    "grid_daily_thresholds": [
         StructField("variable", StringType()),
         StructField("threshold", DoubleType()),
         StructField("exceedance_flag", IntegerType()),
     ],
-    "event_segments": [
+    "grid_event_segments": [
         StructField("variable", StringType()),
         StructField("event_id", StringType()),
         StructField("event_start", DateType()),
@@ -52,11 +60,11 @@ _VALUE_FIELDS: dict[str, list[StructField]] = {
         StructField("antecedent_state", DoubleType()),
         StructField("recovery_period_days", IntegerType()),
     ],
-    "return_period_proxy": [
+    "grid_return_period_proxy": [
         StructField("variable", StringType()),
         StructField("return_period_years", DoubleType()),
     ],
-    "extreme_event_counts": [
+    "grid_extreme_event_counts": [
         StructField("variable", StringType()),
         StructField("window_days", IntegerType()),
         StructField("count", IntegerType()),
