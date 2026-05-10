@@ -681,3 +681,124 @@ class TestEnergyBalanceFoundationPipeline:
         # Hargreaves can be 0 in winter; verify column exists and method code is 1.
         assert "et0_mm_day" in et0.columns
         assert (et0["et0_method"] == 1.0).all()
+
+
+def _silver_moisture_fixture(*, n_cells: int = 3, n_days: int = 30) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2026-01-01", periods=n_days, freq="D")
+    rows = []
+    for i in range(n_cells):
+        for d in dates:
+            rh = float(np.clip(60.0 + 25.0 * rng.random(), 0.0, 100.0))
+            rows.append({
+                "h3_index_res9": f"89283473{i:03d}ffffff",
+                "grid_cell_id": f"cell_{i:03d}",
+                "h3_res7": f"872834{i:02d}ff",
+                "h3_res8": f"88283473{i:02d}ff",
+                "centroid_lat": 41.5,
+                "centroid_lon": -71.5 - 0.01 * i,
+                "date": d,
+                "rh_pct": rh,
+                "precip_mm": float(max(0.0, rng.standard_normal() + 0.5)),
+                "t_air_c": float(5.0 + 8.0 * rng.standard_normal()),
+                "wind_mps": float(max(0.0, 4.0 + 1.5 * rng.standard_normal())),
+                "sw_in_w_m2": float(max(0.0, 300.0 + 100.0 * rng.standard_normal())),
+                "vpd_kpa": float(max(0.0, 0.5 + 0.3 * rng.standard_normal())),
+                "t_surface_c": float(5.0 + 9.0 * rng.standard_normal()),
+                "canopy_fraction": float(np.clip(0.3 + 0.2 * rng.standard_normal(), 0.0, 1.0)),
+            })
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestMoistureFoundationPipeline:
+    @pytest.fixture
+    def forcing(self) -> pd.DataFrame:
+        return _silver_moisture_fixture(n_cells=3, n_days=30)
+
+    def test_produces_all_7_tables(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        outputs = MoistureFoundationPipeline().run(forcing)
+        expected = {
+            "grid_daily_moisture_wetness_indicator",
+            "grid_daily_moisture_time_of_wetness",
+            "grid_daily_moisture_wet_dry_cycles",
+            "grid_daily_moisture_humidity_persistence",
+            "grid_daily_moisture_condensation_favorability",
+            "grid_daily_moisture_surface_retention",
+            "grid_daily_moisture_drying_rate_proxy",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_wide_tables_have_one_row_per_observation(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        outputs = MoistureFoundationPipeline().run(forcing)
+        for name in [
+            "grid_daily_moisture_wetness_indicator",
+            "grid_daily_moisture_condensation_favorability",
+            "grid_daily_moisture_surface_retention",
+            "grid_daily_moisture_drying_rate_proxy",
+        ]:
+            assert len(outputs[name]) == len(forcing), name
+
+    def test_long_tables_have_one_row_per_obs_per_window(
+        self, forcing: pd.DataFrame,
+    ) -> None:
+        from hazard_platform.foundation.moisture import (
+            MoistureFoundationConfig,
+            MoistureFoundationPipeline,
+        )
+        cfg = MoistureFoundationConfig()
+        outputs = MoistureFoundationPipeline(cfg).run(forcing)
+        assert len(outputs["grid_daily_moisture_time_of_wetness"]) == (
+            len(forcing) * len(cfg.tow_window_days)
+        )
+        assert len(outputs["grid_daily_moisture_wet_dry_cycles"]) == (
+            len(forcing) * len(cfg.wd_cycle_window_days)
+        )
+        assert len(outputs["grid_daily_moisture_humidity_persistence"]) == (
+            len(forcing) * len(cfg.humidity_persistence_window_days)
+        )
+
+    def test_tow_in_unit_interval(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        outputs = MoistureFoundationPipeline().run(forcing)
+        tow = outputs["grid_daily_moisture_time_of_wetness"]["tow_fraction"]
+        assert (tow >= 0.0).all() and (tow <= 1.0).all()
+
+    def test_canonical_envelope_present(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        outputs = MoistureFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_missing_required_column_raises(self) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match="rh_pct|precip_mm"):
+            MoistureFoundationPipeline().run(bad)
+
+    def test_empty_returns_empty(self) -> None:
+        from hazard_platform.foundation.moisture import MoistureFoundationPipeline
+        empty = pd.DataFrame(columns=[
+            "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+            "centroid_lat", "centroid_lon", "date", "rh_pct", "precip_mm",
+        ])
+        assert MoistureFoundationPipeline().run(empty) == {}
+
+    def test_custom_threshold_changes_wetness_count(
+        self, forcing: pd.DataFrame,
+    ) -> None:
+        from hazard_platform.foundation.moisture import (
+            MoistureFoundationConfig,
+            MoistureFoundationPipeline,
+        )
+        loose = MoistureFoundationConfig(rh_wet_threshold_pct=50.0)
+        strict = MoistureFoundationConfig(rh_wet_threshold_pct=99.0)
+        out_loose = MoistureFoundationPipeline(loose).run(forcing)
+        out_strict = MoistureFoundationPipeline(strict).run(forcing)
+        assert (
+            out_loose["grid_daily_moisture_wetness_indicator"]["w_flag"].sum()
+            >= out_strict["grid_daily_moisture_wetness_indicator"]["w_flag"].sum()
+        )
