@@ -1,8 +1,29 @@
-# Atmospheric Moisture / Wetness Regime engine config.
-# Bound to hazard_platform.foundation.moisture.config.MoistureFoundationConfig.
-# TODO (Phase B5): add retention decay constants per surface type.
+moisture:
+  model_version: "0.1.0"
+  config_version: "0.1.0"
 
-rh_wet_threshold: 80.0
-precip_wet_threshold_mm: 0.1
-tow_window_days: [1, 3, 7, 30]
-wd_cycle_window_days: 30
+  # Wetness indicator thresholds.
+  rh_wet_threshold_pct: 80.0
+  precip_wet_threshold_mm: 0.1
+
+  # Rolling windows.
+  tow_window_days: [1, 3, 7, 30]
+  wd_cycle_window_days: [7, 30]
+  humidity_persistence_window_days: [3, 7, 30]
+
+  # Condensation logistic shape.
+  condensation_rh_coef: 2.0
+  condensation_temp_diff_coef: 0.5
+  condensation_wind_coef: 0.5
+  condensation_radiation_coef: 1.0
+  condensation_intercept: -1.5
+
+  # Drying rate logistic shape.
+  drying_vpd_coef: 2.0
+  drying_wind_coef: 0.5
+  drying_radiation_coef: 1.0
+  drying_temp_coef: 0.5
+  drying_intercept: -1.0
+
+  # Surface retention.
+  retention_canopy_weight: 0.3
