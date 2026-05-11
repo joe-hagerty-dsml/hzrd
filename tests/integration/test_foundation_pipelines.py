@@ -910,3 +910,141 @@ class TestPhaseFoundationPipeline:
             "t_min_c", "t_max_c", "rh_pct", "precip_mm",
         ])
         assert PhaseFoundationPipeline().run(empty) == {}
+
+
+def _silver_hydrology_fixture(*, n_cells: int = 3, n_days: int = 60) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2026-04-01", periods=n_days, freq="D")
+    rows = []
+    hsg_pool = np.array(["A", "B", "C", "D"])
+    for i in range(n_cells):
+        cell_hsg = str(hsg_pool[i % len(hsg_pool)])
+        for d in dates:
+            rows.append({
+                "h3_index_res9": f"89283473{i:03d}ffffff",
+                "grid_cell_id": f"cell_{i:03d}",
+                "h3_res7": f"872834{i:02d}ff",
+                "h3_res8": f"88283473{i:02d}ff",
+                "centroid_lat": 41.5,
+                "centroid_lon": -71.5 - 0.01 * i,
+                "date": d,
+                "precip_mm": float(max(0.0, rng.exponential(2.0))),
+                "et0_mm_day": float(max(0.0, 3.0 + rng.standard_normal())),
+                "awc_mm": 200.0,
+                "hsg": cell_hsg,
+                "slope_deg": 5.0,
+                "twi": 8.0,
+                "flow_accumulation": 5.0,
+            })
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestHydrologyFoundationPipeline:
+    @pytest.fixture
+    def forcing(self) -> pd.DataFrame:
+        return _silver_hydrology_fixture(n_cells=3, n_days=60)
+
+    def test_produces_all_13_tables(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        outputs = HydrologyFoundationPipeline().run(forcing)
+        expected = {
+            "grid_daily_hydro_effective_precipitation",
+            "grid_daily_hydro_infiltration_capacity",
+            "grid_daily_hydro_actual_infiltration",
+            "grid_daily_hydro_surface_runoff",
+            "grid_daily_hydro_drainage",
+            "grid_daily_hydro_soil_storage",
+            "grid_daily_hydro_soil_saturation",
+            "grid_daily_hydro_flow_concentration",
+            "grid_daily_hydro_ponding",
+            "grid_daily_hydro_shallow_groundwater_proxy",
+            "grid_daily_hydro_wetness_persistence",
+            "grid_daily_hydro_antecedent_precipitation",
+            "grid_daily_hydro_climatic_water_deficit",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_storage_bounded_by_capacity(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        outputs = HydrologyFoundationPipeline().run(forcing)
+        st = outputs["grid_daily_hydro_soil_storage"]
+        assert (st["storage_mm"] >= 0.0).all()
+        assert (st["storage_mm"] <= st["capacity_mm"]).all()
+
+    def test_saturation_in_unit_interval(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        outputs = HydrologyFoundationPipeline().run(forcing)
+        sat = outputs["grid_daily_hydro_soil_saturation"]["saturation"]
+        assert (sat >= 0.0).all() and (sat <= 1.0).all()
+
+    def test_water_balance_per_step(self, forcing: pd.DataFrame) -> None:
+        """Per-cell-day, P = R + I + (P_eff - I)_overflow.
+
+        With capacity-limited infiltration, P_eff that exceeds I goes to
+        nothing in this simple model — but R + min(P_eff, I_cap, room) ==
+        P - max(P_eff - I_cap_or_room, 0). Verify R + I <= P.
+        """
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        outputs = HydrologyFoundationPipeline().run(forcing)
+        r = outputs["grid_daily_hydro_surface_runoff"]["r_mm"].to_numpy()
+        i = outputs["grid_daily_hydro_actual_infiltration"]["i_mm"].to_numpy()
+        p = forcing["precip_mm"].to_numpy()
+        assert np.all(r + i <= p + 1e-9)
+
+    def test_long_tables_have_per_window_rows(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.hydrology import (
+            HydrologyFoundationConfig, HydrologyFoundationPipeline,
+        )
+        cfg = HydrologyFoundationConfig()
+        outputs = HydrologyFoundationPipeline(cfg).run(forcing)
+        assert len(outputs["grid_daily_hydro_wetness_persistence"]) == (
+            len(forcing) * len(cfg.wetness_persistence_window_days)
+        )
+        assert len(outputs["grid_daily_hydro_antecedent_precipitation"]) == (
+            len(forcing) * len(cfg.antecedent_precipitation_window_days)
+        )
+
+    def test_canonical_envelope_present(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        outputs = HydrologyFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_drier_hsg_more_runoff(self) -> None:
+        """HSG D (clayey, low infiltration) should produce more runoff than A."""
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        rng = np.random.default_rng(0)
+        dates = pd.date_range("2026-04-01", periods=14, freq="D")
+        base = lambda hsg, hex_id: pd.DataFrame([
+            {
+                "h3_index_res9": hex_id, "grid_cell_id": "c",
+                "h3_res7": "x", "h3_res8": "y",
+                "centroid_lat": 41.5, "centroid_lon": -71.5,
+                "date": d, "precip_mm": 10.0, "et0_mm_day": 3.0,
+                "awc_mm": 200.0, "hsg": hsg,
+                "slope_deg": 5.0, "twi": 8.0, "flow_accumulation": 5.0,
+            } for d in dates
+        ])
+        a = HydrologyFoundationPipeline().run(base("A", "8928347a000ffffff"))
+        d = HydrologyFoundationPipeline().run(base("D", "8928347d000ffffff"))
+        assert (
+            d["grid_daily_hydro_surface_runoff"]["r_mm"].sum()
+            > a["grid_daily_hydro_surface_runoff"]["r_mm"].sum()
+        )
+
+    def test_missing_required_column_raises(self) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match="precip_mm|et0_mm_day|awc_mm"):
+            HydrologyFoundationPipeline().run(bad)
+
+    def test_empty_returns_empty(self) -> None:
+        from hazard_platform.foundation.hydrology import HydrologyFoundationPipeline
+        empty = pd.DataFrame(columns=[
+            "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+            "centroid_lat", "centroid_lon", "date", "precip_mm", "et0_mm_day",
+            "awc_mm", "hsg", "slope_deg", "twi", "flow_accumulation",
+        ])
+        assert HydrologyFoundationPipeline().run(empty) == {}
