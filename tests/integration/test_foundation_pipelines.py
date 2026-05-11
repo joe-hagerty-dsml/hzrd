@@ -1048,3 +1048,130 @@ class TestHydrologyFoundationPipeline:
             "awc_mm", "hsg", "slope_deg", "twi", "flow_accumulation",
         ])
         assert HydrologyFoundationPipeline().run(empty) == {}
+
+
+def _silver_soil_state_fixture(*, n_cells: int = 3, n_days: int = 60) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2026-01-01", periods=n_days, freq="D")
+    rows = []
+    drainage_pool = ["well", "moderately_well", "poorly", "very_poorly"]
+    for i in range(n_cells):
+        for d in dates:
+            doy = d.dayofyear
+            seasonal_t = -8.0 + 16.0 * np.sin(2 * np.pi * (doy - 80) / 365)
+            rows.append({
+                "h3_index_res9": f"89283473{i:03d}ffffff",
+                "grid_cell_id": f"cell_{i:03d}",
+                "h3_res7": f"872834{i:02d}ff",
+                "h3_res8": f"88283473{i:02d}ff",
+                "centroid_lat": 41.5,
+                "centroid_lon": -71.5 - 0.01 * i,
+                "date": d,
+                "awc_mm": 200.0,
+                "drainage_class": drainage_pool[i % len(drainage_pool)],
+                "permeability_mm_h": 5.0 + 5.0 * float(rng.random()),
+                "restrictive_depth_cm": 60.0,
+                "clay_fraction": 0.10 + 0.20 * (i % 4) / 3.0,
+                "silt_fraction": 0.40,
+                "saturation": float(np.clip(0.45 + 0.2 * rng.standard_normal(), 0.0, 1.0)),
+                "soil_temp_c": float(seasonal_t + 0.5 * rng.standard_normal()),
+                "gw_proxy": float(np.clip(0.5 + 0.1 * rng.standard_normal(), 0.0, 1.0)),
+                "ponding_mm": float(max(0.0, rng.exponential(1.0))),
+            })
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestSoilStateFoundationPipeline:
+    @pytest.fixture
+    def forcing(self) -> pd.DataFrame:
+        return _silver_soil_state_fixture()
+
+    def test_produces_all_9_tables(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        expected = {
+            "grid_static_soil_storage_capacity",
+            "grid_static_soil_drainage_limitation",
+            "grid_static_soil_restrictive_layer_support",
+            "grid_static_soil_shrink_swell_support",
+            "grid_static_soil_frost_susceptibility",
+            "grid_daily_soil_frozen_state_support",
+            "grid_daily_soil_moisture_cycle_amplitude",
+            "grid_daily_soil_foundation_instability_support",
+            "grid_daily_soil_underground_moisture_exposure",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_static_tables_one_row_per_cell(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        n_cells = forcing["h3_index_res9"].nunique()
+        for name in [
+            "grid_static_soil_storage_capacity",
+            "grid_static_soil_drainage_limitation",
+            "grid_static_soil_restrictive_layer_support",
+            "grid_static_soil_shrink_swell_support",
+            "grid_static_soil_frost_susceptibility",
+        ]:
+            assert len(outputs[name]) == n_cells, name
+
+    def test_daily_tables_one_row_per_observation(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        for name in [
+            "grid_daily_soil_frozen_state_support",
+            "grid_daily_soil_moisture_cycle_amplitude",
+            "grid_daily_soil_foundation_instability_support",
+            "grid_daily_soil_underground_moisture_exposure",
+        ]:
+            assert len(outputs[name]) == len(forcing), name
+
+    def test_supports_in_unit_interval(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        for table, col in [
+            ("grid_static_soil_drainage_limitation", "dl"),
+            ("grid_static_soil_restrictive_layer_support", "rl_support"),
+            ("grid_static_soil_shrink_swell_support", "ss_support"),
+            ("grid_static_soil_frost_susceptibility", "fs_support"),
+            ("grid_daily_soil_frozen_state_support", "fz_support"),
+            ("grid_daily_soil_foundation_instability_support", "fi_support"),
+            ("grid_daily_soil_underground_moisture_exposure", "ume"),
+        ]:
+            v = outputs[table][col].to_numpy()
+            assert np.all((v >= 0.0) & (v <= 1.0)), f"{table}.{col}"
+
+    def test_canonical_envelope_present(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_winter_more_frozen_than_summer(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        outputs = SoilStateFoundationPipeline().run(forcing)
+        fz = outputs["grid_daily_soil_frozen_state_support"]
+        # Forcing is Jan-Mar; winter days should have notable frozen support
+        # while late-spring days should not.
+        early = fz[pd.to_datetime(fz["date"]) < pd.Timestamp("2026-02-01")]["fz_support"]
+        late = fz[pd.to_datetime(fz["date"]) > pd.Timestamp("2026-02-15")]["fz_support"]
+        assert early.mean() >= late.mean()
+
+    def test_missing_required_column_raises(self) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match="awc_mm|saturation|soil_temp_c"):
+            SoilStateFoundationPipeline().run(bad)
+
+    def test_empty_returns_empty(self) -> None:
+        from hazard_platform.foundation.soil_state import SoilStateFoundationPipeline
+        empty = pd.DataFrame(columns=[
+            "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+            "centroid_lat", "centroid_lon", "date",
+            "awc_mm", "drainage_class", "permeability_mm_h", "restrictive_depth_cm",
+            "clay_fraction", "silt_fraction",
+            "saturation", "soil_temp_c", "gw_proxy", "ponding_mm",
+        ])
+        assert SoilStateFoundationPipeline().run(empty) == {}

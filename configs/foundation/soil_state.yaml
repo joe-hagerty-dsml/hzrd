@@ -1,8 +1,41 @@
-# Soil Physical State engine config.
-# Bound to hazard_platform.foundation.soil_state.config.SoilStateFoundationConfig.
-# TODO (Phase B8): fill drainage-class and texture-weight tables.
+soil_state:
+  model_version: "0.1.0"
+  config_version: "0.1.0"
 
-drainage_class_weights: {}
-frost_susceptibility_texture_weights: {}
-shrink_swell_clay_scaling: 1.0
-frozen_state_duration_days: 3
+  # Drainage class baseline.
+  drainage_class_to_limitation:
+    well: 0.0
+    moderately_well: 0.2
+    somewhat_poorly: 0.5
+    poorly: 0.8
+    very_poorly: 1.0
+  drainage_limitation_default: 0.5
+  drainage_permeability_scale_mm_h: 10.0
+  drainage_restrictive_depth_scale_cm: 100.0
+  drainage_permeability_weight: 0.5
+  drainage_restrictive_weight: 0.3
+
+  # Restrictive layer.
+  restrictive_layer_depth_scale_cm: 100.0
+
+  # Shrink-swell from clay.
+  shrink_swell_clay_threshold: 0.20
+  shrink_swell_clay_scale: 0.50
+
+  # Frost susceptibility weights.
+  frost_silt_weight: 1.5
+  frost_clay_weight: 0.4
+
+  # Frozen-state shape.
+  frozen_state_temp_slope: 1.0
+
+  # Foundation instability.
+  fi_weight_saturation: 0.30
+  fi_weight_drainage: 0.20
+  fi_weight_shrink_swell: 0.20
+  fi_weight_frost: 0.20
+  fi_weight_groundwater: 0.10
+  fi_intercept: -0.5
+
+  # Moisture cycle window.
+  moisture_cycle_window_days: 30
