@@ -802,3 +802,111 @@ class TestMoistureFoundationPipeline:
             out_loose["grid_daily_moisture_wetness_indicator"]["w_flag"].sum()
             >= out_strict["grid_daily_moisture_wetness_indicator"]["w_flag"].sum()
         )
+
+
+def _silver_phase_fixture(*, n_cells: int = 3, n_days: int = 14) -> pd.DataFrame:
+    """Mixed-season fixture for phase partitioning integration."""
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2026-01-15", periods=n_days, freq="D")  # mid-winter
+    rows = []
+    for i in range(n_cells):
+        for d in dates:
+            t_min = float(-5.0 + 4.0 * rng.standard_normal())
+            t_max = float(t_min + 6.0 + abs(rng.standard_normal()))
+            rows.append({
+                "h3_index_res9": f"89283473{i:03d}ffffff",
+                "grid_cell_id": f"cell_{i:03d}",
+                "h3_res7": f"872834{i:02d}ff",
+                "h3_res8": f"88283473{i:02d}ff",
+                "centroid_lat": 41.5,
+                "centroid_lon": -71.5 - 0.01 * i,
+                "date": d,
+                "t_min_c": t_min,
+                "t_max_c": t_max,
+                "rh_pct": float(np.clip(80.0 + 10.0 * rng.standard_normal(), 0.0, 100.0)),
+                "precip_mm": float(max(0.0, rng.exponential(2.0))),
+                "t_surface_c": float(0.5 * (t_min + t_max) - 1.0),
+                "surface_retention": 0.6,
+                "wetness_support": 0.7,
+                "antecedent_snow_state": float(np.clip(rng.random(), 0.0, 1.0)),
+            })
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.integration
+class TestPhaseFoundationPipeline:
+    @pytest.fixture
+    def forcing(self) -> pd.DataFrame:
+        return _silver_phase_fixture()
+
+    def test_produces_all_9_tables(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        expected = {
+            "grid_daily_phase_liquid_fraction",
+            "grid_daily_phase_snow_fraction",
+            "grid_daily_phase_freezing_rain_support",
+            "grid_daily_phase_wet_snow_support",
+            "grid_daily_phase_mixed_precip_support",
+            "grid_daily_phase_rain_on_snow_support",
+            "grid_daily_phase_near_freezing_precipitation",
+            "grid_daily_phase_liquid_equivalent_precipitation",
+            "grid_daily_phase_snow_water_equivalent_proxy",
+        }
+        assert set(outputs.keys()) == expected
+
+    def test_row_count_matches_forcing(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert len(df) == len(forcing), name
+
+    def test_phase_fractions_sum_to_one(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        f_liq = outputs["grid_daily_phase_liquid_fraction"]["f_liq"].to_numpy()
+        f_snow = outputs["grid_daily_phase_snow_fraction"]["f_snow"].to_numpy()
+        assert np.allclose(f_liq + f_snow, 1.0)
+
+    def test_p_liq_plus_swe_equals_precip(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        p_liq = outputs["grid_daily_phase_liquid_equivalent_precipitation"]["p_liquid_mm"].to_numpy()
+        swe = outputs["grid_daily_phase_snow_water_equivalent_proxy"]["swe_proxy_mm"].to_numpy()
+        precip = forcing["precip_mm"].to_numpy()
+        assert np.allclose(p_liq + swe, precip, atol=1e-6)
+
+    def test_supports_in_unit_interval(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        for table, col in [
+            ("grid_daily_phase_liquid_fraction", "f_liq"),
+            ("grid_daily_phase_snow_fraction", "f_snow"),
+            ("grid_daily_phase_freezing_rain_support", "fr_support"),
+            ("grid_daily_phase_wet_snow_support", "ws_support"),
+            ("grid_daily_phase_rain_on_snow_support", "ros_support"),
+        ]:
+            v = outputs[table][col].to_numpy()
+            assert np.all((v >= 0.0) & (v <= 1.0)), f"{table}.{col}"
+
+    def test_canonical_envelope_present(self, forcing: pd.DataFrame) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        outputs = PhaseFoundationPipeline().run(forcing)
+        for name, df in outputs.items():
+            assert (df["canonical_crs"] == "EPSG:4326").all(), name
+            assert (df["mode"].isin(VALID_MODES)).all(), name
+
+    def test_missing_required_column_raises(self) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        bad = pd.DataFrame({"h3_index_res9": ["x"]})
+        with pytest.raises(KeyError, match="t_min_c|t_max_c|rh_pct|precip_mm"):
+            PhaseFoundationPipeline().run(bad)
+
+    def test_empty_returns_empty(self) -> None:
+        from hazard_platform.foundation.phase import PhaseFoundationPipeline
+        empty = pd.DataFrame(columns=[
+            "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+            "centroid_lat", "centroid_lon", "date",
+            "t_min_c", "t_max_c", "rh_pct", "precip_mm",
+        ])
+        assert PhaseFoundationPipeline().run(empty) == {}
