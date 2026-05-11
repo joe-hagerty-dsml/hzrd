@@ -6,13 +6,20 @@ from pydantic import BaseModel, Field
 
 
 class PhaseFoundationConfig(BaseModel):
-    """Thresholds and shape parameters for precipitation phase partition."""
+    """Thresholds and shape parameters for precipitation-phase partitioning."""
 
-    t_phase_c: float = Field(default=1.0, description="T_mean at which f_liq = 0.5.")
-    logistic_slope: float = Field(default=1.5, description="a in logistic(a * (T - T_phase)).")
-    near_freezing_half_width_c: float = Field(
-        default=1.5,
-        description="Half-width of the 'near-freezing' band around 0 C.",
-    )
-    wet_snow_rh_threshold: float = Field(default=90.0)
-    # TODO: expand in Phase B6.
+    # Logistic phase split: f_liq = sigmoid(a * (T_wb - T_phase)).
+    t_phase_c: float = Field(default=1.0, description="T_wetbulb at which f_liq = 0.5.")
+    logistic_slope: float = Field(default=1.5, ge=0.1)
+
+    # Near-freezing Gaussian support: NF = exp(-T^2/(2*sigma^2)).
+    near_freezing_sigma_c: float = Field(default=1.5, gt=0.0)
+
+    # Surface-temperature freezing support (sigmoid -b * T_surface).
+    surface_freezing_slope: float = Field(default=1.0, ge=0.1)
+
+    # Mixed precip threshold.
+    mixed_precip_threshold_mm: float = Field(default=0.5, ge=0.0)
+
+    model_version: str = Field(default="0.1.0")
+    config_version: str = Field(default="0.1.0")
