@@ -1,12 +1,32 @@
 """Pure-Python computation kernels for the thermal stress hazard model.
 
-All functions operate on numpy arrays. Each maps directly to a spec equation.
+After the foundation-first refactor (Phase 3d), primitives that overlap
+with Level 1 / Level 2 foundation engines are thin wrappers around the
+canonical implementations:
+
+- ``mean_temperature``                  -> ``foundation.energy_balance.kernels.mean_temperature``
+- ``diurnal_range``                     -> ``foundation.energy_balance.kernels.diurnal_range`` (post-clipped)
+- ``rolling_sum``                       -> ``foundation.temporal.rolling.rolling_sum``
+- ``rolling_mean``                      -> ``foundation.temporal.rolling.rolling_mean``
+- ``rolling_count_true``                -> ``foundation.temporal.rolling.rolling_sum`` (over float indicator)
+- ``chronic_cycle_functional``          -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+- ``chronic_baseline_functional``       -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+
+Thermal-specific physics — validation, HDD/CDD, hot/cold/extreme/hard-freeze
+indicators, solar_thermal_loading (rad+T+VPD composite), freeze-thaw
+indicator, thermal-baseline favorability, cell-local monthly climatology
++ anomaly + percentile rank, normalization, hazard index — stays here.
+The monthly-climatology block remains local because the foundation
+Climatology engine is currently silver-observation-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
 # Section 2 — Validation
@@ -32,23 +52,31 @@ def validate_radiation(
 
 
 # ===========================================================================
-# Section 3 — Core Derived Quantities
+# Section 3 — Core Derived Quantities (delegate to foundation.energy_balance)
 # ===========================================================================
 
 
 def mean_temperature(
     t_min: NDArray[np.float64], t_max: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """T_mean(x,t) = 0.5 * (T_min + T_max)."""
-    return 0.5 * (t_min + t_max)
+    """``T_mean = 0.5 * (T_min + T_max)``.
+
+    Wrapper around :func:`foundation.energy_balance.kernels.mean_temperature`.
+    """
+    return _eb_kernels.mean_temperature(t_min, t_max)
 
 
 def diurnal_range(
     t_min: NDArray[np.float64], t_max: NDArray[np.float64],
     clip_max: float = 40.0,
 ) -> NDArray[np.float64]:
-    """DeltaT(x,t) = T_max - T_min, clipped nonnegative."""
-    return np.clip(t_max - t_min, 0.0, clip_max)
+    """``DeltaT = T_max - T_min`` clipped to ``[0, clip_max]``.
+
+    Wraps :func:`foundation.energy_balance.kernels.diurnal_range` (which
+    returns the raw, signed difference) and applies the thermal-specific
+    non-negative + upper-bound clip.
+    """
+    return np.clip(_eb_kernels.diurnal_range(t_min, t_max), 0.0, clip_max)
 
 
 # ===========================================================================
@@ -119,7 +147,9 @@ def solar_thermal_loading(
     """Q_solar(x,t) = w_rad*Rad_n + w_temp*T_n + w_vpd*VPD_n.
 
     All components are min-max normalized before weighting.
-    Bounded [0, 1].
+    Bounded [0, 1]. Thermal-specific composite (not the same as
+    ``foundation.energy_balance.solar_warming_support``, which doesn't
+    take VPD).
     """
     total = w_rad + w_temp + w_vpd
     q = (
@@ -148,9 +178,18 @@ def freeze_thaw_cycle(
 def chronic_cycle_functional(
     delta_t: NDArray[np.float64], kappa: float = 1.3,
 ) -> NDArray[np.float64]:
-    """C_cycle_cum(x,t) = cumsum(DeltaT^kappa)."""
-    powered = np.power(np.maximum(delta_t, 0.0), kappa)
-    return np.nancumsum(powered)
+    """C_cycle_cum(x,t) = cumsum(DeltaT^kappa).
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative ``delta_t`` is clipped to 0 so the
+    fractional exponent stays real-valued (matching the previous
+    in-package contract).
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(delta_t, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ===========================================================================
@@ -184,49 +223,36 @@ def thermal_baseline_favorability(
 
 
 # ===========================================================================
-# Section 9 — Temporal Operators
+# Section 9 — Temporal Operators (delegate to foundation.temporal.rolling)
 # ===========================================================================
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling sum over window (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.sum(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling mean over window (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.mean(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_count_true(
     indicator: NDArray[np.bool_], window: int,
 ) -> NDArray[np.float64]:
-    """Rolling count of True values over window."""
-    n = len(indicator)
-    result = np.full(n, np.nan)
-    ind_int = indicator.astype(np.float64)
-    for i in range(window - 1, n):
-        result[i] = np.sum(ind_int[i - window + 1: i + 1])
-    return result
+    """Rolling count of True samples, via :func:`temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(
+        np.asarray(indicator, dtype=np.float64), window=window,
+    )
 
 
 # ===========================================================================
 # Section 10 — Climatology and Anomaly
 # ===========================================================================
+#
+# TODO (Phase 3 follow-up): when the foundation Climatology engine is
+# extended to accept arbitrary derived series (not just silver
+# observations), this block can delegate to it and be removed.
 
 
 def monthly_climatology(
@@ -299,9 +325,17 @@ def empirical_percentile_rank(
 def chronic_baseline_functional(
     t_base: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:
-    """D_thermal(x,t) = cumsum(T_base^kappa)."""
-    powered = np.power(np.maximum(t_base, 0.0), kappa)
-    return np.nancumsum(powered)
+    """D_thermal(x,t) = cumsum(T_base^kappa).
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative inputs are clipped to 0 so the
+    fractional exponent stays real-valued.
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(t_base, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ===========================================================================
