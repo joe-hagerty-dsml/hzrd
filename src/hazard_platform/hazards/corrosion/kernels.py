@@ -1,13 +1,34 @@
 """Pure-Python computation kernels for the atmospheric corrosion hazard model.
 
-All functions operate on numpy arrays and are fully testable without Spark.
-Each function maps directly to an equation from the model specification.
+After the foundation-first refactor (Phase 3e), env-physics primitives that
+overlap with Level 1 / Level 2 foundation engines are thin wrappers around
+the canonical implementations:
+
+- ``rolling_sum``                       -> ``foundation.temporal.rolling.rolling_sum``
+- ``rolling_mean``                      -> ``foundation.temporal.rolling.rolling_mean``
+- ``cumulative_exposure``               -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=1)``
+- ``rolling_cumulative_exposure``       -> ``foundation.temporal.rolling.rolling_sum`` (windowed; this name pre-dates the unambiguous foundation API)
+- ``chronic_corrosion_functional``      -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+- ``wet_dry_cycle_count``               -> ``foundation.moisture.kernels.wet_dry_cycle_count``
+
+Corrosion-specific physics — validation, the daily TOW model
+(``time_of_wetness_daily`` is a corrosion-specific RH+P+T continuous
+fraction, distinct from foundation's binary wetness primitive), chloride /
+sulfur loading, marine enhancement, temperature factor, multiplicative
+baseline favorability, cell-local monthly climatology + anomaly +
+percentile rank, normalization, hazard index — stays here. The
+``wetness_indicator`` adds a temperature gate on top of the foundation
+binary OR so it remains local. The monthly-climatology block remains local
+because the foundation Climatology engine is currently silver-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.moisture import kernels as _moisture_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
 # Section 2 — Data Quality + Validation
@@ -377,20 +398,20 @@ def wet_dry_cycle_count(
 
     WD_k(x,t) = transitions in [t-k+1, t]
 
-    Args:
-        wetness_ind: Boolean wetness indicator time series.
-        window: Window size in days.
-
-    Returns:
-        Rolling cycle count array.
+    Thin wrapper around
+    :func:`foundation.moisture.kernels.wet_dry_cycle_count`, which counts
+    transition pairs ``(W[t], W[t-1])`` and rolling-sums them via
+    :func:`foundation.temporal.rolling.rolling_sum`. Returns float
+    (foundation contract) — same shape and values as the previous
+    in-package implementation.
     """
-    n = len(wetness_ind)
-    w_int = wetness_ind.astype(np.int32)
-    trans = np.abs(np.diff(w_int, prepend=w_int[0]))
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        result[i] = float(np.sum(trans[i - window + 1: i + 1]))
-    return result
+    if window < 2:
+        # Preserve the legacy "single-day window" contract: no transitions
+        # detectable, return zeros (the moisture kernel rejects window < 2).
+        return np.zeros(len(wetness_ind), dtype=np.float64)
+    return _moisture_kernels.wet_dry_cycle_count(
+        np.asarray(wetness_ind, dtype=np.float64), window=window,
+    )
 
 
 # ===========================================================================
@@ -484,17 +505,18 @@ def _safe_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
 def cumulative_exposure(
     c_base: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Compute cumulative corrosive exposure.
+    """Compute open-ended cumulative corrosive exposure.
 
-    C_cum(x,t) = sum(C_base(x,tau)) for tau <= t
+    ``C_cum(x,t) = sum(C_base(x,tau))`` for ``tau <= t``.
 
-    Args:
-        c_base: Corrosion baseline time series.
-
-    Returns:
-        Cumulative exposure array.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=1`` (NaN-as-0 cumsum, matches the previous
+    ``np.nancumsum`` contract).
     """
-    return np.nancumsum(c_base)
+    return _temporal_rolling.rolling_cumulative_exposure(
+        np.asarray(c_base, dtype=np.float64), exponent=1.0,
+    )
 
 
 def rolling_cumulative_exposure(
@@ -503,12 +525,9 @@ def rolling_cumulative_exposure(
 ) -> NDArray[np.float64]:
     """Rolling cumulative corrosive exposure over a window.
 
-    Args:
-        c_base: Corrosion baseline time series.
-        window: Window size in days.
-
-    Returns:
-        Rolling cumulative exposure array.
+    Despite the name, this is a windowed sum (not the open-ended fatigue
+    cumulative). Delegates to :func:`foundation.temporal.rolling.rolling_sum`
+    via the local :func:`rolling_sum` wrapper.
     """
     return rolling_sum(c_base, window)
 
@@ -672,19 +691,18 @@ def chronic_corrosion_functional(
 ) -> NDArray[np.float64]:
     """Compute chronic corrosion accumulation functional.
 
-    D_corr(x,t) = sum(C_base(x,tau)^kappa) for tau <= t
+    ``D_corr(x,t) = sum(C_base(x,tau)^kappa)`` for ``tau <= t``.
 
-    Emphasizes repeated high-corrosion-opportunity states when kappa > 1.
-
-    Args:
-        c_base: Corrosion baseline time series.
-        kappa: Emphasis exponent (>1 emphasizes high values).
-
-    Returns:
-        Chronic corrosion functional array.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative inputs are pre-clipped to 0 so the
+    fractional exponent stays real-valued (matches the previous
+    ``np.maximum(c_base, 0.0)`` contract).
     """
-    powered = np.power(np.maximum(c_base, 0.0), kappa)
-    return np.nancumsum(powered)
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(c_base, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ===========================================================================
@@ -784,43 +802,17 @@ def rolling_sum(
     x: NDArray[np.float64],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling sum over window.
-
-    Args:
-        x: Input time series.
-        window: Window size.
-
-    Returns:
-        Rolling sum array (NaN-padded).
-    """
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        window_vals = x[i - window + 1: i + 1]
-        valid = window_vals[~np.isnan(window_vals)]
-        if len(valid) > 0:
-            result[i] = np.sum(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(
+        np.asarray(x, dtype=np.float64), window=window,
+    )
 
 
 def rolling_mean(
     x: NDArray[np.float64],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling mean over window.
-
-    Args:
-        x: Input time series.
-        window: Window size.
-
-    Returns:
-        Rolling mean array (NaN-padded).
-    """
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        window_vals = x[i - window + 1: i + 1]
-        valid = window_vals[~np.isnan(window_vals)]
-        if len(valid) > 0:
-            result[i] = np.mean(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(
+        np.asarray(x, dtype=np.float64), window=window,
+    )
