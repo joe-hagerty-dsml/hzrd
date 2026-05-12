@@ -2,6 +2,13 @@
 
 Orchestrates the full computation from raw wind observations + support data
 through all physics transformations to produce the final hazard output table.
+
+After the foundation-first refactor (Phase 3a), the pipeline expects its
+``support_df`` to be sourced from the joined Level 2 foundation tables
+(documented per column in :meth:`WindHazardPipeline._build_support_lookup`).
+The wind hazard no longer recomputes any env-physics primitives that
+have a canonical implementation in the foundation layer; see
+``hazards/wind/kernels.py`` for the delegate map.
 """
 
 from __future__ import annotations
@@ -124,20 +131,47 @@ class WindHazardPipeline:
     ) -> dict[str, dict[str, float]]:
         """Build a cell-keyed lookup from the support DataFrame.
 
-        Args:
-            support_df: Support DataFrame with h3_index_res9 key.
+        ``support_df`` should be the result of joining the Level 2
+        foundation static tables for each cell, with these columns:
 
-        Returns:
-            Dict mapping h3_index -> support values dict.
+        =============================== ================================================
+        Column                          Foundation source
+        =============================== ================================================
+        ``z0_m``                        ``foundation.grid_static_roughness_length.z0_m``
+        ``slope_deg``                   ``foundation.grid_static_terrain_slope.slope_deg``
+        ``distance_to_coast_km``        ``foundation.grid_static_coastal_exposure.distance_to_coast_km``
+        ``coastal_exposure``            ``foundation.grid_static_coastal_exposure.coastal_exposure``  (preferred)
+        ``marine_exposure`` *(legacy)*  Deprecated alias for ``coastal_exposure``; kept for backward compat.
+        ``gust_factor``                 Wind feature support (asset-specific, not env physics).
+        =============================== ================================================
+
+        When ``coastal_exposure`` is provided, it is used directly and the
+        wind kernel's ``marine_exposure`` is NOT invoked — preventing
+        duplicate physics. When only ``distance_to_coast_km`` is provided,
+        the wind kernel falls back to the foundation-delegated computation.
         """
         lookup: dict[str, dict[str, float]] = {}
         for _, row in support_df.iterrows():
             cell = row["h3_index_res9"]
+            # Prefer foundation coastal_exposure; fall back to legacy marine_exposure
+            # column; finally derive from distance_to_coast_km via the wind kernel
+            # (which delegates to terrain.coastal_exposure).
+            if "coastal_exposure" in row.index and pd.notna(row.get("coastal_exposure")):
+                m_exposure = float(row["coastal_exposure"])
+            elif "marine_exposure" in row.index and pd.notna(row.get("marine_exposure")):
+                m_exposure = float(row["marine_exposure"])
+            else:
+                m_exposure = float(
+                    kernels.marine_exposure(
+                        np.array([float(row.get("distance_to_coast_km", 50.0) or 50.0)]),
+                        lambda_decay=self.config.coastal.lambda_decay,
+                    )[0]
+                )
             lookup[cell] = {
                 "z0_m": float(row.get("z0_m", 0.1) or 0.1),
                 "slope_deg": float(row.get("slope_deg", 0.0) or 0.0),
                 "distance_to_coast_km": float(row.get("distance_to_coast_km", 50.0) or 50.0),
-                "marine_exposure": float(row.get("marine_exposure", 0.0) or 0.0),
+                "marine_exposure": m_exposure,
                 "gust_factor": float(row.get("gust_factor", 1.5) or 1.5),
                 "grid_cell_id": row.get("grid_cell_id", ""),
                 "h3_res7": row.get("h3_res7", ""),

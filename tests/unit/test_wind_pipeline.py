@@ -155,3 +155,89 @@ class TestWindHazardPipeline:
         result = pipeline.run_forecast(forecast, support_data)
         assert len(result) == 5
         assert "hazard_index" in result.columns
+
+
+class TestWindFoundationDelegation:
+    """Wind hazard correctly consumes foundation outputs and avoids duplicate physics."""
+
+    @pytest.fixture
+    def support_with_foundation_coastal(self):
+        """Support frame as it would be joined from foundation tables.
+
+        Provides ``coastal_exposure`` directly (from
+        ``foundation.grid_static_coastal_exposure``) so the wind pipeline
+        does NOT need to recompute it from distance.
+        """
+        return pd.DataFrame({
+            "h3_index_res9": ["cell_A", "cell_B"],
+            "h3_res7": ["p7_A", "p7_B"],
+            "h3_res8": ["p8_A", "p8_B"],
+            "centroid_lat": [41.5, 41.6],
+            "centroid_lon": [-71.5, -71.4],
+            "z0_m": [0.1, 1.5],  # from grid_static_roughness_length
+            "slope_deg": [5.0, 15.0],  # from grid_static_terrain_slope
+            "distance_to_coast_km": [2.0, 20.0],  # from grid_static_coastal_exposure
+            "coastal_exposure": [0.95, 0.30],  # from grid_static_coastal_exposure
+            "gust_factor": [1.55, 1.85],
+        })
+
+    def test_pipeline_uses_foundation_coastal_exposure(
+        self, wind_obs, support_with_foundation_coastal,
+    ):
+        """When ``coastal_exposure`` is provided, the pipeline uses it
+        directly and does not depend on the in-package
+        ``marine_exposure`` recomputation.
+        """
+        pipeline = WindHazardPipeline()
+        result = pipeline.run(wind_obs, support_with_foundation_coastal)
+        assert len(result) == len(wind_obs)
+        # Cell A has high coastal_exposure (0.95) -> larger coastal_factor
+        # than cell B (0.30); coastal_amplification = 1 + 0.3 * M.
+        a_factors = result.loc[
+            result["h3_index_res9"] == "cell_A", "coastal_factor"
+        ].unique()
+        b_factors = result.loc[
+            result["h3_index_res9"] == "cell_B", "coastal_factor"
+        ].unique()
+        assert a_factors[0] > b_factors[0]
+
+    def test_kernels_marine_exposure_matches_foundation(self):
+        """``hazards.wind.kernels.marine_exposure`` is a pure delegate of
+        ``foundation.terrain.kernels.coastal_exposure``.
+        """
+        from hazard_platform.foundation.terrain import kernels as terrain_k
+        from hazard_platform.hazards.wind import kernels as wind_k
+        d = np.array([0.0, 5.0, 50.0])
+        np.testing.assert_array_almost_equal(
+            wind_k.marine_exposure(d, lambda_decay=0.1),
+            terrain_k.coastal_exposure(d, lam_per_km=0.1),
+        )
+
+    def test_kernels_rolling_match_temporal(self):
+        """``hazards.wind.kernels.rolling_*`` delegates to
+        ``foundation.temporal.rolling.*``.
+        """
+        from hazard_platform.foundation.temporal import rolling as t_rolling
+        from hazard_platform.hazards.wind import kernels as wind_k
+        q = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        np.testing.assert_array_equal(
+            wind_k.rolling_mean(q, window=3),
+            t_rolling.rolling_mean(q, window=3),
+        )
+        np.testing.assert_array_equal(
+            wind_k.rolling_max(q, window=3),
+            t_rolling.rolling_max(q, window=3),
+        )
+        np.testing.assert_array_equal(
+            wind_k.windowed_cumulative(q, window=3),
+            t_rolling.rolling_sum(q, window=3),
+        )
+
+    def test_kernels_fatigue_uses_temporal_cumulative_exposure(self):
+        from hazard_platform.foundation.temporal import rolling as t_rolling
+        from hazard_platform.hazards.wind import kernels as wind_k
+        q = np.array([1.0, 2.0, 3.0])
+        np.testing.assert_array_equal(
+            wind_k.fatigue_damage(q, kappa=2.0),
+            t_rolling.rolling_cumulative_exposure(np.abs(q), exponent=2.0),
+        )
