@@ -16,11 +16,11 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from hazard_platform.features.line_slap_support.config import LineSlapModelConfig
-from hazard_platform.features.line_slap_support.line_slap_pipeline import (
+from hazard_platform.hazards.line_slap_support.config import LineSlapModelConfig
+from hazard_platform.hazards.line_slap_support.line_slap_pipeline import (
     LineSlapSupportPipeline,
 )
-from hazard_platform.features.line_slap_support import kernels
+from hazard_platform.hazards.line_slap_support import kernels
 
 logger = logging.getLogger(__name__)
 

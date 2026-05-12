@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from hazard_platform.features.snow_shedding import kernels as shed_kernels
+from hazard_platform.hazards.snow_shedding import kernels as shed_kernels
 from hazard_platform.foundation.temporal import rolling as temporal_rolling
 
 

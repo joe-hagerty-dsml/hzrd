@@ -12,8 +12,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from hazard_platform.features.snow_shedding.config import TriggerRefinementConfig
-from hazard_platform.features.snow_shedding import kernels
+from hazard_platform.hazards.snow_shedding.config import TriggerRefinementConfig
+from hazard_platform.hazards.snow_shedding import kernels
 
 _H3 = "h3_index_res9"
 _DATE = "date"

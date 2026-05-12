@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hazard_platform.features.line_slap_support import kernels
+from hazard_platform.hazards.line_slap_support import kernels
 
 
 class TestSigmoid:

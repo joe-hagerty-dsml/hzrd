@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from hazard_platform.features.line_slap_support import kernels as ls_kernels
+from hazard_platform.hazards.line_slap_support import kernels as ls_kernels
 from hazard_platform.foundation.temporal import rolling as temporal_rolling
 
 
