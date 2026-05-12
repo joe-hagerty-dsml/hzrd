@@ -23,14 +23,14 @@ import sys
 from pathlib import Path
 
 from hazard_platform.config.loader import load_domain_config
-from hazard_platform.features.snow_shedding.config import SnowSheddingModelConfig
-from hazard_platform.features.snow_shedding.shedding_forecast import (
+from hazard_platform.hazards.snow_shedding.config import SnowSheddingModelConfig
+from hazard_platform.hazards.snow_shedding.shedding_forecast import (
     SnowSheddingForecastPropagator,
 )
-from hazard_platform.features.snow_shedding.shedding_pipeline import (
+from hazard_platform.hazards.snow_shedding.shedding_pipeline import (
     SnowSheddingSupportPipeline,
 )
-from hazard_platform.features.snow_shedding.shedding_validation import (
+from hazard_platform.hazards.snow_shedding.shedding_validation import (
     report_to_qa_frame, validate_shedding_model_output,
 )
 from hazard_platform.features.snow_shedding_support.config import (

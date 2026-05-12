@@ -27,14 +27,14 @@ from hazard_platform.features.dynamic_release_support.config import (
 from hazard_platform.features.dynamic_release_support.dynamic_release_support_builder import (  # noqa: E501
     DynamicReleaseSupportPipeline,
 )
-from hazard_platform.features.line_slap_support.config import LineSlapModelConfig
-from hazard_platform.features.line_slap_support.line_slap_forecast import (
+from hazard_platform.hazards.line_slap_support.config import LineSlapModelConfig
+from hazard_platform.hazards.line_slap_support.line_slap_forecast import (
     LineSlapForecastPropagator,
 )
-from hazard_platform.features.line_slap_support.line_slap_pipeline import (
+from hazard_platform.hazards.line_slap_support.line_slap_pipeline import (
     LineSlapSupportPipeline,
 )
-from hazard_platform.features.line_slap_support.line_slap_validation import (
+from hazard_platform.hazards.line_slap_support.line_slap_validation import (
     report_to_qa_frame, validate_line_slap_model_output,
 )
 from hazard_platform.spatial.domain import build_domain_grid

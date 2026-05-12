@@ -1,22 +1,22 @@
-"""Dynamic excitation support refinement (Section 6)."""
+"""Release transition support refinement (Section 4)."""
 
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from hazard_platform.features.line_slap_support.config import TriggerRefinementConfig
-from hazard_platform.features.line_slap_support import kernels
+from hazard_platform.hazards.line_slap_support.config import TriggerRefinementConfig
+from hazard_platform.hazards.line_slap_support import kernels
 
 _H3 = "h3_index_res9"
 _DATE = "date"
 
 
-def refine_dynamic_excitation(
+def refine_release_transition(
     trigger_df: pd.DataFrame, cfg: TriggerRefinementConfig,
 ) -> pd.DataFrame:
-    """Pass-through or reshape the precursor ``dynamic_excitation_support``."""
-    col = "dynamic_excitation_support"
+    """Pass-through or reshape the precursor ``release_transition_support``."""
+    col = "release_transition_support"
     vals = trigger_df[col].fillna(0.0).clip(0.0, 1.0).values.astype(np.float64)
     if cfg.floor_threshold > 0.0:
         vals = np.where(vals < cfg.floor_threshold, 0.0, vals)

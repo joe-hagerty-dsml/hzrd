@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hazard_platform.features.snow_shedding import kernels
+from hazard_platform.hazards.snow_shedding import kernels
 
 
 class TestSigmoid:

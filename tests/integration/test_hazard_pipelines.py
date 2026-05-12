@@ -223,10 +223,10 @@ class TestSnowSheddingPipelineIntegration:
     def test_end_to_end(self):
         import datetime
 
-        from hazard_platform.features.snow_shedding.config import (
+        from hazard_platform.hazards.snow_shedding.config import (
             SnowSheddingModelConfig,
         )
-        from hazard_platform.features.snow_shedding.shedding_pipeline import (
+        from hazard_platform.hazards.snow_shedding.shedding_pipeline import (
             SnowSheddingSupportPipeline,
         )
         from hazard_platform.features.snow_shedding_support.config import (
@@ -311,10 +311,10 @@ class TestLineSlapPipelineIntegration:
         from hazard_platform.features.dynamic_release_support.dynamic_release_support_builder import (  # noqa: E501
             DynamicReleaseSupportPipeline,
         )
-        from hazard_platform.features.line_slap_support.config import (
+        from hazard_platform.hazards.line_slap_support.config import (
             LineSlapModelConfig,
         )
-        from hazard_platform.features.line_slap_support.line_slap_pipeline import (
+        from hazard_platform.hazards.line_slap_support.line_slap_pipeline import (
             LineSlapSupportPipeline,
         )
 

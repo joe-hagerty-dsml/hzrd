@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hazard_platform.features.snow_shedding.schemas  # noqa: F401
+import hazard_platform.hazards.snow_shedding.schemas  # noqa: F401
 from hazard_platform.schemas._registry import get_schema, list_schemas
 
 

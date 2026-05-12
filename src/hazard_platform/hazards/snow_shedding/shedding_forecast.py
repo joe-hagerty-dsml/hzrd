@@ -20,11 +20,11 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from hazard_platform.features.snow_shedding.config import SnowSheddingModelConfig
-from hazard_platform.features.snow_shedding.shedding_pipeline import (
+from hazard_platform.hazards.snow_shedding.config import SnowSheddingModelConfig
+from hazard_platform.hazards.snow_shedding.shedding_pipeline import (
     SnowSheddingSupportPipeline,
 )
-from hazard_platform.features.snow_shedding import kernels
+from hazard_platform.hazards.snow_shedding import kernels
 
 logger = logging.getLogger(__name__)
 
