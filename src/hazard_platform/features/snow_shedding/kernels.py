@@ -1,14 +1,31 @@
 """Pure numpy kernels for the Snow Shedding Support Model.
 
-Every kernel maps directly to one equation from Section 5F. Kernels are
-grouped by spec section for traceability. All kernels accept and return
-numpy arrays; NaN handling is explicit and documented.
+After the foundation-first refactor (Phase 3b), env-physics primitives that
+overlap with Level 1 / Level 2 foundation engines are thin wrappers around
+the canonical implementations:
+
+- ``rolling_mean``                  -> ``foundation.temporal.rolling.rolling_mean``
+- ``rolling_max``                   -> ``foundation.temporal.rolling.rolling_max``
+- ``rolling_sum``                   -> ``foundation.temporal.rolling.rolling_sum``
+- ``rolling_exceedance_count``      -> ``foundation.temporal.rolling.rolling_exceedance_count``
+- ``chronic_shedding_functional``   -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+
+Snow-shedding-specific physics — the probability / intensity sigmoid pair,
+the cell-local monthly climatology + anomaly, the composite support index,
+the forecast-mode ensemble exceedance + antecedent-load propagator — stays
+here. The monthly climatology block stays local because the foundation
+Climatology engine is currently silver-observation-only; it cannot yet
+accept arbitrary derived series like ``shedding_baseline``.
+
+Every public name continues to follow the Section 5F spec.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Section 9 — Probability and intensity
@@ -76,61 +93,35 @@ def normalize_load_saturation(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Section 10 — Temporal operators
+# Section 10 — Temporal operators (delegate to foundation.temporal.rolling)
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling mean with NaN-aware aggregation. First (window-1) values NaN."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.mean(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling max (NaN-tolerant)."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.max(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max`."""
+    return _temporal_rolling.rolling_max(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling sum (NaN-tolerant)."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.sum(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_exceedance_count(
     x: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """Rolling count of ``x > threshold``.
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`.
 
     ``E_shed,k(x,t) = Σ 1[Shed_prob(x,t-i) > τ_shed]``
     """
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.sum(valid > threshold))
-    return out
+    return _temporal_rolling.rolling_exceedance_count(
+        np.asarray(x, dtype=np.float64), window=window, threshold=threshold,
+    )
 
 
 def cumulative_shedding_opportunity(
@@ -153,6 +144,10 @@ def persistence_favorable(
 # ═══════════════════════════════════════════════════════════════════════════
 # Section 11 — Climatology and anomaly
 # ═══════════════════════════════════════════════════════════════════════════
+#
+# TODO (Phase 3 follow-up): when the foundation Climatology engine is
+# extended to accept arbitrary derived series (not just silver
+# observations), this block can delegate to it and be removed.
 
 
 def monthly_climatology(
@@ -222,9 +217,17 @@ def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64
 def chronic_shedding_functional(
     shed_int: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:
-    """``D_shed(x,t) = cumsum(Shed_int(x,t)^κ)`` with NaN-safe cumsum."""
-    powered = np.power(np.maximum(np.nan_to_num(shed_int, nan=0.0), 0.0), kappa)
-    return np.cumsum(powered)
+    """``D_shed(x,t) = cumsum(Shed_int(x,t)^κ)`` with NaN-safe cumsum.
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative values of ``shed_int`` are clipped to 0
+    (matching the previous in-package contract).
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(shed_int, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
