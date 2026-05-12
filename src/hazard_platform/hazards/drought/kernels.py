@@ -1,0 +1,431 @@
+"""Pure-numpy kernels for the Drought hazard model.
+
+The drought hazard is a foundation-consuming greenfield model: the daily
+ET0, daily CWD, antecedent precipitation, soil-dryness persistence, shrink-
+swell susceptibility, and all rolling primitives come from foundation
+canonicals. Drought-specific physics — the per-cell, per-month SPEI z-score
+(climatology engine is silver-only and can't yet consume derived series),
+the desiccation favorability composite, the shrink-swell exposure
+modulation, the chronic functional, and the composite hazard index — lives
+here.
+
+Foundation delegations
+----------------------
+
+- ``reference_et_hargreaves``          -> ``foundation.energy_balance.kernels.reference_et_hargreaves``
+- ``climatic_water_deficit``           -> ``foundation.hydrology.kernels.climatic_water_deficit``
+- ``antecedent_precipitation``         -> ``foundation.hydrology.kernels.antecedent_precipitation``
+- ``wetness_persistence``              -> ``foundation.hydrology.kernels.wetness_persistence``
+- ``shrink_swell_susceptibility``      -> ``foundation.soil_state.kernels.shrink_swell_susceptibility``
+- ``rolling_sum / mean``               -> ``foundation.temporal.rolling.rolling_*``
+- ``chronic_drought_functional``       -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
+from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.soil_state import kernels as _soil_state_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
+
+# ===========================================================================
+# Section 1 — Validation
+# ===========================================================================
+
+
+def validate_range(
+    x: NDArray[np.float64], lo: float, hi: float,
+) -> NDArray[np.float64]:
+    """Coerce values outside ``[lo, hi]`` to NaN."""
+    out = np.asarray(x, dtype=np.float64).copy()
+    mask = (out < lo) | (out > hi)
+    out[mask] = np.nan
+    return out
+
+
+def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Logistic sigmoid with overflow guards."""
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -500.0, 500.0)))
+
+
+# ===========================================================================
+# Section 2 — ET0 + CWD (foundation delegates)
+# ===========================================================================
+
+
+def reference_et_hargreaves(
+    t_mean_c: NDArray[np.float64],
+    t_min_c: NDArray[np.float64],
+    t_max_c: NDArray[np.float64],
+    ra_mj_m2_day: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.energy_balance.kernels.reference_et_hargreaves`."""
+    return _eb_kernels.reference_et_hargreaves(
+        t_mean_c=np.asarray(t_mean_c, dtype=np.float64),
+        t_min_c=np.asarray(t_min_c, dtype=np.float64),
+        t_max_c=np.asarray(t_max_c, dtype=np.float64),
+        extraterrestrial_radiation_mj_m2_day=np.asarray(ra_mj_m2_day, dtype=np.float64),
+    )
+
+
+def climatic_water_deficit(
+    et0_mm: NDArray[np.float64], p_eff_mm: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.hydrology.kernels.climatic_water_deficit`."""
+    return _hydro_kernels.climatic_water_deficit(
+        np.asarray(et0_mm, dtype=np.float64),
+        np.asarray(p_eff_mm, dtype=np.float64),
+    )
+
+
+# ===========================================================================
+# Section 3 — Antecedent precipitation + soil-dryness persistence (delegates)
+# ===========================================================================
+
+
+def antecedent_precipitation(
+    precip_mm: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.hydrology.kernels.antecedent_precipitation`."""
+    return _hydro_kernels.antecedent_precipitation(
+        np.asarray(precip_mm, dtype=np.float64), window=window,
+    )
+
+
+def wetness_persistence(
+    saturation: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.hydrology.kernels.wetness_persistence`."""
+    return _hydro_kernels.wetness_persistence(
+        np.asarray(saturation, dtype=np.float64), window=window,
+    )
+
+
+def soil_dryness_persistence(
+    saturation: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """``1 - rolling_mean(saturation, k)`` in ``[0, 1]``.
+
+    Dryness is the complement of foundation's wetness persistence. NaN
+    inputs propagate (rolling_mean returns NaN; ``1 - NaN`` is NaN).
+    """
+    return np.clip(1.0 - wetness_persistence(saturation, window=window), 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 4 — Cumulative CWD windows (rolling_sum delegate)
+# ===========================================================================
+
+
+def cumulative_cwd(
+    cwd_mm: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Trailing windowed sum of daily CWD (mm).
+
+    Thin wrapper around :func:`foundation.temporal.rolling.rolling_sum`.
+    """
+    return _temporal_rolling.rolling_sum(
+        np.asarray(cwd_mm, dtype=np.float64), window=window,
+    )
+
+
+# ===========================================================================
+# Section 5 — SPEI-style standardized P-PET anomaly (local)
+# ===========================================================================
+#
+# Per-cell, per-calendar-month z-score of the windowed deficit
+# ``D_k = rolling_sum(P - PET, k)``. Stays local because the foundation
+# Climatology engine is currently silver-observation-only and cannot
+# consume arbitrary derived series.
+
+
+def windowed_deficit(
+    precip_mm: NDArray[np.float64],
+    et0_mm: NDArray[np.float64],
+    window: int,
+) -> NDArray[np.float64]:
+    """``D_k(t) = rolling_sum(P - PET, k)`` (mm, can be negative).
+
+    Negative means surplus; positive means deficit (when sign convention
+    is flipped). Implementation keeps the natural ``P - PET`` sign so
+    larger values = wetter. SPEI then negates so larger values = drier.
+    """
+    p = np.asarray(precip_mm, dtype=np.float64)
+    pet = np.asarray(et0_mm, dtype=np.float64)
+    return _temporal_rolling.rolling_sum(p - pet, window=window)
+
+
+def monthly_mean(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    """Per-calendar-month mean across the full series (NaN-aware)."""
+    arr = np.asarray(values, dtype=np.float64)
+    out: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(arr)
+        out[m] = float(np.mean(arr[mask])) if np.any(mask) else 0.0
+    return out
+
+
+def monthly_std(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> dict[int, float]:
+    """Per-calendar-month std (returns 1.0 when undersampled)."""
+    arr = np.asarray(values, dtype=np.float64)
+    out: dict[int, float] = {}
+    for m in range(1, 13):
+        mask = (months == m) & ~np.isnan(arr)
+        out[m] = float(np.std(arr[mask])) if int(np.sum(mask)) >= min_obs else 1.0
+    return out
+
+
+def spei(
+    deficit_window: NDArray[np.float64],
+    months: NDArray[np.int32],
+    *,
+    min_obs_for_std: int = 2,
+    clip_min: float = -5.0,
+    clip_max: float = 5.0,
+) -> NDArray[np.float64]:
+    """SPEI z-score on a windowed deficit series.
+
+    ``SPEI(t) = -(D_k(t) - mu_clim_month(t)) / sigma_clim_month(t)``
+
+    The negation makes "drier than normal" a positive number, matching
+    the standard SPEI convention (USDM / EDDI agree on this sign).
+    """
+    arr = np.asarray(deficit_window, dtype=np.float64)
+    clim_mean = monthly_mean(arr, months)
+    clim_std = monthly_std(arr, months, min_obs=min_obs_for_std)
+    out = np.full_like(arr, np.nan)
+    for i in range(len(arr)):
+        if np.isnan(arr[i]):
+            continue
+        m = int(months[i])
+        mu = clim_mean.get(m, 0.0)
+        sigma = max(clim_std.get(m, 1.0), 1e-6)
+        out[i] = -(arr[i] - mu) / sigma
+    return np.clip(out, clip_min, clip_max)
+
+
+# ===========================================================================
+# Section 6 — Shrink-swell exposure (foundation delegate + modulation)
+# ===========================================================================
+
+
+def shrink_swell_susceptibility(
+    clay_fraction: NDArray[np.float64],
+    *,
+    clay_threshold: float, clay_scale: float,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.soil_state.kernels.shrink_swell_susceptibility`."""
+    return _soil_state_kernels.shrink_swell_susceptibility(
+        np.asarray(clay_fraction, dtype=np.float64),
+        clay_threshold=clay_threshold, clay_scale=clay_scale,
+    )
+
+
+def shrink_swell_exposure(
+    susceptibility: NDArray[np.float64],
+    dryness: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """``Exposure = static_susceptibility * dynamic_dryness`` in ``[0, 1]``.
+
+    The static clay-driven susceptibility multiplies a [0, 1] dryness
+    signal. Susceptible cells under wet conditions contribute 0;
+    susceptible cells under deep drought contribute up to 1.
+    """
+    sus = np.clip(np.asarray(susceptibility, dtype=np.float64), 0.0, 1.0)
+    dry = np.clip(np.asarray(dryness, dtype=np.float64), 0.0, 1.0)
+    return np.clip(sus * dry, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 7 — Desiccation favorability (local composite)
+# ===========================================================================
+
+
+def precipitation_deficit_indicator(
+    antecedent_p_mm: NDArray[np.float64],
+    *,
+    deficit_threshold_mm: float = 20.0,
+) -> NDArray[np.float64]:
+    """``[0, 1]`` deficit indicator: 0 at threshold, 1 at zero precip.
+
+    Smooth, monotonic, bounded.
+    """
+    p = np.maximum(np.asarray(antecedent_p_mm, dtype=np.float64), 0.0)
+    denom = max(deficit_threshold_mm, 1e-6)
+    return np.clip(1.0 - p / denom, 0.0, 1.0)
+
+
+def desiccation_favorability(
+    cwd_norm: NDArray[np.float64],
+    dryness: NDArray[np.float64],
+    precip_deficit: NDArray[np.float64],
+    *,
+    w_cwd: float, w_dryness: float, w_precip_deficit: float,
+) -> NDArray[np.float64]:
+    """Weighted composite of three dryness drivers, clipped to ``[0, 1]``."""
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+    w_sum = max(w_cwd + w_dryness + w_precip_deficit, 1e-10)
+    z = (
+        w_cwd / w_sum * safe(cwd_norm)
+        + w_dryness / w_sum * safe(dryness)
+        + w_precip_deficit / w_sum * safe(precip_deficit)
+    )
+    return np.clip(z, 0.0, 1.0)
+
+
+# ===========================================================================
+# Section 8 — Chronic drought functional (foundation delegate)
+# ===========================================================================
+
+
+def chronic_drought_functional(
+    daily_intensity: NDArray[np.float64], *, kappa: float,
+) -> NDArray[np.float64]:
+    """``D_drought(t) = cumsum(intensity^kappa)`` via foundation.
+
+    Negative inputs are pre-clipped to 0 so the fractional exponent
+    stays real-valued.
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(daily_intensity, dtype=np.float64), nan=0.0),
+        0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
+
+
+# ===========================================================================
+# Section 9 — Local climatology + anomaly + percentile rank
+# ===========================================================================
+#
+# Same pattern as the other Phase-3 hazards: a per-cell, per-month
+# climatology block that stays local until foundation Climatology can
+# consume derived series.
+
+
+def monthly_climatology(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> dict[int, float]:
+    """Monthly mean climatology of an arbitrary derived series."""
+    return monthly_mean(values, months)
+
+
+def monthly_climatology_std(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> dict[int, float]:
+    """Monthly std climatology (1.0 when undersampled)."""
+    return monthly_std(values, months, min_obs=min_obs)
+
+
+def anomaly(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    clim_mean: dict[int, float],
+) -> NDArray[np.float64]:
+    """Anomaly vs monthly climatological mean."""
+    arr = np.asarray(values, dtype=np.float64)
+    out = np.full_like(arr, np.nan)
+    for i in range(len(arr)):
+        if not np.isnan(arr[i]):
+            out[i] = arr[i] - clim_mean.get(int(months[i]), 0.0)
+    return out
+
+
+def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Percentile rank in ``[0, 100]`` across valid values."""
+    arr = np.asarray(values, dtype=np.float64)
+    out = np.full_like(arr, np.nan)
+    valid_mask = ~np.isnan(arr)
+    valid = arr[valid_mask]
+    if len(valid) == 0:
+        return out
+    sorted_vals = np.sort(valid)
+    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
+    out[valid_mask] = ranks
+    return out
+
+
+# ===========================================================================
+# Section 10 — Normalization
+# ===========================================================================
+
+
+def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Global min-max. NaN preserved; constant → 0.5."""
+    arr = np.asarray(x, dtype=np.float64)
+    valid = arr[~np.isnan(arr)]
+    if len(valid) == 0:
+        return np.full_like(arr, np.nan)
+    lo, hi = float(np.min(valid)), float(np.max(valid))
+    denom = hi - lo
+    if denom < 1e-10:
+        return np.where(np.isnan(arr), np.nan, 0.5)
+    return (arr - lo) / denom
+
+
+def spei_to_unit_interval(
+    spei_value: NDArray[np.float64],
+    *,
+    scale: float = 1.0,
+) -> NDArray[np.float64]:
+    """Map a (signed) SPEI series onto ``[0, 1]`` via a logistic.
+
+    ``unit = sigmoid(scale * SPEI)``. Drier-than-normal SPEI (>0) maps
+    above 0.5; wetter (<0) maps below 0.5.
+    """
+    return sigmoid(scale * np.asarray(spei_value, dtype=np.float64))
+
+
+# ===========================================================================
+# Section 11 — Composite hazard index
+# ===========================================================================
+
+
+def drought_hazard_index(
+    cwd_medium_n: NDArray[np.float64],
+    spei_long_n: NDArray[np.float64],
+    dryness_persistence_n: NDArray[np.float64],
+    chronic_n: NDArray[np.float64],
+    shrink_swell_exposure_n: NDArray[np.float64],
+    *,
+    w_cwd_medium: float,
+    w_spei_long: float,
+    w_dryness_persistence: float,
+    w_chronic: float,
+    w_shrink_swell: float,
+    scale: float,
+    center: float,
+) -> NDArray[np.float64]:
+    """Composite drought hazard index in ``[0, 1]``.
+
+    ``H = sigmoid(scale * (z - center))`` where ``z`` is a weighted sum of
+    the five normalized components. Weights are renormalized to sum to 1.
+    """
+    def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.where(np.isnan(a), 0.0, a)
+
+    weights = np.array([
+        w_cwd_medium, w_spei_long, w_dryness_persistence,
+        w_chronic, w_shrink_swell,
+    ], dtype=np.float64)
+    w_sum = max(float(np.sum(weights)), 1e-10)
+    w = weights / w_sum
+    z = (
+        w[0] * safe(cwd_medium_n)
+        + w[1] * safe(spei_long_n)
+        + w[2] * safe(dryness_persistence_n)
+        + w[3] * safe(chronic_n)
+        + w[4] * safe(shrink_swell_exposure_n)
+    )
+    return sigmoid(scale * (z - center))

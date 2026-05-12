@@ -160,6 +160,31 @@ class TestCorrosionPipelineIntegration:
         assert (result["corrosion_hazard_index"] < 1).all()
 
 
+class TestDroughtPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        support["clay_fraction"] = [0.10, 0.25, 0.42]
+        support["ra_mj_m2_day"] = 25.0
+        result = DroughtHazardPipeline().run(met, support)
+        assert len(result) == 360
+        for col in (
+            "et0_mm", "cwd_mm", "cwd_30d", "cwd_90d",
+            "spei_90d", "soil_dryness_persistence_30d",
+            "desiccation_favorability", "shrink_swell_exposure",
+            "chronic_drought_functional", "drought_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+        idx = result["drought_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+        # Higher-clay cell should produce more shrink-swell exposure under
+        # the same dry forcing.
+        cell_ss = result.groupby("h3_index_res9")["shrink_swell_exposure"].mean()
+        assert cell_ss["cell_2"] >= cell_ss["cell_0"]
+
+
 class TestSnowSheddingPipelineIntegration:
     """End-to-end integration of 5E precursors → 5F shedding model → gold output."""
 
