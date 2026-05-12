@@ -1,12 +1,32 @@
 """Pure-Python computation kernels for the snow accretion hazard model.
 
-All functions operate on numpy arrays. Each maps directly to a spec equation.
+After the foundation-first refactor (Phase 3g), env-physics primitives that
+overlap with Level 1 / Level 2 foundation engines are thin wrappers around
+the canonical implementations:
+
+- ``wet_snow_temp_band``          -> Gaussian via ``foundation.phase.kernels.near_freezing_support`` (shifted by t_wet)
+- ``snow_density_factor``         -> Gaussian via ``foundation.phase.kernels.near_freezing_support`` (shifted by t_ref) * RH
+- ``rolling_sum / mean / max``    -> ``foundation.temporal.rolling.rolling_*``
+- ``rolling_exceedance_count``    -> ``foundation.temporal.rolling.rolling_exceedance_count``
+- ``chronic_snow_functional``     -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+
+Snow-specific physics — validation, ``snow_phase_fraction`` (linear T ramp
+distinct from the foundation sigmoid), ``liquid_equivalent`` (snow_water_ratio
+decomposition distinct from foundation's P * f_liq form),
+``wet_snow_precipitation``, ``sticking_efficiency``, ``wetness_retention``,
+``snow_baseline``, monthly climatology + anomaly + percentile rank,
+normalization, hazard index — stays here. The monthly-climatology block
+remains local because the foundation Climatology engine is currently
+silver-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.phase import kernels as _phase_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
 # Section 2 -- Validation
@@ -52,18 +72,17 @@ def wet_snow_temp_band(
 ) -> NDArray[np.float64]:
     """Compute wet-snow temperature band.
 
-    W_band(x,t) = exp(-(T_mean - T_wet)^2 / (2*sigma^2))
+    ``W_band(x,t) = exp(-(T_mean - T_wet)^2 / (2 * sigma^2))``
 
-    Args:
-        t_mean: Mean temperature (C).
-        t_wet: Center of wet-snow Gaussian band (C).
-        sigma: Width parameter.
-
-    Returns:
-        Wet-snow band score [0, 1].
+    Thin wrapper around
+    :func:`foundation.phase.kernels.near_freezing_support` (a zero-centered
+    Gaussian), shifted by ``t_wet`` via the input.
     """
-    band = np.exp(-((t_mean - t_wet) ** 2) / (2 * sigma ** 2))
-    return np.clip(band, 0.0, 1.0)
+    t = np.asarray(t_mean, dtype=np.float64)
+    return np.clip(
+        _phase_kernels.near_freezing_support(t - t_wet, sigma_c=max(sigma, 1e-6)),
+        0.0, 1.0,
+    )
 
 
 # ===========================================================================
@@ -218,23 +237,19 @@ def snow_density_factor(
 ) -> NDArray[np.float64]:
     """Compute snow density proxy factor.
 
-    rho_factor = Gaussian(T_mean, T_ref, t_sigma) * rh_factor
+    ``rho_factor = NF(T_mean - T_ref; t_sigma) * rh_factor``
 
     High-density (wet, heavy) snow is most likely near 0 C with high RH.
-
-    Args:
-        t_mean: Mean temperature (C).
-        rh: Relative humidity (%).
-        t_ref: Reference temperature for density peak (C).
-        t_sigma: Gaussian width for temperature sensitivity.
-
-    Returns:
-        Normalized snow density factor [0, 1].
+    The Gaussian temperature kernel delegates to
+    :func:`foundation.phase.kernels.near_freezing_support` (shifted by
+    ``t_ref``); the RH factor is the simple ``rh/100`` cap.
     """
-    temp_factor = np.exp(-((t_mean - t_ref) ** 2) / (2 * t_sigma ** 2))
+    t = np.asarray(t_mean, dtype=np.float64)
+    temp_factor = _phase_kernels.near_freezing_support(
+        t - t_ref, sigma_c=max(t_sigma, 1e-6),
+    )
     rh_factor = np.clip(rh / 100.0, 0.0, 1.0)
-    raw = temp_factor * rh_factor
-    return np.clip(raw, 0.0, 1.0)
+    return np.clip(temp_factor * rh_factor, 0.0, 1.0)
 
 
 # ===========================================================================
@@ -283,53 +298,27 @@ def snow_baseline(
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling sum (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.sum(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling mean (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.mean(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling max (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.max(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max`."""
+    return _temporal_rolling.rolling_max(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_exceedance_count(
     x: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """Rolling count of values exceeding threshold."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = float(np.sum(valid > threshold))
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
+    return _temporal_rolling.rolling_exceedance_count(
+        np.asarray(x, dtype=np.float64), window=window, threshold=threshold,
+    )
 
 
 # ===========================================================================
@@ -399,9 +388,18 @@ def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64
 def chronic_snow_functional(
     s_base: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:
-    """D_snow(x,t) = cumsum(S_base^kappa)."""
-    powered = np.power(np.maximum(s_base, 0.0), kappa)
-    return np.nancumsum(powered)
+    """``D_snow(x,t) = cumsum(S_base^kappa)``.
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative inputs are pre-clipped to 0 so the
+    fractional exponent stays real-valued (matches the previous
+    ``np.maximum(s_base, 0.0)`` contract).
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(s_base, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ===========================================================================
