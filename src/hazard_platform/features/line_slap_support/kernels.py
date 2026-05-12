@@ -1,12 +1,29 @@
 """Pure numpy kernels for the Line Slap Support Model.
 
-Every kernel maps directly to one equation from Section 5H.
+After the foundation-first refactor (Phase 3c), env-physics primitives
+that overlap with Level 1 / Level 2 foundation engines are thin wrappers
+around the canonical implementations:
+
+- ``rolling_mean``                  -> ``foundation.temporal.rolling.rolling_mean``
+- ``rolling_max``                   -> ``foundation.temporal.rolling.rolling_max``
+- ``rolling_sum``                   -> ``foundation.temporal.rolling.rolling_sum``
+- ``rolling_exceedance_count``      -> ``foundation.temporal.rolling.rolling_exceedance_count``
+- ``chronic_line_slap_functional``  -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+
+Line-slap-specific physics — the probability / intensity sigmoid pair, the
+state combiner (ice + snow), the cell-local monthly climatology + anomaly,
+the composite support index, the forecast-mode ensemble exceedance +
+antecedent-load propagator — stays here.
+
+Every public name continues to follow the Section 5H spec.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Section 9 — Probability and intensity
@@ -67,58 +84,35 @@ def normalize_load_saturation(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Section 10 — Temporal operators
+# Section 10 — Temporal operators (delegate to foundation.temporal.rolling)
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling mean. First (window-1) entries NaN."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.mean(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling max (NaN-tolerant)."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.max(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max`."""
+    return _temporal_rolling.rolling_max(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling sum (NaN-tolerant)."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.sum(valid))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_exceedance_count(
     x: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """``E_ls,k(x,t) = Σ 1[LS_prob(x,t-i) > τ_ls]``."""
-    n = len(x)
-    out = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            out[i] = float(np.sum(valid > threshold))
-    return out
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`.
+
+    ``E_ls,k(x,t) = Σ 1[LS_prob(x,t-i) > τ_ls]``
+    """
+    return _temporal_rolling.rolling_exceedance_count(
+        np.asarray(x, dtype=np.float64), window=window, threshold=threshold,
+    )
 
 
 def cumulative_line_slap_opportunity(
@@ -138,6 +132,10 @@ def persistence_favorable(
 # ═══════════════════════════════════════════════════════════════════════════
 # Section 11 — Climatology and anomaly
 # ═══════════════════════════════════════════════════════════════════════════
+#
+# TODO (Phase 3 follow-up): when the foundation Climatology engine is
+# extended to accept arbitrary derived series (not just silver
+# observations), this block can delegate to it and be removed.
 
 
 def monthly_climatology(
@@ -207,9 +205,17 @@ def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64
 def chronic_line_slap_functional(
     ls_int: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:
-    """``D_ls(x,t) = cumsum(LS_int(x,t)^κ)``."""
-    powered = np.power(np.maximum(np.nan_to_num(ls_int, nan=0.0), 0.0), kappa)
-    return np.cumsum(powered)
+    """``D_ls(x,t) = cumsum(LS_int(x,t)^κ)``.
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative values are clipped to 0 (matching the
+    previous in-package contract).
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(ls_int, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
