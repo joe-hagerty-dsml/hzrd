@@ -1,12 +1,33 @@
 """Pure-Python computation kernels for the ice accretion hazard model.
 
-All functions operate on numpy arrays. Each maps directly to a spec equation.
+After the foundation-first refactor (Phase 3f), env-physics primitives that
+overlap with Level 1 / Level 2 foundation engines are thin wrappers around
+the canonical implementations:
+
+- ``freezing_opportunity``        -> Gaussian via ``foundation.phase.kernels.near_freezing_support`` + boosts
+- ``rolling_sum / mean / max``    -> ``foundation.temporal.rolling.rolling_*``
+- ``rolling_exceedance_count``    -> ``foundation.temporal.rolling.rolling_exceedance_count``
+- ``chronic_icing_functional``    -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
+
+Ice-specific physics — validation, the icing-specific
+``phase_fraction`` (linear T ramp between snow / rain thresholds — distinct
+from the foundation sigmoid liquid-fraction), ``liquid_equivalent``
+(rain + snow_water_ratio decomposition, distinct from
+``foundation.phase.liquid_equivalent_precipitation`` which does P * f_liq),
+``freezing_rain_fraction``, ``wetness_retention``, ``icing_efficiency``,
+``icing_baseline``, monthly climatology + anomaly + percentile rank,
+normalization, hazard index — stays here. The monthly-climatology block
+remains local because the foundation Climatology engine is currently
+silver-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.phase import kernels as _phase_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
 # Section 2 — Validation
@@ -56,21 +77,28 @@ def freezing_opportunity(
 ) -> NDArray[np.float64]:
     """Compute freezing opportunity.
 
-    F_opp(x,t) = exp(-(T_mean - T0)^2 / (2*sigma^2)) + boosts
+    ``F_opp(x,t) = NF(T_mean - T0; sigma) + cross_boost + straddle_boost``
+
+    The Gaussian core delegates to
+    :func:`foundation.phase.kernels.near_freezing_support` (which assumes
+    a zero-centered bell), shifted by ``t0`` via the input. The two ice-
+    specific boosts (cross-freezing and diurnal-straddle) are then added
+    and the result is clipped to ``[0, 1]``.
 
     Args:
         t_mean: Mean temperature (C).
         t_min: Min temperature (C).
         t_max: Max temperature (C).
         t0: Center temperature for Gaussian.
-        sigma: Width parameter.
+        sigma: Width parameter (>0).
         cross_boost: Boost when Tmin < 0.
         straddle_boost: Boost when diurnal range straddles 0.
 
     Returns:
         Freezing opportunity [0, 1].
     """
-    f_opp = np.exp(-((t_mean - t0) ** 2) / (2 * sigma ** 2))
+    t = np.asarray(t_mean, dtype=np.float64)
+    f_opp = _phase_kernels.near_freezing_support(t - t0, sigma_c=max(sigma, 1e-6))
 
     # Boost when actual freezing occurred
     f_opp = f_opp + np.where(t_min < 0.0, cross_boost, 0.0)
@@ -279,53 +307,27 @@ def icing_baseline(
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling sum (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.sum(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum`."""
+    return _temporal_rolling.rolling_sum(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling mean (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.mean(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_max(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Rolling max (NaN-padded)."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = np.max(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max`."""
+    return _temporal_rolling.rolling_max(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_exceedance_count(
     x: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """Rolling count of values exceeding threshold."""
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        vals = x[i - window + 1: i + 1]
-        valid = vals[~np.isnan(vals)]
-        if len(valid) > 0:
-            result[i] = float(np.sum(valid > threshold))
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
+    return _temporal_rolling.rolling_exceedance_count(
+        np.asarray(x, dtype=np.float64), window=window, threshold=threshold,
+    )
 
 
 # ===========================================================================
@@ -395,9 +397,18 @@ def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64
 def chronic_icing_functional(
     i_base: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:
-    """D_ice(x,t) = cumsum(I_base^kappa)."""
-    powered = np.power(np.maximum(i_base, 0.0), kappa)
-    return np.nancumsum(powered)
+    """``D_ice(x,t) = cumsum(I_base^kappa)``.
+
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=kappa``. Negative inputs are pre-clipped to 0 so the
+    fractional exponent stays real-valued (matches the previous
+    ``np.maximum(i_base, 0.0)`` contract).
+    """
+    arr = np.maximum(
+        np.nan_to_num(np.asarray(i_base, dtype=np.float64), nan=0.0), 0.0,
+    )
+    return _temporal_rolling.rolling_cumulative_exposure(arr, exponent=kappa)
 
 
 # ===========================================================================
