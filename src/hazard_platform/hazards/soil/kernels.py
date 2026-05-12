@@ -1,13 +1,37 @@
 """Pure-Python computation kernels for the soil saturation hazard model.
 
-All functions operate on numpy arrays and are fully testable without Spark.
-Each function maps directly to an equation from the model specification.
+After the foundation-first refactor (Phase 3h), env-physics primitives that
+overlap with Level 1 / Level 2 foundation engines are thin wrappers around
+the canonical implementations:
+
+- ``saturation_ratio``            -> ``foundation.hydrology.kernels.soil_saturation``
+- ``rolling_mean / max / std``    -> ``foundation.temporal.rolling.rolling_*``
+- ``rolling_exceedance_count``    -> ``foundation.temporal.rolling.rolling_sum`` (over float indicator, wind 3a pattern)
+- ``cumulative_surplus``          -> ``foundation.temporal.rolling.rolling_cumulative_exposure`` (after pre-clipping ``max(theta - threshold, 0)``)
+- ``precipitation_persistence``   -> ``foundation.temporal.rolling.rolling_exceedance_count``
+
+Soil-specific physics — validation, ``effective_precipitation`` (runoff
+coefficient + infiltration cap, distinct from
+``hydrology.effective_precipitation`` which subtracts a runoff column),
+``hargreaves_et`` (configurable coeff / exponent / clip, distinct from
+``energy_balance.reference_et_hargreaves`` which hardcodes 0.0023 and 0.5),
+``soil_drainage`` (Brooks-Corey style; distinct from the foundation's
+field-capacity drainage), ``water_balance_step``, ``run_water_balance``,
+``lateral_moisture_adjustment``, ``threshold_exceedance``, monthly
+climatology + anomaly + percentile rank, normalization, hazard index —
+stays here. A deeper refactor that has the hazard consume the hydrology
+engine's per-timestep outputs (rather than running its own balance) is
+deferred. The monthly-climatology block remains local because the
+foundation Climatology engine is currently silver-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+
+from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
 # Section 2 — Data Quality + Validation
@@ -215,18 +239,13 @@ def saturation_ratio(
     soil_moisture: NDArray[np.float64],
     storage_capacity: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Compute saturation ratio θ(x,t) = S(x,t) / C_store(x).
+    """Compute saturation ratio ``θ(x,t) = S(x,t) / C_store(x)``.
 
-    Args:
-        soil_moisture: Current soil moisture (mm).
-        storage_capacity: Storage capacity (mm).
-
-    Returns:
-        Saturation ratio [0, 1].
+    Thin wrapper around :func:`foundation.hydrology.kernels.soil_saturation`,
+    which returns 0 (not divide-by-zero NaN) when capacity is 0 and clips
+    the result to ``[0, 1]`` — matching the previous in-package contract.
     """
-    denom = np.where(storage_capacity > 0, storage_capacity, 1.0)
-    theta = soil_moisture / denom
-    return np.clip(theta, 0.0, 1.0)
+    return _hydro_kernels.soil_saturation(soil_moisture, storage_capacity)
 
 
 def run_water_balance(
@@ -330,71 +349,30 @@ def rolling_mean(
     x: NDArray[np.float64],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling mean over window days.
-
-    Args:
-        x: Input time series (1D, per cell).
-        window: Window size in time steps.
-
-    Returns:
-        Rolling mean array (NaN-padded for incomplete windows).
-    """
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        window_vals = x[i - window + 1: i + 1]
-        valid = window_vals[~np.isnan(window_vals)]
-        if len(valid) > 0:
-            result[i] = np.mean(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean`."""
+    return _temporal_rolling.rolling_mean(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_max(
     x: NDArray[np.float64],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling max over window days.
-
-    Args:
-        x: Input time series.
-        window: Window size.
-
-    Returns:
-        Rolling max array.
-    """
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        window_vals = x[i - window + 1: i + 1]
-        valid = window_vals[~np.isnan(window_vals)]
-        if len(valid) > 0:
-            result[i] = np.max(valid)
-    return result
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max`."""
+    return _temporal_rolling.rolling_max(np.asarray(x, dtype=np.float64), window=window)
 
 
 def rolling_std(
     x: NDArray[np.float64],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling standard deviation.
+    """Population (ddof=0) rolling std via :func:`temporal.rolling.rolling_std`.
 
-    Args:
-        x: Input time series.
-        window: Window size.
-
-    Returns:
-        Rolling std array.
+    Single-sample windows return 0.0 (matching the previous in-package
+    contract); empty windows return NaN.
     """
-    n = len(x)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        window_vals = x[i - window + 1: i + 1]
-        valid = window_vals[~np.isnan(window_vals)]
-        if len(valid) > 1:
-            result[i] = np.std(valid)
-        elif len(valid) == 1:
-            result[i] = 0.0
-    return result
+    return _temporal_rolling.rolling_std(
+        np.asarray(x, dtype=np.float64), window=window, ddof=0,
+    )
 
 
 def cumulative_surplus(
@@ -403,17 +381,14 @@ def cumulative_surplus(
 ) -> NDArray[np.float64]:
     """Cumulative moisture surplus above a threshold.
 
-    W_cum(x,t) = Σ max(θ(x,τ) - threshold, 0) for τ ≤ t
+    ``W_cum(x,t) = Σ max(θ(x,τ) - threshold, 0)`` for ``τ <= t``.
 
-    Args:
-        theta: Saturation ratio time series.
-        threshold: Threshold fraction (e.g., field capacity = 0.65).
-
-    Returns:
-        Cumulative surplus array.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_cumulative_exposure` with
+    ``exponent=1`` over the pre-clipped surplus.
     """
-    surplus = np.maximum(theta - threshold, 0.0)
-    return np.nancumsum(surplus)
+    surplus = np.maximum(np.asarray(theta, dtype=np.float64) - threshold, 0.0)
+    return _temporal_rolling.rolling_cumulative_exposure(surplus, exponent=1.0)
 
 
 def precipitation_persistence(
@@ -421,24 +396,15 @@ def precipitation_persistence(
     threshold_mm: float = 1.0,
     window: int = 7,
 ) -> NDArray[np.float64]:
-    """Count of wet days (P > threshold) in rolling window.
+    """Count of wet days (``P > threshold``) in rolling window.
 
-    P_persist(x,t) = Σ 1[P(x,t-i) > threshold] for i in [0, k)
-
-    Args:
-        precip: Daily precipitation time series (mm).
-        threshold_mm: Minimum rainfall to count as wet day.
-        window: Window size in days.
-
-    Returns:
-        Rolling wet day count array.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_exceedance_count`.
     """
-    wet = (precip > threshold_mm).astype(np.float64)
-    n = len(wet)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        result[i] = np.sum(wet[i - window + 1: i + 1])
-    return result
+    return _temporal_rolling.rolling_exceedance_count(
+        np.asarray(precip, dtype=np.float64),
+        window=window, threshold=threshold_mm,
+    )
 
 
 # ===========================================================================
@@ -468,23 +434,14 @@ def rolling_exceedance_count(
     indicator: NDArray[np.bool_],
     window: int,
 ) -> NDArray[np.float64]:
-    """Rolling count of threshold exceedances.
+    """Rolling count of True samples in the trailing window.
 
-    E_k(x,t) = Σ I(x,t-i) for i in [0, k)
-
-    Args:
-        indicator: Boolean indicator time series.
-        window: Window size.
-
-    Returns:
-        Rolling exceedance count array.
+    Thin wrapper around :func:`foundation.temporal.rolling.rolling_sum` over
+    the indicator cast to float (wind 3a pattern).
     """
-    i_float = indicator.astype(np.float64)
-    n = len(i_float)
-    result = np.full(n, np.nan)
-    for i in range(window - 1, n):
-        result[i] = np.sum(i_float[i - window + 1: i + 1])
-    return result
+    return _temporal_rolling.rolling_sum(
+        np.asarray(indicator, dtype=np.float64), window=window,
+    )
 
 
 # ===========================================================================
