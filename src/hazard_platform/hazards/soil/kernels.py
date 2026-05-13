@@ -30,6 +30,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
@@ -450,73 +451,27 @@ def rolling_exceedance_count(
 
 
 def monthly_climatology(
-    theta: NDArray[np.float64],
-    months: NDArray[np.int32],
+    values: NDArray[np.float64], months: NDArray[np.int32],
 ) -> dict[int, float]:
-    """Compute monthly mean saturation climatology.
-
-    θ_clim(x,m) = mean(θ(x,t)) for all t where month(t) = m.
-
-    Args:
-        theta: Saturation ratio time series.
-        months: Month number (1-12) for each timestep.
-
-    Returns:
-        Dict mapping month -> mean saturation ratio.
-    """
-    clim: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(theta)
-        if np.any(mask):
-            clim[m] = float(np.mean(theta[mask]))
-        else:
-            clim[m] = 0.0
-    return clim
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_dict`."""
+    return _climatology_kernels.monthly_climatology_dict(values, months)
 
 
 def monthly_climatology_std(
-    theta: NDArray[np.float64],
-    months: NDArray[np.int32],
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
 ) -> dict[int, float]:
-    """Compute monthly std of saturation ratio.
-
-    Args:
-        theta: Saturation ratio time series.
-        months: Month number (1-12) for each timestep.
-
-    Returns:
-        Dict mapping month -> std of saturation ratio.
-    """
-    clim_std: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(theta)
-        if np.sum(mask) > 1:
-            clim_std[m] = float(np.std(theta[mask]))
-        else:
-            clim_std[m] = 1.0
-    return clim_std
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_std_dict`."""
+    return _climatology_kernels.monthly_climatology_std_dict(
+        values, months, min_obs=min_obs,
+    )
 
 
 def empirical_percentile_rank(
-    theta: NDArray[np.float64],
+    values: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Compute empirical percentile rank for each saturation value.
-
-    Args:
-        theta: Saturation ratio array.
-
-    Returns:
-        Percentile rank array (0-100).
-    """
-    result = np.full_like(theta, np.nan)
-    valid_mask = ~np.isnan(theta)
-    valid = theta[valid_mask]
-    if len(valid) == 0:
-        return result
-    sorted_vals = np.sort(valid)
-    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
-    result[valid_mask] = ranks
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.empirical_percentile_rank_100`."""
+    return _climatology_kernels.empirical_percentile_rank_100(values)
 
 
 # ===========================================================================
@@ -525,26 +480,12 @@ def empirical_percentile_rank(
 
 
 def anomaly(
-    theta: NDArray[np.float64],
+    values: NDArray[np.float64],
     months: NDArray[np.int32],
     clim_mean: dict[int, float],
 ) -> NDArray[np.float64]:
-    """Compute saturation anomaly Δ(x,t) = θ(x,t) - θ_clim(x,month(t)).
-
-    Args:
-        theta: Saturation ratio time series.
-        months: Month number for each timestep.
-        clim_mean: Monthly climatological means.
-
-    Returns:
-        Anomaly array.
-    """
-    result = np.full_like(theta, np.nan)
-    for i in range(len(theta)):
-        if not np.isnan(theta[i]):
-            m = months[i]
-            result[i] = theta[i] - clim_mean.get(m, 0.0)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_dict`."""
+    return _climatology_kernels.anomaly_from_dict(values, months, clim_mean)
 
 
 def normalized_anomaly(
@@ -552,23 +493,8 @@ def normalized_anomaly(
     months: NDArray[np.int32],
     clim_std: dict[int, float],
 ) -> NDArray[np.float64]:
-    """Compute normalized anomaly Δ_norm = Δ / σ_clim.
-
-    Args:
-        a: Anomaly array.
-        months: Month number for each timestep.
-        clim_std: Monthly climatological standard deviations.
-
-    Returns:
-        Normalized anomaly array.
-    """
-    result = np.full_like(a, np.nan)
-    for i in range(len(a)):
-        if not np.isnan(a[i]):
-            m = months[i]
-            sigma = clim_std.get(m, 1.0)
-            result[i] = a[i] / max(sigma, 1e-6)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.normalized_anomaly_from_dict`."""
+    return _climatology_kernels.normalized_anomaly_from_dict(a, months, clim_std)
 
 
 # ===========================================================================

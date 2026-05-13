@@ -23,6 +23,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 from hazard_platform.foundation.terrain import kernels as _terrain_kernels
 
@@ -290,51 +291,31 @@ def directional_persistence(
 
 
 # ===========================================================================
-# Section 12 — Climatology of dynamic pressure (wind-specific)
+# Section 12 — Climatology + anomaly (delegate to foundation.climatology)
 # ===========================================================================
-#
-# TODO (Phase 3 follow-up): when the foundation Climatology engine is
-# extended to accept arbitrary derived series (not just silver
-# observations), this block can delegate to it and be removed.
 
 
 def monthly_climatology(
     q: NDArray[np.float64], months: NDArray[np.int32],
 ) -> dict[int, float]:
-    """Per-month mean of dynamic pressure."""
-    clim: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(q)
-        clim[m] = float(np.mean(q[mask])) if np.any(mask) else 0.0
-    return clim
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_dict`."""
+    return _climatology_kernels.monthly_climatology_dict(q, months)
 
 
 def monthly_climatology_std(
     q: NDArray[np.float64], months: NDArray[np.int32],
 ) -> dict[int, float]:
-    """Per-month std of dynamic pressure (returns 1.0 when undersampled)."""
-    clim_std: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(q)
-        clim_std[m] = float(np.std(q[mask])) if np.sum(mask) > 1 else 1.0
-    return clim_std
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_std_dict`."""
+    return _climatology_kernels.monthly_climatology_std_dict(q, months)
 
 
 def empirical_percentile_rank(q: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Empirical percentile rank in ``[0, 100]``."""
-    result = np.full_like(q, np.nan)
-    valid_mask = ~np.isnan(q)
-    valid = q[valid_mask]
-    if len(valid) == 0:
-        return result
-    sorted_vals = np.sort(valid)
-    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
-    result[valid_mask] = ranks
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.empirical_percentile_rank_100`."""
+    return _climatology_kernels.empirical_percentile_rank_100(q)
 
 
 # ===========================================================================
-# Section 13 — Anomaly (wind-specific climatology)
+# Section 13 — Anomaly (delegate to foundation.climatology)
 # ===========================================================================
 
 
@@ -343,12 +324,8 @@ def anomaly(
     months: NDArray[np.int32],
     clim_mean: dict[int, float],
 ) -> NDArray[np.float64]:
-    """``A = q - clim_mean[month(t)]``."""
-    result = np.full_like(q, np.nan)
-    for i in range(len(q)):
-        if not np.isnan(q[i]):
-            result[i] = q[i] - clim_mean.get(months[i], 0.0)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_dict`."""
+    return _climatology_kernels.anomaly_from_dict(q, months, clim_mean)
 
 
 def normalized_anomaly(
@@ -356,13 +333,8 @@ def normalized_anomaly(
     months: NDArray[np.int32],
     clim_std: dict[int, float],
 ) -> NDArray[np.float64]:
-    """``A_norm = A / clim_std[month(t)]``."""
-    result = np.full_like(a, np.nan)
-    for i in range(len(a)):
-        if not np.isnan(a[i]):
-            sigma = clim_std.get(months[i], 1.0)
-            result[i] = a[i] / max(sigma, 1e-6)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.normalized_anomaly_from_dict`."""
+    return _climatology_kernels.normalized_anomaly_from_dict(a, months, clim_std)
 
 
 # ===========================================================================

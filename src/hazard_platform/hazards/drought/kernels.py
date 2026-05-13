@@ -26,6 +26,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
 from hazard_platform.foundation.soil_state import kernels as _soil_state_kernels
@@ -315,17 +316,22 @@ def chronic_drought_functional(
 def monthly_climatology(
     values: NDArray[np.float64], months: NDArray[np.int32],
 ) -> dict[int, float]:
-    """Monthly mean climatology of an arbitrary derived series."""
-    return monthly_mean(values, months)
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_dict`."""
+    return _climatology_kernels.monthly_climatology_dict(values, months)
+
+
 
 
 def monthly_climatology_std(
-    values: NDArray[np.float64],
-    months: NDArray[np.int32],
+    values: NDArray[np.float64], months: NDArray[np.int32],
     min_obs: int = 2,
 ) -> dict[int, float]:
-    """Monthly std climatology (1.0 when undersampled)."""
-    return monthly_std(values, months, min_obs=min_obs)
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_std_dict`."""
+    return _climatology_kernels.monthly_climatology_std_dict(
+        values, months, min_obs=min_obs,
+    )
+
+
 
 
 def anomaly(
@@ -333,27 +339,19 @@ def anomaly(
     months: NDArray[np.int32],
     clim_mean: dict[int, float],
 ) -> NDArray[np.float64]:
-    """Anomaly vs monthly climatological mean."""
-    arr = np.asarray(values, dtype=np.float64)
-    out = np.full_like(arr, np.nan)
-    for i in range(len(arr)):
-        if not np.isnan(arr[i]):
-            out[i] = arr[i] - clim_mean.get(int(months[i]), 0.0)
-    return out
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_dict`."""
+    return _climatology_kernels.anomaly_from_dict(values, months, clim_mean)
 
 
-def empirical_percentile_rank(values: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Percentile rank in ``[0, 100]`` across valid values."""
-    arr = np.asarray(values, dtype=np.float64)
-    out = np.full_like(arr, np.nan)
-    valid_mask = ~np.isnan(arr)
-    valid = arr[valid_mask]
-    if len(valid) == 0:
-        return out
-    sorted_vals = np.sort(valid)
-    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
-    out[valid_mask] = ranks
-    return out
+
+
+def empirical_percentile_rank(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.empirical_percentile_rank_100`."""
+    return _climatology_kernels.empirical_percentile_rank_100(values)
+
+
 
 
 # ===========================================================================

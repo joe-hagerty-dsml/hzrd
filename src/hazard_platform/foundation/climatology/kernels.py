@@ -306,6 +306,135 @@ def rolling_exceedance_count(exceedance: np.ndarray, window: int) -> np.ndarray:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Derived-series API: dict-keyed monthly climatology + anomaly + percentile
+# ---------------------------------------------------------------------------
+#
+# The functions below operate on the same math as the array-keyed canonicals
+# above but return per-month *dicts* with explicit defaults for missing
+# months. They are designed for hazard models that compute a per-cell
+# monthly climatology of an arbitrary derived series (e.g.,
+# ``shedding_baseline``, ``cwd_mm``) and need a graceful fallback when a
+# given month has no observations.
+#
+# The hazard-side legacy contract was:
+# - empty month -> 0.0 mean, 1.0 std
+# - ddof=0 by default (population std)
+# - empirical percentile in [0, 100], "right" insertion convention
+#
+# These functions encode that contract via keyword arguments so the
+# foundation engine remains the single source of truth.
+
+
+def monthly_climatology_dict(
+    values: np.ndarray,
+    months: np.ndarray,
+    *,
+    default: float = 0.0,
+) -> dict[int, float]:
+    """Per-month mean as a dict keyed by month (1-12).
+
+    Missing months map to ``default`` (legacy hazard convention: 0.0).
+    """
+    v = np.asarray(values, dtype=np.float64)
+    m = np.asarray(months, dtype=np.int64)
+    out: dict[int, float] = {}
+    for month in range(1, 13):
+        mask = (m == month) & ~np.isnan(v)
+        out[month] = float(v[mask].mean()) if np.any(mask) else float(default)
+    return out
+
+
+def monthly_climatology_std_dict(
+    values: np.ndarray,
+    months: np.ndarray,
+    *,
+    min_obs: int = 2,
+    default: float = 1.0,
+    ddof: int = 0,
+) -> dict[int, float]:
+    """Per-month standard deviation as a dict keyed by month (1-12).
+
+    Months with fewer than ``min_obs`` valid samples map to ``default``
+    (legacy hazard convention: 1.0). ``ddof`` defaults to 0 (population
+    std) to match the legacy in-hazard implementations; pass ``ddof=1``
+    for the foundation sample-std convention.
+    """
+    v = np.asarray(values, dtype=np.float64)
+    m = np.asarray(months, dtype=np.int64)
+    out: dict[int, float] = {}
+    for month in range(1, 13):
+        mask = (m == month) & ~np.isnan(v)
+        if int(np.sum(mask)) >= min_obs:
+            out[month] = float(v[mask].std(ddof=ddof))
+        else:
+            out[month] = float(default)
+    return out
+
+
+def anomaly_from_dict(
+    values: np.ndarray,
+    months: np.ndarray,
+    climatology_mean: dict[int, float],
+    *,
+    default_mean: float = 0.0,
+) -> np.ndarray:
+    """Anomaly vs a dict-keyed monthly climatological mean.
+
+    ``A(t) = X(t) - climatology_mean[month(t)]``. NaN inputs are
+    preserved as NaN. Missing months fall back to ``default_mean``.
+    """
+    v = np.asarray(values, dtype=np.float64)
+    m = np.asarray(months, dtype=np.int64)
+    out = np.full(v.shape, np.nan)
+    valid_idx = np.where(~np.isnan(v))[0]
+    for i in valid_idx:
+        out[i] = v[i] - climatology_mean.get(int(m[i]), default_mean)
+    return out
+
+
+def normalized_anomaly_from_dict(
+    anomaly_values: np.ndarray,
+    months: np.ndarray,
+    climatology_std: dict[int, float],
+    *,
+    default_std: float = 1.0,
+    sigma_floor: float = 1e-6,
+) -> np.ndarray:
+    """Z-score-style anomaly from a dict-keyed std.
+
+    ``Z(t) = A(t) / max(climatology_std[month(t)], sigma_floor)``.
+    NaN inputs are preserved as NaN.
+    """
+    a = np.asarray(anomaly_values, dtype=np.float64)
+    m = np.asarray(months, dtype=np.int64)
+    out = np.full(a.shape, np.nan)
+    valid_idx = np.where(~np.isnan(a))[0]
+    for i in valid_idx:
+        sigma = max(climatology_std.get(int(m[i]), default_std), sigma_floor)
+        out[i] = a[i] / sigma
+    return out
+
+
+def empirical_percentile_rank_100(values: np.ndarray) -> np.ndarray:
+    """Empirical percentile rank in ``[0, 100]`` (NaN preserved).
+
+    Uses "right"-side insertion (rank counts strict-less-than ties on the
+    left), matching the legacy hazard convention. Use
+    :func:`empirical_percentile` for the [0, 1] foundation convention.
+    """
+    v = np.asarray(values, dtype=np.float64)
+    out = np.full(v.shape, np.nan)
+    valid_mask = ~np.isnan(v)
+    valid = v[valid_mask]
+    if len(valid) == 0:
+        return out
+    sorted_vals = np.sort(valid)
+    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
+    out[valid_mask] = ranks
+    return out
+
+
 def return_period_proxy(values: np.ndarray, n_years: float) -> np.ndarray:
     """Empirical Weibull-plotting-position return period (years) per row.
 
