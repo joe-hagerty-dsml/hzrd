@@ -238,3 +238,148 @@ class TestReturnPeriodProxy:
         assert np.isnan(rp[1])
         assert np.isfinite(rp[0])
         assert np.isfinite(rp[2])
+
+
+# ---------------------------------------------------------------------------
+# Dict-keyed derived-series API (added in Phase 4c)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologyDict:
+    def test_dict_keys_are_one_to_twelve(self) -> None:
+        v = np.array([10.0, 20.0, 30.0, 40.0])
+        m = np.array([1, 2, 1, 3])
+        out = kernels.monthly_climatology_dict(v, m)
+        assert set(out.keys()) == set(range(1, 13))
+
+    def test_present_month_means(self) -> None:
+        v = np.array([10.0, 20.0, 30.0, 40.0])
+        m = np.array([1, 2, 1, 3])
+        out = kernels.monthly_climatology_dict(v, m)
+        assert out[1] == pytest.approx(20.0)
+        assert out[2] == pytest.approx(20.0)
+        assert out[3] == pytest.approx(40.0)
+
+    def test_missing_month_default_zero(self) -> None:
+        v = np.array([10.0])
+        m = np.array([1])
+        out = kernels.monthly_climatology_dict(v, m)
+        for month in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+            assert out[month] == 0.0
+
+    def test_custom_default(self) -> None:
+        out = kernels.monthly_climatology_dict(
+            np.array([5.0]), np.array([6]), default=-99.0,
+        )
+        assert out[1] == -99.0
+        assert out[6] == 5.0
+
+    def test_nan_ignored(self) -> None:
+        v = np.array([10.0, np.nan, 30.0])
+        m = np.array([1, 1, 1])
+        out = kernels.monthly_climatology_dict(v, m)
+        assert out[1] == pytest.approx(20.0)
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologyStdDict:
+    def test_default_ddof_zero(self) -> None:
+        """Legacy hazard convention: population std (ddof=0)."""
+        v = np.array([10.0, 20.0, 30.0])
+        m = np.array([1, 1, 1])
+        out = kernels.monthly_climatology_std_dict(v, m)
+        # Population std of [10, 20, 30] = sqrt(200/3) ~ 8.165
+        assert out[1] == pytest.approx(np.std([10.0, 20.0, 30.0], ddof=0))
+
+    def test_undersampled_month_returns_default(self) -> None:
+        v = np.array([10.0])
+        m = np.array([1])
+        out = kernels.monthly_climatology_std_dict(v, m, min_obs=2)
+        assert out[1] == 1.0  # default
+        for month in range(2, 13):
+            assert out[month] == 1.0
+
+    def test_custom_min_obs_and_default(self) -> None:
+        out = kernels.monthly_climatology_std_dict(
+            np.array([5.0, 6.0]), np.array([1, 1]),
+            min_obs=3, default=42.0,
+        )
+        assert out[1] == 42.0
+
+    def test_ddof_one_matches_sample_std(self) -> None:
+        v = np.array([10.0, 20.0, 30.0])
+        m = np.array([1, 1, 1])
+        out = kernels.monthly_climatology_std_dict(v, m, ddof=1)
+        assert out[1] == pytest.approx(np.std(v, ddof=1))
+
+
+@pytest.mark.unit
+class TestAnomalyFromDict:
+    def test_subtracts_month_mean(self) -> None:
+        v = np.array([12.0, 25.0, 8.0])
+        m = np.array([1, 2, 1])
+        clim = {1: 10.0, 2: 20.0}
+        out = kernels.anomaly_from_dict(v, m, clim)
+        np.testing.assert_allclose(out, [2.0, 5.0, -2.0])
+
+    def test_nan_preserved(self) -> None:
+        v = np.array([12.0, np.nan, 8.0])
+        m = np.array([1, 1, 1])
+        clim = {1: 10.0}
+        out = kernels.anomaly_from_dict(v, m, clim)
+        assert np.isnan(out[1])
+        assert out[0] == pytest.approx(2.0)
+
+    def test_missing_month_default(self) -> None:
+        v = np.array([5.0])
+        m = np.array([7])  # month 7 not in clim dict
+        out = kernels.anomaly_from_dict(v, m, {1: 10.0}, default_mean=3.0)
+        assert out[0] == pytest.approx(2.0)
+
+
+@pytest.mark.unit
+class TestNormalizedAnomalyFromDict:
+    def test_divides_by_month_std(self) -> None:
+        a = np.array([2.0, 5.0])
+        m = np.array([1, 2])
+        std = {1: 1.0, 2: 2.5}
+        out = kernels.normalized_anomaly_from_dict(a, m, std)
+        np.testing.assert_allclose(out, [2.0, 2.0])
+
+    def test_sigma_floor_prevents_div_by_zero(self) -> None:
+        a = np.array([1.0])
+        m = np.array([1])
+        out = kernels.normalized_anomaly_from_dict(
+            a, m, {1: 0.0}, sigma_floor=1e-6,
+        )
+        assert out[0] == pytest.approx(1e6)
+
+    def test_nan_preserved(self) -> None:
+        a = np.array([np.nan])
+        m = np.array([1])
+        out = kernels.normalized_anomaly_from_dict(a, m, {1: 1.0})
+        assert np.isnan(out[0])
+
+
+@pytest.mark.unit
+class TestEmpiricalPercentileRank100:
+    def test_range_zero_to_hundred(self) -> None:
+        v = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        out = kernels.empirical_percentile_rank_100(v)
+        assert out.min() >= 0.0
+        assert out.max() <= 100.0
+        assert out[-1] == pytest.approx(100.0)
+        assert out[0] == pytest.approx(20.0)
+
+    def test_nan_preserved(self) -> None:
+        v = np.array([1.0, np.nan, 3.0])
+        out = kernels.empirical_percentile_rank_100(v)
+        assert np.isnan(out[1])
+        assert out[0] == pytest.approx(50.0)
+        assert out[2] == pytest.approx(100.0)
+
+    def test_empty_input_returns_nan_array(self) -> None:
+        v = np.full(5, np.nan)
+        out = kernels.empirical_percentile_rank_100(v)
+        assert np.isnan(out).all()

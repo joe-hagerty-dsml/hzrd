@@ -27,6 +27,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.moisture import kernels as _moisture_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
@@ -538,49 +539,20 @@ def rolling_cumulative_exposure(
 
 
 def monthly_climatology(
-    values: NDArray[np.float64],
-    months: NDArray[np.int32],
+    values: NDArray[np.float64], months: NDArray[np.int32],
 ) -> dict[int, float]:
-    """Compute monthly mean climatology.
-
-    Args:
-        values: Time series values.
-        months: Month number (1-12) for each timestep.
-
-    Returns:
-        Dict mapping month -> mean value.
-    """
-    clim: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(values)
-        if np.any(mask):
-            clim[m] = float(np.mean(values[mask]))
-        else:
-            clim[m] = 0.0
-    return clim
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_dict`."""
+    return _climatology_kernels.monthly_climatology_dict(values, months)
 
 
 def monthly_climatology_std(
-    values: NDArray[np.float64],
-    months: NDArray[np.int32],
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
 ) -> dict[int, float]:
-    """Compute monthly standard deviation climatology.
-
-    Args:
-        values: Time series values.
-        months: Month number (1-12) for each timestep.
-
-    Returns:
-        Dict mapping month -> std value.
-    """
-    clim_std: dict[int, float] = {}
-    for m in range(1, 13):
-        mask = (months == m) & ~np.isnan(values)
-        if np.sum(mask) > 1:
-            clim_std[m] = float(np.std(values[mask]))
-        else:
-            clim_std[m] = 1.0
-    return clim_std
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_std_dict`."""
+    return _climatology_kernels.monthly_climatology_std_dict(
+        values, months, min_obs=min_obs,
+    )
 
 
 def anomaly(
@@ -588,24 +560,8 @@ def anomaly(
     months: NDArray[np.int32],
     clim_mean: dict[int, float],
 ) -> NDArray[np.float64]:
-    """Compute anomaly: value - climatological mean.
-
-    C_anom(x,t) = C_base(x,t) - mu_clim(x, month(t))
-
-    Args:
-        values: Time series values.
-        months: Month numbers.
-        clim_mean: Monthly means.
-
-    Returns:
-        Anomaly array.
-    """
-    result = np.full_like(values, np.nan)
-    for i in range(len(values)):
-        if not np.isnan(values[i]):
-            m = months[i]
-            result[i] = values[i] - clim_mean.get(m, 0.0)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_dict`."""
+    return _climatology_kernels.anomaly_from_dict(values, months, clim_mean)
 
 
 def normalized_anomaly(
@@ -613,45 +569,15 @@ def normalized_anomaly(
     months: NDArray[np.int32],
     clim_std: dict[int, float],
 ) -> NDArray[np.float64]:
-    """Compute z-score anomaly.
-
-    Args:
-        a: Anomaly array.
-        months: Month numbers.
-        clim_std: Monthly standard deviations.
-
-    Returns:
-        Normalized anomaly (z-score).
-    """
-    result = np.full_like(a, np.nan)
-    for i in range(len(a)):
-        if not np.isnan(a[i]):
-            m = months[i]
-            sigma = clim_std.get(m, 1.0)
-            result[i] = a[i] / max(sigma, 1e-6)
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.normalized_anomaly_from_dict`."""
+    return _climatology_kernels.normalized_anomaly_from_dict(a, months, clim_std)
 
 
 def empirical_percentile_rank(
     values: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Compute empirical percentile rank (0-100).
-
-    Args:
-        values: Input array.
-
-    Returns:
-        Percentile rank array.
-    """
-    result = np.full_like(values, np.nan)
-    valid_mask = ~np.isnan(values)
-    valid = values[valid_mask]
-    if len(valid) == 0:
-        return result
-    sorted_vals = np.sort(valid)
-    ranks = np.searchsorted(sorted_vals, valid, side="right") / len(sorted_vals) * 100.0
-    result[valid_mask] = ranks
-    return result
+    """Wrapper around :func:`foundation.climatology.kernels.empirical_percentile_rank_100`."""
+    return _climatology_kernels.empirical_percentile_rank_100(values)
 
 
 # ===========================================================================
