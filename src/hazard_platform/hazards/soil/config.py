@@ -26,7 +26,15 @@ class ETConfig(BaseModel):
 
 
 class WaterBalanceConfig(BaseModel):
-    """Soil water balance parameters."""
+    """Soil water balance parameters.
+
+    The pipeline now consumes foundation.hydrology kernels (field-capacity
+    drainage). The Brooks-Corey-style ``drainage_exponent`` and
+    ``max_drainage_rate_fraction`` are kept on the config for backward
+    compatibility with the deprecated in-package
+    :func:`hazards.soil.kernels.run_water_balance` but are NOT consumed
+    by :class:`hazards.soil.pipeline.SoilHazardPipeline`.
+    """
 
     initial_saturation_fraction: float = Field(
         default=0.40, ge=0, le=1.0,
@@ -34,11 +42,18 @@ class WaterBalanceConfig(BaseModel):
     )
     drainage_exponent: float = Field(
         default=2.5, ge=1.0, le=5.0,
-        description="Nonlinear drainage exponent (Brooks-Corey style)",
+        description="(DEPRECATED) Brooks-Corey drainage exponent — used by "
+                    "the deprecated local kernels only.",
     )
     max_drainage_rate_fraction: float = Field(
         default=0.25, gt=0, le=1.0,
-        description="Max daily drainage as fraction of storage capacity",
+        description="(DEPRECATED) Max daily drainage as fraction of storage "
+                    "capacity — used by the deprecated local kernels only.",
+    )
+    k_drain: float = Field(
+        default=0.20, ge=0, le=1.0,
+        description="Foundation field-capacity drainage rate constant. "
+                    "D = k_drain * max(0, S - field_capacity_mm).",
     )
 
 

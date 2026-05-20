@@ -14,6 +14,7 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
 from hazard_platform.hazards.soil.config import SoilHazardModelConfig
 from hazard_platform.hazards.soil import kernels
 
@@ -194,21 +195,67 @@ class SoilHazardPipeline:
             et_max=cfg.et.et_max_mm,
         )
 
-        # --- Section 5: Water balance ---
+        # --- Section 5: Water balance (foundation.hydrology) ---
+        # Daily storage evolution driven by the foundation hydrology
+        # kernels. Replaces the deprecated Brooks-Corey
+        # ``kernels.run_water_balance``: drainage is now field-capacity-
+        # based (``D = k_drain * max(0, S - FC)``) rather than ``θ^β``,
+        # and infiltration is explicitly capped by remaining storage
+        # via :func:`foundation.hydrology.kernels.actual_infiltration`.
         storage_cap = support["storage_capacity_mm"]
-        drain_factor = support["drainage_factor"]
         wb_cfg = cfg.water_balance
+        infil_cap_daily = support["infiltration_capacity_mm_hr"] * 24.0
+        field_capacity_mm = storage_cap * cfg.threshold.field_capacity_fraction
 
-        soil_moisture, theta, drainage = kernels.run_water_balance(
-            p_eff, et,
-            storage_capacity=storage_cap,
-            drainage_factor=drain_factor,
-            initial_fraction=wb_cfg.initial_saturation_fraction,
-            drainage_exponent=wb_cfg.drainage_exponent,
-            max_drainage_frac=wb_cfg.max_drainage_rate_fraction,
-        )
+        n = len(precip)
+        soil_moisture = np.zeros(n, dtype=np.float64)
+        theta = np.zeros(n, dtype=np.float64)
+        drainage = np.zeros(n, dtype=np.float64)
+        actual_et = np.zeros(n, dtype=np.float64)
+        s_prev = storage_cap * wb_cfg.initial_saturation_fraction
+        cap_arr = np.array([storage_cap], dtype=np.float64)
+        fc_arr = np.array([field_capacity_mm], dtype=np.float64)
+        for t in range(n):
+            s_prev_arr = np.array([s_prev], dtype=np.float64)
+            sat_prev = _hydro_kernels.soil_saturation(s_prev_arr, cap_arr)[0]
+            # ET reduced by current saturation (water-stress).
+            et_a = _hydro_kernels.actual_evapotranspiration(
+                np.array([et[t]]), np.array([sat_prev]),
+            )[0]
+            # P_eff has already accounted for the runoff coefficient.
+            infil = _hydro_kernels.actual_infiltration(
+                p_eff_mm=np.array([p_eff[t]]),
+                i_cap_mm=np.array([infil_cap_daily]),
+                capacity_remaining_mm=np.array([storage_cap - s_prev]),
+            )[0]
+            d_t = _hydro_kernels.drainage_above_field_capacity(
+                s_prev_arr,
+                field_capacity_mm=fc_arr,
+                k_drain=wb_cfg.k_drain,
+            )[0]
+            # Single-cell mode: no neighbors, so lateral_net_flow = 0.
+            s_new = _hydro_kernels.update_soil_storage(
+                s_prev_arr,
+                infiltration_mm=np.array([infil]),
+                eta_mm=np.array([et_a]),
+                drain_mm=np.array([d_t]),
+                lateral_net_mm=np.array([0.0]),
+                capacity_mm=cap_arr,
+            )[0]
+            soil_moisture[t] = s_new
+            theta[t] = _hydro_kernels.soil_saturation(
+                np.array([s_new]), cap_arr,
+            )[0]
+            drainage[t] = d_t
+            actual_et[t] = et_a
+            s_prev = s_new
 
         # --- Section 6: Lateral redistribution ---
+        # The cell-by-cell pipeline has no neighbor topology, so the
+        # foundation ``lateral_net_flow`` would be 0 (see the
+        # update_soil_storage call above). The legacy capacity-aware
+        # adjustment is kept as a thin post-balance modifier that the
+        # asset-support layer can interpret.
         lat_factor = support["lateral_redistribution_factor"]
         theta_adj = kernels.lateral_moisture_adjustment(
             theta, lat_factor, weight=cfg.lateral.weight,
@@ -275,7 +322,7 @@ class SoilHazardPipeline:
             # Support factors
             "runoff_coefficient": float(runoff_c),
             "infiltration_capacity_mm_hr": float(infil_cap),
-            "drainage_factor": float(drain_factor),
+            "drainage_factor": float(support["drainage_factor"]),
             "storage_capacity_mm": float(storage_cap),
             "surface_wetness_index": float(support["surface_wetness_index"]),
             # Temporal
