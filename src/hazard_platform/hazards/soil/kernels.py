@@ -179,8 +179,18 @@ def hargreaves_et(
 
 
 # ===========================================================================
-# Section 5 — Soil Water Balance
+# Section 5 — Soil Water Balance (DEPRECATED Brooks-Corey kernels)
 # ===========================================================================
+#
+# Phase 4d switched :class:`hazards.soil.pipeline.SoilHazardPipeline` to
+# consume :mod:`foundation.hydrology.kernels` for the per-timestep balance
+# (field-capacity drainage, ``actual_infiltration``, ``update_soil_storage``,
+# ``soil_saturation``). The Brooks-Corey-style kernels below are no longer
+# called by the pipeline but are kept for backward compatibility with any
+# external consumer and so the dedicated unit tests in
+# ``tests/unit/test_soil_kernels.py`` keep documenting the legacy contract.
+#
+# New callers should compose foundation kernels directly.
 
 
 def soil_drainage(
