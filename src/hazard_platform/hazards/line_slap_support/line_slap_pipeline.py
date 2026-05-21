@@ -27,6 +27,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.line_slap_support.config import LineSlapModelConfig
 from hazard_platform.hazards.line_slap_support import (
     asymmetric_loading as asymmetric_loading_mod,
@@ -160,6 +161,13 @@ class LineSlapSupportPipeline:
         result["config_version"] = cfg.config_version
         result["run_id"] = self.run_id
         result["processing_timestamp"] = ts
+        # Phase 4e: foundation-wired confidence score.
+        coverage = (
+            result["quality_flag"].fillna(False).astype(bool).to_numpy()
+            if "quality_flag" in result.columns
+            else np.ones(len(result), dtype=bool)
+        )
+        result["confidence_score"] = default_hazard_confidence(coverage)
 
         logger.info("Line slap pipeline complete: %d rows", len(result))
         return result

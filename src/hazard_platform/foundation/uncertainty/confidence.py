@@ -72,3 +72,49 @@ def confidence_score(
         - weights.ensemble_spread_penalty * arrays["ensemble_spread_penalty"]
     )
     return np.clip(score, 0.0, 1.0)
+
+
+def default_hazard_confidence(
+    coverage_flag: np.ndarray,
+    *,
+    source_quality: float = 0.85,
+    spatial_coverage: float = 1.0,
+    observation_density: float = 1.0,
+    model_calibration: float = 0.50,
+    interpolation_penalty: float = 0.0,
+    ensemble_spread: np.ndarray | float = 0.0,
+    weights: ConfidenceWeights = DEFAULT_CONFIDENCE_WEIGHTS,
+) -> np.ndarray:
+    """Composite confidence score for a deterministic hazard pipeline.
+
+    Wraps :func:`confidence_score` with sensible defaults for the
+    single-cell-per-time-series hazard pipelines:
+
+    - ``temporal_coverage`` comes from the per-row ``coverage_flag``
+      (boolean or 0/1 numeric).
+    - ``spatial_coverage`` defaults to 1.0 (single cell fully covered).
+    - ``observation_density`` defaults to 1.0 (daily timestep).
+    - ``source_quality`` and ``model_calibration`` are scalar tunables
+      that callers can override from hazard config.
+    - ``interpolation_penalty`` defaults to 0 (raw data, no
+      interpolation).
+    - ``ensemble_spread`` is a per-row array (or scalar) clipped to
+      ``[0, 1]``; it feeds the ``ensemble_spread_penalty`` weight.
+
+    All scalar inputs are broadcast to the shape of ``coverage_flag``.
+    """
+    cov = np.asarray(coverage_flag, dtype=np.float64)
+    n = cov.shape
+    spread = np.broadcast_to(
+        np.clip(np.asarray(ensemble_spread, dtype=np.float64), 0.0, 1.0), n,
+    )
+    return confidence_score(
+        source_quality=np.full(n, np.clip(source_quality, 0.0, 1.0)),
+        spatial_coverage=np.full(n, np.clip(spatial_coverage, 0.0, 1.0)),
+        temporal_coverage=np.clip(cov, 0.0, 1.0),
+        observation_density=np.full(n, np.clip(observation_density, 0.0, 1.0)),
+        model_calibration=np.full(n, np.clip(model_calibration, 0.0, 1.0)),
+        interpolation_penalty=np.full(n, np.clip(interpolation_penalty, 0.0, 1.0)),
+        ensemble_spread_penalty=spread,
+        weights=weights,
+    )
