@@ -64,6 +64,7 @@ HAZARD_DAILY_LINE_SLAP_SUPPORT = register(
         StructField("model_version", StringType(), False),
         StructField("config_version", StringType(), True),
         StructField("run_id", StringType(), False),
+        StructField("confidence_score", DoubleType(), True),
         StructField("processing_timestamp", TimestampType(), False),
     ]),
 )

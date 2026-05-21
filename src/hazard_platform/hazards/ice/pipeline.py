@@ -7,6 +7,7 @@ import uuid
 
 import numpy as np
 import pandas as pd
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
 from hazard_platform.hazards.ice.config import IceHazardModelConfig
 from hazard_platform.hazards.ice import kernels
@@ -78,6 +79,13 @@ class IceHazardPipeline:
         result["config_version"] = "1.0"
         result["run_id"] = self.run_id
         result["processing_timestamp"] = pd.Timestamp.now()
+        # Phase 4e: foundation-wired confidence score.
+        coverage = (
+            result["coverage_flag"].fillna(False).astype(bool).to_numpy()
+            if "coverage_flag" in result.columns
+            else __import__("numpy").ones(len(result), dtype=bool)
+        )
+        result["confidence_score"] = default_hazard_confidence(coverage)
 
         logger.info("Pipeline complete: %d rows", len(result))
         return result

@@ -25,6 +25,7 @@ import uuid
 
 import numpy as np
 import pandas as pd
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
 from hazard_platform.hazards.drought import kernels
 from hazard_platform.hazards.drought.config import DroughtHazardModelConfig
@@ -103,6 +104,13 @@ class DroughtHazardPipeline:
         result["config_version"] = cfg.config_version
         result["run_id"] = self.run_id
         result["processing_timestamp"] = ts
+        # Phase 4e: foundation-wired confidence score.
+        coverage = (
+            result["coverage_flag"].fillna(False).astype(bool).to_numpy()
+            if "coverage_flag" in result.columns
+            else __import__("numpy").ones(len(result), dtype=bool)
+        )
+        result["confidence_score"] = default_hazard_confidence(coverage)
 
         logger.info("Drought pipeline complete: %d rows", len(result))
         return result
