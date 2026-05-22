@@ -1,8 +1,8 @@
-"""Sentinel tests for the spatial framework skeleton.
+"""Framework-level smoke tests for the activated spatial framework.
 
-Confirms package imports cleanly, registers its 15 spec tables, and that
-unimplemented kernels raise NotImplementedError so callers fail loudly
-rather than silently producing wrong results.
+Per-module tests live next to this file; this file only checks that
+the framework still registers all 15 spec tables and that the config
+defaults match the master spec.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from hazard_platform.foundation import spatial
-from hazard_platform.foundation.spatial import crs, overlays, schemas
+from hazard_platform.foundation.spatial import schemas
 from hazard_platform.schemas._registry import list_schemas
 
 
@@ -31,8 +31,26 @@ def test_all_15_tables_registered() -> None:
 
 
 @pytest.mark.unit
-def test_kernels_raise_not_implemented() -> None:
-    with pytest.raises(NotImplementedError, match="reproject_geometry"):
-        crs.reproject_geometry(None, source_crs="x", target_crs="y")
-    with pytest.raises(NotImplementedError, match="overlay_membership"):
-        overlays.overlay_membership(None, None, polygon_id_col="x")
+def test_public_api_surface() -> None:
+    # Every spec module should be exposed from the package.
+    expected = {
+        "SpatialFrameworkConfig",
+        "SpatialFrameworkPipeline",
+        "reproject_geometry",
+        "reproject_raster",
+        "is_valid",
+        "make_valid",
+        "build_grid_neighbor_graph",
+        "build_hex_neighbor_graph",
+        "upwind_neighbors",
+        "downslope_neighbors",
+        "distance_to_features",
+        "overlay_membership",
+        "filter_by_polygon",
+        "sample_raster_to_hex",
+        "aggregate_raster_to_polygon",
+        "stamp_lineage",
+        "validate_canonical_grid",
+        "validate_canonical_hex",
+    }
+    assert expected.issubset(set(spatial.__all__))

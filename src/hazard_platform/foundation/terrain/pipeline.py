@@ -51,8 +51,9 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
         self,
         terrain_df: pd.DataFrame,
         landcover_df: pd.DataFrame,
-        coast_df: pd.DataFrame,
+        coast_df: pd.DataFrame | None = None,
         *,
+        coast_geometry_gdf=None,
         flow_accumulation: pd.DataFrame | None = None,
         source_forcing: str = "silver",
     ) -> dict[str, pd.DataFrame]:
@@ -63,6 +64,13 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
                 and canonical spatial columns.
             landcover_df: ``silver.landcover`` frame with ``nlcd_class``.
             coast_df: ``silver.coast`` frame with ``distance_to_coast_km``.
+                Required unless ``coast_geometry_gdf`` is supplied.
+            coast_geometry_gdf: Optional raw coast geometry as a
+                ``geopandas.GeoDataFrame``. When supplied, distance-to-coast
+                is computed via
+                :func:`hazard_platform.foundation.spatial.distance_to_features`
+                rather than read from ``coast_df``. This is the path the spec
+                prescribes; ``coast_df`` is kept for backward compatibility.
             flow_accumulation: Optional frame with ``h3_index_res9`` +
                 ``flow_accumulation`` to drive TWI. When absent, a flat default
                 from config is used.
@@ -73,6 +81,13 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
             to a pandas DataFrame conforming to the matching foundation StructType.
         """
         logger.info("Terrain foundation pipeline start (run_id=%s)", self.run_id)
+        if coast_geometry_gdf is not None:
+            coast_df = self._coast_df_from_geometry(terrain_df, coast_geometry_gdf)
+        if coast_df is None:
+            raise ValueError(
+                "TerrainFoundationPipeline.run requires either coast_df or "
+                "coast_geometry_gdf"
+            )
         joined = self._join_silver_inputs(terrain_df, landcover_df, coast_df)
         joined = self._attach_flow_accumulation(joined, flow_accumulation)
         n = len(joined)
@@ -191,6 +206,23 @@ class TerrainFoundationPipeline(FoundationEnginePipeline):
             .merge(co, on="h3_index_res9", how="inner")
             .reset_index(drop=True)
         )
+
+    def _coast_df_from_geometry(self, terrain_df: pd.DataFrame, coast_gdf) -> pd.DataFrame:
+        """Compute ``distance_to_coast_km`` from raw coast geometry.
+
+        Delegates the distance transform to
+        :func:`hazard_platform.foundation.spatial.distance.distance_to_features`
+        and converts metres to kilometres so the rest of the terrain pipeline
+        stays on its existing API.
+        """
+        from hazard_platform.foundation.spatial.distance import distance_to_features
+
+        cells = terrain_df[["h3_index_res9", "centroid_lat", "centroid_lon"]].drop_duplicates(
+            "h3_index_res9"
+        )
+        d = distance_to_features(cells, coast_gdf, feature_kind="coast")
+        d["distance_to_coast_km"] = d["distance_to_coast_m"] / 1000.0
+        return d[["h3_index_res9", "distance_to_coast_km"]]
 
     def _attach_flow_accumulation(
         self,
