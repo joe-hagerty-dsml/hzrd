@@ -1,7 +1,45 @@
 resolution:
-  framework_version: "0.1.0-skeleton"
+  framework_version: "0.2.0"
   canonical_met_resolution_m: 4000
   canonical_hex_resolution_m: 70
   default_continuous_method: "bilinear"
   default_categorical_method: "modal"
   enforce_mass_conservation: true
+  conservation_tolerance: 1.0e-6
+  sources:
+    - source_name: "gridmet"
+      native_resolution_m: 4000.0
+      temporal_cadence: "daily"
+      source_crs: "EPSG:4326"
+      resampling_method: "bilinear"
+      conservation_rule: "intensive"
+    - source_name: "gridmet_precip"
+      native_resolution_m: 4000.0
+      temporal_cadence: "daily"
+      source_crs: "EPSG:4326"
+      resampling_method: "bilinear"
+      conservation_rule: "extensive"
+    - source_name: "prism"
+      native_resolution_m: 800.0
+      temporal_cadence: "daily"
+      source_crs: "EPSG:4326"
+      resampling_method: "bilinear"
+      conservation_rule: "intensive"
+    - source_name: "dem"
+      native_resolution_m: 10.0
+      temporal_cadence: "static"
+      source_crs: "EPSG:4326"
+      resampling_method: "bilinear"
+      conservation_rule: "intensive"
+    - source_name: "nlcd"
+      native_resolution_m: 30.0
+      temporal_cadence: "static"
+      source_crs: "EPSG:4326"
+      resampling_method: "modal"
+      conservation_rule: "intensive"
+    - source_name: "ssurgo"
+      native_resolution_m: 30.0
+      temporal_cadence: "static"
+      source_crs: "EPSG:4326"
+      resampling_method: "modal"
+      conservation_rule: "intensive"
