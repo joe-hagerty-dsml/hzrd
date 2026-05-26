@@ -1,6 +1,42 @@
 remote_sensing:
-  framework_version: "0.1.0-skeleton"
+  framework_version: "0.2.0"
   default_compositing_window: "8d"
   default_gap_fill_method: "nearest_temporal"
   default_fusion_method: "confidence_weighted_blend"
   cloud_mask_required: true
+  active_masks: ["cloud", "snow", "water"]
+  quality_confidence:
+    good: 0.9
+    marginal: 0.6
+    poor: 0.3
+  products:
+    - source_sensor: "MODIS"
+      source_product: "MOD13Q1"
+      variable: "ndvi"
+      native_resolution_m: 250.0
+      temporal_cadence: "16d"
+    - source_sensor: "Landsat"
+      source_product: "L8_SR"
+      variable: "ndvi"
+      native_resolution_m: 30.0
+      temporal_cadence: "16d"
+    - source_sensor: "Sentinel-2"
+      source_product: "S2_L2A"
+      variable: "ndvi"
+      native_resolution_m: 10.0
+      temporal_cadence: "5d"
+    - source_sensor: "SMAP"
+      source_product: "SPL3SMP"
+      variable: "soil_moisture"
+      native_resolution_m: 9000.0
+      temporal_cadence: "daily"
+    - source_sensor: "MODIS"
+      source_product: "MOD10A1"
+      variable: "snow_cover"
+      native_resolution_m: 500.0
+      temporal_cadence: "daily"
+    - source_sensor: "GRIDMET"
+      source_product: "gridmet"
+      variable: "precipitation"
+      native_resolution_m: 4000.0
+      temporal_cadence: "daily"
