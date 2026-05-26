@@ -1,16 +1,11 @@
-"""Sentinel tests for the remote sensing framework skeleton."""
+"""Sentinel tests for the remote sensing framework (post Phase 5d activation)."""
 
 from __future__ import annotations
 
 import pytest
 
 from hazard_platform.foundation import remote_sensing
-from hazard_platform.foundation.remote_sensing import (
-    compositing,
-    ingestion,
-    schemas,
-    sensors,
-)
+from hazard_platform.foundation.remote_sensing import ingestion, schemas, sensors
 from hazard_platform.schemas._registry import list_schemas
 
 
@@ -19,6 +14,8 @@ def test_config_defaults() -> None:
     cfg = remote_sensing.RemoteSensingFrameworkConfig()
     assert cfg.cloud_mask_required is True
     assert cfg.default_compositing_window == "8d"
+    assert cfg.framework_version == "0.2.0"
+    assert len(cfg.products) >= 6
 
 
 @pytest.mark.unit
@@ -32,15 +29,13 @@ def test_4_tables_registered() -> None:
 @pytest.mark.unit
 def test_sensor_registry_lists_master_spec_sources() -> None:
     sources = sensors.list_supported_sensors()
-    # A sample of master-spec required sources.
     for required in ["GRIDMET", "PRISM", "ERA5", "GFS", "SMAP", "MODIS",
                      "Landsat", "Sentinel-1", "Sentinel-2", "NLCD"]:
         assert required in sources
 
 
 @pytest.mark.unit
-def test_kernels_raise_not_implemented() -> None:
+def test_raster_ingestion_still_deferred() -> None:
+    # Raster-file reading is the one explicitly deferred path.
     with pytest.raises(NotImplementedError, match="ingest_raster"):
         ingestion.ingest_raster("/x", source_product="MODIS")
-    with pytest.raises(NotImplementedError, match="composite_window"):
-        compositing.composite_window(None, window="8d", method="mean")
