@@ -1,0 +1,406 @@
+"""Generate interactive visualizations for all 9 hazard models.
+
+Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
+Island with synthetic winter met forcing, then renders a per-hazard
+visualization suite (choropleth + time series + distribution + dashboard) plus
+a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
+``examples/demo_outputs/all_hazards/``.
+
+The 9 models:
+
+    Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
+    Snow Shedding, Line Slap.
+
+The first seven consume a shared synthetic met frame (Corrosion also a
+chemistry frame). Snow Shedding and Line Slap are "support" models driven via
+their precursor builder pipelines, which synthesize their own precursors over
+the same date range from the grid.
+
+Usage::
+
+    .venv/bin/python examples/generate_all_hazards.py [--n-cells 60] [--n-days 60]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import h3
+import numpy as np
+import pandas as pd
+
+from hazard_platform.config.loader import load_domain_config
+
+# --- pipelines -------------------------------------------------------------
+from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
+from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
+from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.viz import interactive as viz
+
+START_DATE = datetime.date(2020, 1, 1)
+DOMAIN_CONFIG = Path("configs/domain/rhode_island.yaml")
+
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+def build_h3_grid(
+    n_cells: int, *, center_lat: float = 41.70, center_lon: float = -71.45
+) -> pd.DataFrame:
+    """Build an H3 res-9 grid by k-ring expansion around a center."""
+    center = h3.latlng_to_cell(center_lat, center_lon, 9)
+    k = 1
+    while True:
+        cells = list(h3.grid_disk(center, k))
+        if len(cells) >= n_cells:
+            cells = cells[:n_cells]
+            break
+        k += 1
+    lats, lons = zip(*[h3.cell_to_latlng(c) for c in cells], strict=True)
+    return pd.DataFrame(
+        {
+            "h3_index_res9": cells,
+            "grid_cell_id": [f"g4k_{i}" for i in range(len(cells))],
+            "h3_res7": [h3.cell_to_parent(c, 7) for c in cells],
+            "h3_res8": [h3.cell_to_parent(c, 8) for c in cells],
+            "centroid_lat": list(lats),
+            "centroid_lon": list(lons),
+        }
+    )
+
+
+def synthesize_met(grid: pd.DataFrame, n_days: int) -> pd.DataFrame:
+    """Per-cell daily winter met with the full column superset all hazards read."""
+    rng = np.random.default_rng(42)
+    dates = pd.date_range(START_DATE, periods=n_days, freq="D")
+    records = []
+    for _, row in grid.iterrows():
+        wind_bias = (row["centroid_lat"] - 41.5) * 6.0
+        for d in dates:
+            doy = d.timetuple().tm_yday
+            # Cold winter baseline so the freezing/snow hazards see signal.
+            seasonal_t = 0.5 + 8 * np.cos(2 * np.pi * (doy - 15) / 365)
+            diurnal = rng.uniform(4, 9)
+            tmin = seasonal_t - diurnal / 2 + rng.normal(0, 2)
+            tmax = seasonal_t + diurnal / 2 + rng.normal(0, 2)
+            wet = rng.random() < 0.4
+            records.append(
+                {
+                    "h3_index_res9": row["h3_index_res9"],
+                    "date": d.date(),
+                    "timestamp": d,
+                    "temperature_min_c": round(tmin, 1),
+                    "temperature_max_c": round(tmax, 1),
+                    "temperature_mean_c": round((tmin + tmax) / 2, 1),
+                    "precipitation_mm": round(max(0.0, rng.exponential(4.0)) if wet else 0.0, 2),
+                    "relative_humidity_mean_pct": rng.uniform(60, 95),
+                    "relative_humidity_max_pct": rng.uniform(92, 100),
+                    "wind_speed_mps": max(0.5, rng.normal(6 + wind_bias, 2.5)),
+                    "wind_direction_deg": rng.uniform(0, 360),
+                    "gust_speed_mps": max(1.0, rng.normal(10 + wind_bias, 4)),
+                    "radiation_wm2": max(20.0, rng.normal(120, 50)),
+                    "vpd_kpa": max(0.0, rng.normal(0.5, 0.3)),
+                }
+            )
+    return pd.DataFrame(records)
+
+
+def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
+    chem = met[["h3_index_res9", "date"]].copy()
+    chem["chloride_dry_mg_m2_day"] = 2.0
+    chem["chloride_wet_mg_m2_day"] = 1.0
+    chem["chloride_total_mg_m2_day"] = 3.0
+    chem["chloride_concentration_mg_l"] = 5.0
+    chem["sulfur_dry_mg_m2_day"] = 0.5
+    chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
+    return chem
+
+
+def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
+    s = grid.copy()
+    s["elevation_m"] = np.linspace(20.0, 95.0, len(s))
+    s["slope_deg"] = np.linspace(0.5, 4.5, len(s))
+    s["z0_m"] = 0.5
+    s["distance_to_coast_km"] = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
+    s["marine_exposure"] = (30.0 / s["distance_to_coast_km"]).clip(upper=1.0)
+    s["gust_factor"] = 1.7
+    return s
+
+
+def _drought_support(grid: pd.DataFrame) -> pd.DataFrame:
+    s = grid.copy()
+    s["clay_fraction"] = np.linspace(0.08, 0.45, len(s))
+    s["ra_mj_m2_day"] = 25.0
+    return s
+
+
+def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
+    s = grid.copy()
+    s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
+    s["infiltration_capacity_mm_hr"] = 10.0
+    s["drainage_factor"] = 0.5
+    s["storage_capacity_mm"] = 120.0
+    s["surface_wetness_index"] = 0.4
+    s["lateral_redistribution_factor"] = 0.2
+    return s
+
+
+def _corrosion_support(grid: pd.DataFrame) -> pd.DataFrame:
+    s = grid.copy()
+    coast_km = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
+    s["marine_exposure_index"] = (30.0 / coast_km).clip(upper=1.0)
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Per-hazard runners — each returns the gold DataFrame
+# ---------------------------------------------------------------------------
+@dataclass
+class RunContext:
+    """Shared inputs handed to every hazard runner."""
+
+    grid: pd.DataFrame
+    met: pd.DataFrame
+    domain: object
+    start: datetime.date
+    end: datetime.date
+
+
+def _ensure_centroids(gold: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
+    if "centroid_lat" in gold.columns and gold["centroid_lat"].notna().any():
+        return gold
+    return gold.merge(
+        grid[["h3_index_res9", "centroid_lat", "centroid_lon"]], on="h3_index_res9", how="left",
+    )
+
+
+def run_wind(ctx: RunContext) -> pd.DataFrame:
+    return WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+
+
+def run_drought(ctx: RunContext) -> pd.DataFrame:
+    return DroughtHazardPipeline().run(ctx.met, _drought_support(ctx.grid))
+
+
+def run_ice(ctx: RunContext) -> pd.DataFrame:
+    return IceHazardPipeline().run(ctx.met, ctx.grid)
+
+
+def run_snow(ctx: RunContext) -> pd.DataFrame:
+    return SnowHazardPipeline().run(ctx.met, ctx.grid)
+
+
+def run_soil(ctx: RunContext) -> pd.DataFrame:
+    return SoilHazardPipeline().run(ctx.met, _soil_support(ctx.grid))
+
+
+def run_thermal(ctx: RunContext) -> pd.DataFrame:
+    return ThermalHazardPipeline().run(ctx.met, ctx.grid)
+
+
+def run_corrosion(ctx: RunContext) -> pd.DataFrame:
+    return CorrosionHazardPipeline().run(
+        ctx.met, _chem_frame(ctx.met), _corrosion_support(ctx.grid),
+    )
+
+
+def run_snow_shedding(ctx: RunContext) -> pd.DataFrame:
+    from hazard_platform.features.snow_shedding_support.config import SheddingSupportConfig
+    from hazard_platform.features.snow_shedding_support.shedding_support_builder import (
+        SheddingSupportPipeline,
+    )
+    from hazard_platform.hazards.snow_shedding.config import SnowSheddingModelConfig
+    from hazard_platform.hazards.snow_shedding.shedding_pipeline import (
+        SnowSheddingSupportPipeline,
+    )
+
+    precursors = SheddingSupportPipeline(ctx.domain, SheddingSupportConfig()).run(
+        ctx.grid, ctx.start, ctx.end,
+    )
+    return SnowSheddingSupportPipeline(SnowSheddingModelConfig()).run(
+        precursors, ctx.grid, source_forcing="historical",
+    )
+
+
+def run_line_slap(ctx: RunContext) -> pd.DataFrame:
+    from hazard_platform.features.dynamic_release_support.config import (
+        DynamicReleaseSupportConfig,
+    )
+    from hazard_platform.features.dynamic_release_support.dynamic_release_support_builder import (
+        DynamicReleaseSupportPipeline,
+    )
+    from hazard_platform.hazards.line_slap_support.config import LineSlapModelConfig
+    from hazard_platform.hazards.line_slap_support.line_slap_pipeline import (
+        LineSlapSupportPipeline,
+    )
+
+    precursors = DynamicReleaseSupportPipeline(ctx.domain, DynamicReleaseSupportConfig()).run(
+        ctx.grid, ctx.start, ctx.end,
+    )
+    return LineSlapSupportPipeline(LineSlapModelConfig()).run(
+        precursors, ctx.grid, source_forcing="historical",
+    )
+
+
+@dataclass
+class HazardSpec:
+    """Registry entry: how to run and plot one hazard model."""
+
+    key: str
+    label: str
+    runner: Callable[[RunContext], pd.DataFrame]
+    index_col: str
+    color_scale: str
+
+
+HAZARDS: list[HazardSpec] = [
+    HazardSpec("wind", "Wind", run_wind, "hazard_index", "Viridis"),
+    HazardSpec("drought", "Drought", run_drought, "drought_hazard_index", "YlOrBr"),
+    HazardSpec("ice", "Ice", run_ice, "ice_hazard_index", "ice"),
+    HazardSpec("snow", "Wet Snow", run_snow, "snow_hazard_index", "Blues"),
+    HazardSpec("soil", "Soil Saturation", run_soil, "hazard_index", "GnBu"),
+    HazardSpec("thermal", "Thermal", run_thermal, "thermal_hazard_index", "Inferno"),
+    HazardSpec("corrosion", "Corrosion", run_corrosion, "corrosion_hazard_index", "Turbid"),
+    HazardSpec("snow_shedding", "Snow Shedding", run_snow_shedding,
+               "snow_shedding_support_index", "Tealgrn"),
+    HazardSpec("line_slap", "Line Slap", run_line_slap,
+               "line_slap_support_index", "Sunsetdark"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+def render_hazard(spec: HazardSpec, gold: pd.DataFrame, out_dir: Path) -> list[Path]:
+    """Render the per-hazard figure suite; returns the written paths."""
+    paths: list[Path] = []
+    col = spec.index_col
+    conf = "confidence_score" if "confidence_score" in gold.columns else None
+
+    def _write(fig, suffix: str) -> None:
+        p = out_dir / f"{spec.key}_{suffix}.html"
+        fig.write_html(p, include_plotlyjs="cdn")
+        paths.append(p)
+
+    _write(
+        viz.choropleth(gold, value_col=col, aggregate="mean", color_scale=spec.color_scale,
+                       title=f"{spec.label} hazard (mean over period)"),
+        "choropleth_mean",
+    )
+    _write(
+        viz.time_series(gold, value_cols=[col], confidence_col=conf,
+                        title=f"{spec.label} hazard index — all-cell mean ± uncertainty"),
+        "time_series",
+    )
+    _write(
+        viz.distribution(gold, value_col=col, kind="hist",
+                         title=f"{spec.label} hazard distribution"),
+        "distribution",
+    )
+    top_cell = gold.groupby("h3_index_res9")[col].mean().idxmax()
+    _write(
+        viz.hazard_dashboard(gold, value_col=col, cell=top_cell,
+                             title=f"{spec.label} dashboard — focus cell {top_cell}",
+                             color_scale=spec.color_scale),
+        "dashboard",
+    )
+    return paths
+
+
+def build_index(out_dir: Path, by_hazard: dict[str, list[Path]], compare: Path) -> Path:
+    """Write an index.html grouping links by hazard."""
+    sections = []
+    for spec in HAZARDS:
+        def _label(p: Path, key: str = spec.key) -> str:
+            return p.stem.replace(key + "_", "").replace("_", " ").title()
+
+        items = "\n".join(
+            f'<li><a href="{p.name}">{_label(p)}</a></li>'
+            for p in by_hazard.get(spec.key, [])
+        )
+        sections.append(f"<h2>{spec.label}</h2>\n<ul>{items}</ul>")
+    body = "\n".join(sections)
+    index_html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hazard-platform — all hazards</title>
+<style>
+body {{ font-family: -apple-system, system-ui, sans-serif; max-width: 820px;
+       margin: 3em auto; padding: 0 1em; color: #222; }}
+h1 {{ border-bottom: 2px solid #444; padding-bottom: .25em; }}
+h2 {{ margin-top: 1.4em; color: #2b5797; }}
+li {{ margin: .25em 0; }}
+a {{ color: #2b5797; text-decoration: none; }}
+a:hover {{ text-decoration: underline; }}
+.note {{ color: #666; font-size: .9em; margin-top: 1.5em; }}
+</style></head><body>
+<h1>hazard-platform — all 9 hazard models</h1>
+<p><a href="{compare.name}"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
+{body}
+<p class="note">Generated by <code>examples/generate_all_hazards.py</code>. Grid is
+H3 res-9 around Rhode Island with synthetic winter met forcing; confidence
+bands come from foundation.uncertainty. Each file is a self-contained Plotly
+figure (plotly.js from CDN).</p>
+</body></html>
+"""
+    p = out_dir / "index.html"
+    p.write_text(index_html)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--n-cells", type=int, default=60)
+    ap.add_argument("--n-days", type=int, default=60)
+    ap.add_argument(
+        "--output-dir", type=Path, default=Path(__file__).parent / "demo_outputs" / "all_hazards",
+    )
+    args = ap.parse_args(argv)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"Building H3 grid ({args.n_cells} cells) + {args.n_days}d winter met...")
+    grid = build_h3_grid(args.n_cells)
+    met = synthesize_met(grid, args.n_days)
+    end = START_DATE + datetime.timedelta(days=args.n_days - 1)
+    ctx = RunContext(grid=grid, met=met, domain=load_domain_config(DOMAIN_CONFIG),
+                     start=START_DATE, end=end)
+    print(f"  -> {len(grid)} cells, {len(met)} met rows")
+
+    golds: dict[str, pd.DataFrame] = {}
+    by_hazard: dict[str, list[Path]] = {}
+    for spec in HAZARDS:
+        print(f"Running {spec.label}...")
+        try:
+            gold = _ensure_centroids(spec.runner(ctx), grid)
+        except Exception as exc:  # keep going so one failure doesn't sink the rest
+            print(f"  !! {spec.label} failed: {exc}")
+            continue
+        golds[spec.key] = gold
+        print(f"  -> {len(gold)} rows; rendering...")
+        by_hazard[spec.key] = render_hazard(spec, gold, args.output_dir)
+
+    # Cross-hazard comparison
+    compare_fig = viz.multi_hazard_compare(
+        {spec.label: golds[spec.key] for spec in HAZARDS if spec.key in golds},
+        value_col_by_hazard={spec.label: spec.index_col for spec in HAZARDS if spec.key in golds},
+        title="All hazards — daily index (all-cell mean)",
+    )
+    compare = args.output_dir / "multi_hazard_compare.html"
+    compare_fig.write_html(compare, include_plotlyjs="cdn")
+
+    index = build_index(args.output_dir, by_hazard, compare)
+    n_figs = sum(len(v) for v in by_hazard.values()) + 1
+    print(f"\nRendered {len(golds)}/{len(HAZARDS)} hazards, {n_figs} figures + index")
+    print(f"Open: file://{index.resolve()}")
+    return 0 if len(golds) == len(HAZARDS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
