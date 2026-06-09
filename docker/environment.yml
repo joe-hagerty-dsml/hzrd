@@ -1,0 +1,36 @@
+# Conda environment for the hzrd container.
+# micromamba bootstraps GDAL + PROJ + the geo stack from conda-forge so the
+# pip layer stays focused on hazard_platform + its pip-only deps.
+name: hzrd
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - gdal>=3.8
+  - proj>=9.3
+  - geos>=3.12
+  - rasterio>=1.3
+  - rioxarray>=0.15
+  - xarray>=2024.1
+  - netcdf4>=1.6
+  - dask>=2024.1
+  - geopandas>=0.14
+  - shapely>=2.0
+  - pyproj>=3.6
+  - fiona>=1.9
+  - h3-py>=4.1
+  - numpy>=1.26
+  - pandas>=2.2
+  - scipy>=1.12
+  - pydantic>=2.5
+  - pyyaml
+  - plotly>=5.18
+  - requests>=2.31
+  - tqdm
+  - pyarrow>=15
+  - pip:
+      - pystac-client>=0.7
+      - planetary-computer>=1.0
+      - py3dep>=0.16
+      - pynhd>=0.16
