@@ -1,0 +1,454 @@
+"""End-to-end state runner.
+
+Usage::
+
+    python -m hazard_platform.orchestration.state_runner \
+        --state RI [--days 30] [--end-date 2020-12-31] \
+        [--h3-resolution 10] [--max-cells N] \
+        [--output-dir /out] [--no-viz]
+
+What it does:
+
+1. Resolve the state to a bounding box (`STATE_BBOXES`).
+2. Build the **canonical fine hex grid** for the bbox at the requested H3
+   resolution (default res-10 ~ 70 m hex, RI ~ 440 k cells).
+3. Pull **gridMET** (4 km daily met forcing) over the bbox + date range
+   from the climatologylab THREDDS server, with cache.
+4. Build the **resolution crosswalk** so each hex inherits the value of
+   its enclosing 4 km gridMET cell (mass-conserving for intensive vars).
+5. Materialize per-hazard **support frames** from the existing mock
+   generators (terrain, soils, landcover, coast, marine) until the
+   DEM/NLCD/SSURGO readers land in subsequent phases.
+6. Run every applicable hazard pipeline on the joined (real met +
+   mocked support) frame.
+7. Write each gold table as parquet under
+   ``$HZRD_OUT_DIR/<state>/<hazard>.parquet`` and (optionally) render
+   the per-hazard HTML viz suite.
+
+The container's ENTRYPOINT calls this module directly. It also runs
+locally outside Docker as long as ``HZRD_CACHE_DIR`` (or ``--cache-dir``)
+is writeable.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import logging
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from hazard_platform.config.loader import load_domain_config
+from hazard_platform.config.models import BoundingBox, DomainConfig
+from hazard_platform.foundation.resolution import build_resolution_crosswalk
+from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
+from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
+from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.orchestration.state_bbox import (
+    StateBBox,
+    bbox_for_state,
+    recommend_h3_resolution,
+)
+from hazard_platform.sources import GridMETReader
+from hazard_platform.sources.base import ReadRequest
+from hazard_platform.sources.cache import SourceCache, default_cache_dir
+from hazard_platform.spatial.domain import build_fine_grid
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Inputs assembly
+# ---------------------------------------------------------------------------
+_TEMPLATE_DOMAIN_YAML = Path("configs/domain/rhode_island.yaml")
+
+
+def _domain_from_state(state: StateBBox, h3_resolution: int) -> DomainConfig:
+    """Load the RI YAML as a template and rebind to ``state``'s bbox/fips.
+
+    Avoids requiring a YAML per state while still inheriting the validated
+    mock-data sub-config the platform expects.
+    """
+    template = load_domain_config(_TEMPLATE_DOMAIN_YAML)
+    return template.model_copy(
+        update={
+            "name": state.name.lower().replace(" ", "_"),
+            "state_fips": state.fips,
+            "bounding_box": BoundingBox(
+                min_lon=state.min_lon, min_lat=state.min_lat,
+                max_lon=state.max_lon, max_lat=state.max_lat,
+            ),
+            "h3_resolution": h3_resolution,
+        }
+    )
+
+
+def _build_canonical_grid(domain: DomainConfig, h3_resolution: int) -> pd.DataFrame:
+    """Return the canonical hex grid for the domain at ``h3_resolution``.
+
+    For res > 9, ``build_fine_grid`` is used (which produces both the fine
+    cell id and the parent res-9 id); we promote the fine column to the
+    canonical name ``h3_index_res9`` the existing hazard pipelines read
+    (the column name is historical — the cells are at whatever resolution
+    we built).
+
+    For res <= 9, ``build_domain_grid`` is used directly.
+    """
+    if h3_resolution > 9:
+        fine = build_fine_grid(domain, fine_resolution=h3_resolution)
+        fine = fine.drop(
+            columns=[c for c in ("h3_index_res9",) if c in fine.columns]
+        )
+        fine = fine.rename(columns={f"h3_index_res{h3_resolution}": "h3_index_res9"})
+    else:
+        from hazard_platform.spatial.domain import build_domain_grid
+        # build_domain_grid uses domain.h3_resolution; build a fresh domain
+        # copy with the requested resolution so the cells are the right size.
+        d = domain.model_copy(update={"h3_resolution": h3_resolution})
+        fine = build_domain_grid(d)
+        if h3_resolution != 9 and "h3_index_res9" not in fine.columns:
+            fine = fine.rename(columns={f"h3_index_res{h3_resolution}": "h3_index_res9"})
+    if "grid_cell_id" not in fine.columns:
+        fine["grid_cell_id"] = [f"g_{i}" for i in range(len(fine))]
+    return fine.reset_index(drop=True)
+
+
+def _join_met_to_hex(met: pd.DataFrame, hex_grid: pd.DataFrame) -> pd.DataFrame:
+    """Broadcast 4 km gridMET cells onto fine hex cells via the resolution crosswalk.
+
+    For each fine hex, nearest source (gridMET) cell is the apportionment
+    source (weight 1 / N_children, sums to 1 across each gridMET cell).
+    Joining the source's daily values gives every hex a daily met record.
+    """
+    # The gridMET frame has many dates; pick one date's worth of cells to
+    # build the source grid (the spatial frame is date-invariant).
+    sample_date = met["date"].iloc[0]
+    source_grid = (
+        met[met["date"] == sample_date]
+        [["grid_cell_id", "centroid_lat", "centroid_lon"]]
+        .drop_duplicates("grid_cell_id")
+        .reset_index(drop=True)
+    )
+    xwalk = build_resolution_crosswalk(
+        source_grid,
+        hex_grid,
+        source_id_col="grid_cell_id",
+        target_id_col="h3_index_res9",
+    )
+    # xwalk: source_grid_cell_id, target_hex_id, area_weight
+    bridge = xwalk.rename(
+        columns={"source_grid_cell_id": "grid_cell_id",
+                 "target_hex_id": "h3_index_res9"}
+    )
+    # Join met values onto every (hex, date) pair via the source cell id.
+    met_no_centroid = met.drop(columns=["centroid_lat", "centroid_lon"])
+    joined = bridge.merge(met_no_centroid, on="grid_cell_id", how="left")
+    # Re-attach hex centroids so the hazard pipelines & viz see them.
+    joined = joined.merge(
+        hex_grid[["h3_index_res9", "centroid_lat", "centroid_lon"]],
+        on="h3_index_res9", how="left",
+    )
+    # Wind pipeline expects a `timestamp`; reuse the date at midnight UTC.
+    joined["timestamp"] = pd.to_datetime(joined["date"])
+    return joined
+
+
+# ---------------------------------------------------------------------------
+# Mock support frames (until DEM/NLCD/SSURGO readers land)
+# ---------------------------------------------------------------------------
+# NLCD class -> roughness length z0 (m) — Stull / WMO convention.
+NLCD_Z0_M = {
+    11: 0.001,  # open water
+    12: 0.001,  # perennial ice/snow
+    21: 0.3,    # developed open
+    22: 0.5,    # developed low
+    23: 0.8,    # developed medium
+    24: 1.2,    # developed high
+    31: 0.05,   # barren
+    41: 1.0,    # deciduous forest
+    42: 1.1,    # evergreen forest
+    43: 1.0,    # mixed forest
+    52: 0.1,    # shrub/scrub
+    71: 0.05,   # grassland
+    81: 0.06,   # pasture
+    82: 0.06,   # cropland
+    90: 0.4,    # woody wetlands
+    95: 0.03,   # emergent herbaceous wetlands
+}
+
+
+def _mock_support_frames(
+    domain: DomainConfig, hex_grid: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Build per-hazard support frames using the existing mock generators.
+
+    Generators return positional frames keyed by row order against the input
+    grid; this function attaches their value columns back to ``hex_grid``
+    rows in order and derives the per-hazard columns each pipeline reads.
+    """
+    from hazard_platform.mock import (
+        generate_mock_coast,
+        generate_mock_landcover,
+        generate_mock_soils,
+        generate_mock_terrain,
+    )
+
+    terrain = generate_mock_terrain(hex_grid, domain).reset_index(drop=True)
+    landcover = generate_mock_landcover(hex_grid, domain).reset_index(drop=True)
+    coast = generate_mock_coast(hex_grid, domain).reset_index(drop=True)
+    soils = generate_mock_soils(hex_grid, domain).reset_index(drop=True)
+
+    base = hex_grid[["h3_index_res9", "centroid_lat", "centroid_lon"]].reset_index(drop=True)
+    sup = pd.concat(
+        [
+            base,
+            terrain[["elevation_m", "slope_deg", "aspect_deg"]],
+            landcover[["nlcd_class", "canopy_cover_pct"]],
+            coast[["distance_to_coast_km", "coastal_exposure_index"]],
+            soils[["texture_class", "clay_pct", "sand_pct", "silt_pct"]],
+        ],
+        axis=1,
+    )
+
+    # Wind support
+    wind = sup.copy()
+    wind["z0_m"] = wind["nlcd_class"].map(NLCD_Z0_M).fillna(0.3)
+    wind["marine_exposure"] = (
+        (30.0 / wind["distance_to_coast_km"].clip(lower=1.0)).clip(upper=1.0)
+    )
+    wind["gust_factor"] = 1.7
+
+    # Drought support
+    drought = sup.copy()
+    drought["clay_fraction"] = (drought["clay_pct"] / 100.0).clip(0.05, 0.5)
+    drought["ra_mj_m2_day"] = 25.0  # latitude-invariant proxy
+
+    # Soil saturation support — derive from texture/drainage proxies.
+    soil_sup = sup.copy()
+    soil_sup["runoff_coefficient"] = (sup["clay_pct"] / 100.0).clip(0.1, 0.7)
+    soil_sup["infiltration_capacity_mm_hr"] = (sup["sand_pct"] / 5.0).clip(2.0, 25.0)
+    soil_sup["drainage_factor"] = 0.5
+    soil_sup["storage_capacity_mm"] = 50.0 + sup["silt_pct"]
+    soil_sup["surface_wetness_index"] = 0.4
+    soil_sup["lateral_redistribution_factor"] = 0.2
+
+    # Corrosion support
+    corrosion_sup = base.copy()
+    corrosion_sup["marine_exposure_index"] = wind["marine_exposure"]
+
+    return {
+        "wind": wind,
+        "drought": drought,
+        "soil": soil_sup,
+        "corrosion": corrosion_sup,
+        "plain": hex_grid,  # ice / snow / thermal expect the bare grid
+    }
+
+
+def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
+    """Constant chemistry until the NADP reader lands."""
+    out = met[["h3_index_res9", "date"]].copy()
+    out["chloride_dry_mg_m2_day"] = 2.0
+    out["chloride_wet_mg_m2_day"] = 1.0
+    out["chloride_total_mg_m2_day"] = 3.0
+    out["chloride_concentration_mg_l"] = 5.0
+    out["sulfur_dry_mg_m2_day"] = 0.5
+    out["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Hazard runners
+# ---------------------------------------------------------------------------
+HAZARD_PIPELINES: list[tuple[str, str]] = [
+    ("wind", "hazard_index"),
+    ("drought", "drought_hazard_index"),
+    ("ice", "ice_hazard_index"),
+    ("snow", "snow_hazard_index"),
+    ("soil", "hazard_index"),
+    ("thermal", "thermal_hazard_index"),
+    ("corrosion", "corrosion_hazard_index"),
+]
+
+
+def _run_hazards(
+    met: pd.DataFrame, support: dict[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+    """Run every applicable hazard pipeline on the joined frame; return golds."""
+    golds: dict[str, pd.DataFrame] = {}
+
+    logger.info("hazard: wind")
+    golds["wind"] = WindHazardPipeline().run(met, support["wind"])
+    logger.info("hazard: drought")
+    golds["drought"] = DroughtHazardPipeline().run(met, support["drought"])
+    logger.info("hazard: ice")
+    golds["ice"] = IceHazardPipeline().run(met, support["plain"])
+    logger.info("hazard: snow")
+    golds["snow"] = SnowHazardPipeline().run(met, support["plain"])
+    logger.info("hazard: soil")
+    golds["soil"] = SoilHazardPipeline().run(met, support["soil"])
+    logger.info("hazard: thermal")
+    golds["thermal"] = ThermalHazardPipeline().run(met, support["plain"])
+    logger.info("hazard: corrosion")
+    chem = _chem_frame_from_met(met)
+    golds["corrosion"] = CorrosionHazardPipeline().run(met, chem, support["corrosion"])
+    return golds
+
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+def _write_parquets(golds: dict[str, pd.DataFrame], out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for hazard, gold in golds.items():
+        path = out_dir / f"{hazard}.parquet"
+        gold.to_parquet(path, index=False)
+        logger.info("wrote %s (%d rows, %d cols)", path, len(gold), len(gold.columns))
+
+
+def _maybe_render_viz(
+    golds: dict[str, pd.DataFrame], out_dir: Path,
+) -> None:
+    """Reuse the all-hazards viz generator's rendering pieces."""
+    from hazard_platform.viz import interactive as viz
+
+    html_dir = out_dir / "viz"
+    html_dir.mkdir(parents=True, exist_ok=True)
+    label_for_col = {h: c for h, c in HAZARD_PIPELINES}
+
+    for hazard, gold in golds.items():
+        col = label_for_col.get(hazard)
+        if col is None or col not in gold.columns:
+            continue
+        fig = viz.choropleth(
+            gold, value_col=col, aggregate="mean",
+            title=f"{hazard.title()} hazard (mean)",
+        )
+        fig.write_html(html_dir / f"{hazard}_choropleth.html", include_plotlyjs="cdn")
+        ts = viz.time_series(
+            gold, value_cols=[col],
+            confidence_col="confidence_score" if "confidence_score" in gold.columns else None,
+            title=f"{hazard.title()} time series",
+        )
+        ts.write_html(html_dir / f"{hazard}_time_series.html", include_plotlyjs="cdn")
+
+    # Multi-hazard compare
+    compare_dfs = {h: g for h, g in golds.items() if label_for_col.get(h) in g.columns}
+    compare = viz.multi_hazard_compare(
+        compare_dfs,
+        value_col_by_hazard={h: label_for_col[h] for h in compare_dfs},
+        title="All hazards — daily mean",
+    )
+    compare.write_html(html_dir / "multi_hazard_compare.html", include_plotlyjs="cdn")
+    logger.info("viz: wrote %d HTML files to %s", len(list(html_dir.glob("*.html"))), html_dir)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--state", "--states", dest="states", default="RI",
+        help="State code(s), e.g. RI, or PA,KY,RI,VA",
+    )
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument(
+        "--end-date", type=datetime.date.fromisoformat,
+        default=datetime.date(2020, 12, 31),
+        help="Inclusive end date of the run; ``--days`` of history are pulled.",
+    )
+    p.add_argument(
+        "--h3-resolution", type=int, default=None,
+        help="Override the auto-picked H3 resolution; 10 = 70 m hex.",
+    )
+    p.add_argument(
+        "--max-cells", type=int, default=None,
+        help="Cap the canonical grid to the first N cells (for fast smoke tests).",
+    )
+    p.add_argument(
+        "--cache-dir", type=Path, default=None,
+        help="Override cache directory (default: $HZRD_CACHE_DIR).",
+    )
+    p.add_argument(
+        "--output-dir", type=Path,
+        default=Path(os.environ.get("HZRD_OUT_DIR", "out")),
+    )
+    p.add_argument("--no-viz", action="store_true")
+    return p.parse_args(argv)
+
+
+def run_one_state(
+    state: StateBBox,
+    *,
+    start: datetime.date,
+    end: datetime.date,
+    h3_resolution: int,
+    cache: SourceCache,
+    output_dir: Path,
+    max_cells: int | None,
+    render_viz: bool,
+) -> None:
+    """Run the full pipeline chain for one state."""
+    logger.info(
+        "STATE %s: %s..%s, h3 res-%d", state.code, start, end, h3_resolution,
+    )
+    domain = _domain_from_state(state, h3_resolution)
+    hex_grid = _build_canonical_grid(domain, h3_resolution)
+    if max_cells is not None:
+        hex_grid = hex_grid.head(max_cells).reset_index(drop=True)
+    logger.info("canonical grid: %d cells", len(hex_grid))
+
+    request = ReadRequest(state=state, start=start, end=end)
+    met = GridMETReader(cache=cache).read(request)
+    logger.info("gridMET: %d rows (cells x days)", len(met))
+
+    joined = _join_met_to_hex(met, hex_grid)
+    logger.info("joined hex+met: %d rows", len(joined))
+
+    support = _mock_support_frames(domain, hex_grid)
+    golds = _run_hazards(joined, support)
+
+    state_out = output_dir / state.code
+    _write_parquets(golds, state_out)
+    if render_viz:
+        _maybe_render_viz(golds, state_out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entrypoint for the container / CLI."""
+    args = _parse_args(argv)
+    states = [bbox_for_state(s.strip()) for s in args.states.split(",") if s.strip()]
+    cache = SourceCache(args.cache_dir) if args.cache_dir else SourceCache(default_cache_dir())
+    end = args.end_date
+    start = end - datetime.timedelta(days=args.days - 1)
+
+    for state in states:
+        h3_res = args.h3_resolution or recommend_h3_resolution(state)
+        run_one_state(
+            state,
+            start=start, end=end,
+            h3_resolution=h3_res,
+            cache=cache,
+            output_dir=args.output_dir,
+            max_cells=args.max_cells,
+            render_viz=not args.no_viz,
+        )
+
+    logger.info("done. outputs at %s", args.output_dir.resolve())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

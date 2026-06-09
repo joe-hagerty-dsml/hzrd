@@ -1,0 +1,231 @@
+"""gridMET reader (4 km daily met forcing, CONUS).
+
+Downloads one NetCDF per variable per year from the University of Idaho
+THREDDS server's NCSS endpoint, server-side clipped to the requested
+bounding box, then opens with xarray and reshapes to the canonical long
+frame the foundation engines consume.
+
+Reference: https://www.climatologylab.org/gridmet.html (Abatzoglou 2013).
+
+Cache strategy: one NetCDF per (variable, year, bbox-hash) under
+``$HZRD_CACHE_DIR/gridmet/``. Re-running the same state + date window is
+a no-op after the first call.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import logging
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from hazard_platform.sources.base import ReadRequest, SourceReader
+from hazard_platform.spatial.gridmet import (
+    GRIDMET_ORIGIN_LAT,
+    GRIDMET_ORIGIN_LON,
+    GRIDMET_RESOLUTION_DEG,
+)
+
+logger = logging.getLogger(__name__)
+
+# THREDDS NCSS base URL. NetCDF granules are at
+#   /grid/MET/{var}/{var}_{year}.nc
+# and the NCSS sub-setter understands ?north=&south=&east=&west=&time_start=&time_end=.
+THREDDS_BASE = (
+    "https://thredds.northwestknowledge.net:8443/thredds/ncss/grid/MET"
+)
+
+# gridMET short var -> (platform output column, unit transform).
+# ``unit_transform`` is applied to the raw values; None means identity.
+GRIDMET_VARIABLES: dict[str, tuple[str, str | None]] = {
+    "tmmn": ("temperature_min_c", "kelvin_to_c"),
+    "tmmx": ("temperature_max_c", "kelvin_to_c"),
+    "pr":   ("precipitation_mm", None),
+    "rmin": ("relative_humidity_min_pct", None),
+    "rmax": ("relative_humidity_max_pct", None),
+    "vs":   ("wind_speed_mps", None),
+    "th":   ("wind_direction_deg", None),
+    "srad": ("radiation_wm2", None),
+    "vpd":  ("vpd_kpa", None),
+}
+
+DEFAULT_VARIABLES: tuple[str, ...] = tuple(GRIDMET_VARIABLES)
+
+
+def _apply_unit(values: np.ndarray, transform: str | None) -> np.ndarray:
+    if transform is None:
+        return values
+    if transform == "kelvin_to_c":
+        return values - 273.15
+    raise ValueError(f"unknown unit transform: {transform!r}")
+
+
+def _years_in_range(start: _dt.date, end: _dt.date) -> list[int]:
+    return list(range(start.year, end.year + 1))
+
+
+def _lat_to_global_row(lat: float) -> int:
+    return int(math.floor((lat - GRIDMET_ORIGIN_LAT) / GRIDMET_RESOLUTION_DEG))
+
+
+def _lon_to_global_col(lon: float) -> int:
+    return int(math.floor((lon - GRIDMET_ORIGIN_LON) / GRIDMET_RESOLUTION_DEG))
+
+
+class GridMETReader(SourceReader):
+    """Reader for the gridMET (METDATA) 4 km daily CONUS met archive."""
+
+    source_name = "gridmet"
+
+    def __init__(self, *, base_url: str = THREDDS_BASE, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.base_url = base_url.rstrip("/")
+
+    # ------------------------------------------------------------------ fetch
+
+    def _fetch(self, request: ReadRequest) -> list[tuple[str, int, Path]]:
+        """Download (or hit cache) one NetCDF per (variable, year)."""
+        variables = request.variables or DEFAULT_VARIABLES
+        unknown = [v for v in variables if v not in GRIDMET_VARIABLES]
+        if unknown:
+            raise ValueError(
+                f"unknown gridMET variables {unknown}; "
+                f"known: {list(GRIDMET_VARIABLES)}"
+            )
+
+        out: list[tuple[str, int, Path]] = []
+        for var in variables:
+            for year in _years_in_range(request.start, request.end):
+                path = self._cache_path(var, year, request)
+                if not self.cache.has(path):
+                    self._download(var, year, request, path)
+                out.append((var, year, path))
+        return out
+
+    def _cache_path(self, var: str, year: int, request: ReadRequest) -> Path:
+        key = {
+            "var": var,
+            "year": year,
+            "bbox": request.state.as_dict(),
+        }
+        return self.cache.path_for(self.source_name, key, "nc")
+
+    def _download(self, var: str, year: int, request: ReadRequest, path: Path) -> None:
+        import requests
+
+        y_start = max(request.start, _dt.date(year, 1, 1))
+        y_end = min(request.end, _dt.date(year, 12, 31))
+
+        url = (
+            f"{self.base_url}/{var}/{var}_{year}.nc"
+            "?north={n}&south={s}&east={e}&west={w}"
+            "&horizStride=1"
+            "&time_start={ts}T00:00:00Z&time_end={te}T23:59:59Z"
+            "&accept=netcdf4"
+        ).format(
+            n=request.state.max_lat, s=request.state.min_lat,
+            e=request.state.max_lon, w=request.state.min_lon,
+            ts=y_start.isoformat(), te=y_end.isoformat(),
+        )
+        logger.info("gridMET download: %s/%s -> %s", var, year, path.name)
+        with requests.get(url, stream=True, timeout=600) as resp:
+            resp.raise_for_status()
+            tmp = path.with_suffix(path.suffix + ".part")
+            with tmp.open("wb") as fh:
+                for chunk in resp.iter_content(chunk_size=1 << 20):
+                    if chunk:
+                        fh.write(chunk)
+            tmp.replace(path)
+
+    # ---------------------------------------------------------------- reshape
+
+    def _to_long_frame(
+        self, artefacts: list[tuple[str, int, Path]], request: ReadRequest,
+    ) -> pd.DataFrame:
+        """Open every NetCDF, slice to [start, end], merge into a wide frame.
+
+        Output columns:
+            grid_cell_id, grid_row, grid_col, centroid_lat, centroid_lon,
+            date, <every variable mapped to its platform name>,
+            temperature_mean_c (derived).
+        """
+        import xarray as xr
+
+        per_var: dict[str, list[pd.DataFrame]] = {}
+        for var, _year, path in artefacts:
+            out_col, transform = GRIDMET_VARIABLES[var]
+            with xr.open_dataset(path) as ds:
+                data_var = next(iter(ds.data_vars))
+                sliced = ds[data_var].sel(
+                    day=slice(
+                        np.datetime64(request.start), np.datetime64(request.end)
+                    )
+                )
+                values = _apply_unit(np.asarray(sliced.values), transform)
+                lats = np.asarray(ds["lat"].values)
+                lons = np.asarray(ds["lon"].values)
+                times = pd.to_datetime(np.asarray(sliced["day"].values)).date
+
+            n_t, n_y, n_x = values.shape
+            yy, xx = np.meshgrid(np.arange(n_y), np.arange(n_x), indexing="ij")
+            tile = pd.DataFrame(
+                {
+                    "lat_idx": np.tile(yy.ravel(), n_t),
+                    "lon_idx": np.tile(xx.ravel(), n_t),
+                    "centroid_lat": np.tile(lats[yy].ravel(), n_t),
+                    "centroid_lon": np.tile(lons[xx].ravel(), n_t),
+                    "date": np.repeat(times, n_y * n_x),
+                    out_col: values.reshape(n_t, -1).ravel(),
+                }
+            )
+            per_var.setdefault(out_col, []).append(tile)
+
+        if not per_var:
+            return pd.DataFrame(
+                columns=["grid_cell_id", "centroid_lat", "centroid_lon", "date"]
+            )
+
+        # Stack per-variable years, outer-join across variables on the key.
+        combined: pd.DataFrame | None = None
+        for col, tiles in per_var.items():
+            stacked = (
+                pd.concat(tiles, ignore_index=True)
+                .drop_duplicates(["lat_idx", "lon_idx", "date"])
+            )
+            if combined is None:
+                combined = stacked
+            else:
+                combined = combined.merge(
+                    stacked[["lat_idx", "lon_idx", "date", col]],
+                    on=["lat_idx", "lon_idx", "date"], how="outer",
+                )
+
+        assert combined is not None
+        # Promote per-tile (lat_idx, lon_idx) to the CONUS-wide gridMET row/col
+        # so cell IDs are stable across runs and matchable with the
+        # spatial/gridmet master grid.
+        combined["grid_row"] = combined["centroid_lat"].apply(_lat_to_global_row)
+        combined["grid_col"] = combined["centroid_lon"].apply(_lon_to_global_col)
+        combined["grid_cell_id"] = (
+            "g4k_"
+            + combined["grid_row"].astype(str)
+            + "_"
+            + combined["grid_col"].astype(str)
+        )
+
+        if {"temperature_min_c", "temperature_max_c"}.issubset(combined.columns):
+            combined["temperature_mean_c"] = (
+                combined["temperature_min_c"] + combined["temperature_max_c"]
+            ) / 2.0
+        if "relative_humidity_min_pct" in combined.columns and \
+                "relative_humidity_max_pct" in combined.columns:
+            combined["relative_humidity_mean_pct"] = (
+                combined["relative_humidity_min_pct"]
+                + combined["relative_humidity_max_pct"]
+            ) / 2.0
+
+        combined = combined.drop(columns=["lat_idx", "lon_idx"])
+        return combined.sort_values(["date", "grid_cell_id"]).reset_index(drop=True)
