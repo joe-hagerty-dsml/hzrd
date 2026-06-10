@@ -106,7 +106,7 @@ def choropleth(
     color_scale: str = "Viridis",
     range_color: tuple[float, float] | None = None,
     hover_cols: Sequence[str] | None = None,
-    mapbox_style: str = "open-street-map",
+    mapbox_style: str = "carto-positron",
     zoom: float = 8.0,
     height: int = 600,
 ) -> go.Figure:
@@ -547,7 +547,7 @@ def hazard_dashboard(
     confidence_col: str | None = "confidence_score",
     title: str | None = None,
     color_scale: str = "Viridis",
-    mapbox_style: str = "open-street-map",
+    mapbox_style: str = "carto-positron",
     height: int = 900,
 ) -> go.Figure:
     """Composite dashboard: map + time series + components + distribution.
