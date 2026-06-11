@@ -1,0 +1,248 @@
+"""Structural uncertainty: ensemble across alternative model formulations.
+
+Parametric UQ (:mod:`uq`, :mod:`sobol`) propagates uncertainty in the
+*values* of parameters through a fixed model. Structural UQ asks the
+sharper question — "how much does the **choice of formulation** itself
+matter?". This module wraps each canonical analytical hazard with two or
+three plausible alternative formulations of the dominant foundation
+process (e.g. Hargreaves ET vs simplified-Penman; logistic vs Gaussian
+phase partition; ISO-9223 vs simplified power-law TOW), evaluates H
+across the parameter ranges under each variant, and returns the ensemble
+of output samples.
+
+The dashboard visualises the result as overlaid distributions per variant,
+so the user can see at a glance "the wind hazard is essentially identical
+under either drag formulation" or "the drought index splits cleanly
+depending on whether you use Hargreaves or Penman ET".
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+import pandas as pd
+import sympy as sp
+
+from hazard_platform.sensitivity.analytical import AnalyticalModel
+from hazard_platform.sensitivity.parameters import (
+    HazardParameterManifest, ParameterSpec,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class StructuralVariant:
+    """One alternative formulation of a hazard model."""
+
+    name: str
+    description: str
+    model: AnalyticalModel
+
+
+@dataclass
+class StructuralConfig:
+    """Sampling configuration for the structural ensemble."""
+
+    n_samples: int = 80
+    seed: int = 23
+
+
+def _draw_baseline_sample(
+    rng: np.random.Generator, params: list[ParameterSpec],
+) -> dict[str, float]:
+    """Uniform draw across each parameter's physical range."""
+    return {p.name: float(rng.uniform(p.low, p.high)) for p in params}
+
+
+def run_structural_ensemble(
+    manifest: HazardParameterManifest,
+    variants: list[StructuralVariant],
+    *,
+    config: StructuralConfig | None = None,
+) -> pd.DataFrame:
+    """Sample parameter draws and evaluate H under every variant.
+
+    Returns a long frame: ``sample_id, variant, H`` (plus one column per
+    sampled parameter), so the viz can group by ``variant`` for the
+    structural-ensemble plot.
+    """
+    cfg = config or StructuralConfig()
+    rng = np.random.default_rng(cfg.seed)
+    params = list(manifest.parameters)
+
+    rows: list[dict] = []
+    for sample_id in range(cfg.n_samples):
+        draw = _draw_baseline_sample(rng, params)
+        for var in variants:
+            try:
+                H = var.model.evaluate(draw)
+            except Exception:
+                H = float("nan")
+            rec = {
+                "sample_id": sample_id,
+                "variant": var.name,
+                "H": float(H),
+                **draw,
+            }
+            rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+def summarize_ensemble(samples: pd.DataFrame) -> pd.DataFrame:
+    """Per-variant H mean/std/percentiles for the structural-summary table."""
+    rows = []
+    for variant, sub in samples.groupby("variant"):
+        h = sub["H"].to_numpy(dtype=np.float64)
+        h = h[np.isfinite(h)]
+        if h.size == 0:
+            rows.append({"variant": variant, "n": 0,
+                         "mean": float("nan"), "std": float("nan"),
+                         "p05": float("nan"), "p50": float("nan"),
+                         "p95": float("nan")})
+            continue
+        rows.append(
+            {
+                "variant": variant,
+                "n": int(h.size),
+                "mean": float(np.mean(h)),
+                "std": float(np.std(h, ddof=1)) if h.size > 1 else 0.0,
+                "p05": float(np.percentile(h, 5)),
+                "p50": float(np.percentile(h, 50)),
+                "p95": float(np.percentile(h, 95)),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Variant catalogues per hazard
+# ---------------------------------------------------------------------------
+def _drought_variants() -> list[StructuralVariant]:
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    VPD = sp.Symbol("VPD", nonnegative=True)
+    clay = sp.Symbol("c", nonnegative=True)
+    RA = sp.Symbol("RA", positive=True)
+
+    # Variant A: Hargreaves PET
+    PET_har = sp.Rational(23, 10000) * RA * (Tmax + sp.Rational(178, 10)) * (1 + VPD / 2)
+    # Variant B: simplified Priestley-Taylor (linear in radiation + temp)
+    PET_pt = sp.Rational(1, 10) * (Tmax + sp.Rational(178, 10)) + sp.Rational(8, 100) * RA
+    # Variant C: VPD-only evaporative demand
+    PET_vpd = sp.Rational(5, 1) * VPD * (1 + Tmax / 30)
+
+    beta = sp.Rational(1, 100); gamma = sp.Rational(1, 2)
+    syms = {
+        "temperature_max_c": Tmax, "precipitation_mm": P, "vpd_kpa": VPD,
+        "clay_fraction": clay, "ra_mj_m2_day": RA,
+    }
+    return [
+        StructuralVariant(
+            "Hargreaves PET",
+            "Original (foundation.energy_balance.reference_et_hargreaves)",
+            AnalyticalModel("drought", beta * (PET_har - P) * (1 + gamma * clay), syms, ""),
+        ),
+        StructuralVariant(
+            "Priestley-Taylor PET",
+            "Linear-in-radiation alternative",
+            AnalyticalModel("drought", beta * (PET_pt - P) * (1 + gamma * clay), syms, ""),
+        ),
+        StructuralVariant(
+            "VPD-driven PET",
+            "Pure evaporative-demand proxy",
+            AnalyticalModel("drought", beta * (PET_vpd - P) * (1 + gamma * clay), syms, ""),
+        ),
+    ]
+
+
+def _ice_variants() -> list[StructuralVariant]:
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    v = sp.Symbol("v", nonnegative=True)
+    RH = sp.Symbol("RH", nonnegative=True)
+    Twb = (Tmin + Tmax) / 2 - sp.Rational(3, 1) * (1 - RH / 100)
+    k = sp.Rational(1, 20); b = sp.Rational(1, 30)
+    # Variant A: logistic phase partition (foundation.phase default)
+    p_log = 1 / (1 + sp.exp(Twb))
+    # Variant B: Gaussian near-freezing
+    p_gauss = sp.exp(-Twb**2 / 2)
+    # Variant C: hard threshold (Heaviside-shaped soft)
+    p_step = 1 / (1 + sp.exp(5 * Twb))
+    syms = {
+        "temperature_min_c": Tmin, "temperature_max_c": Tmax,
+        "precipitation_mm": P, "wind_speed_mps": v,
+        "relative_humidity_mean_pct": RH,
+    }
+    return [
+        StructuralVariant("Logistic (τ=1)", "Stull/canonical logistic phase partition",
+                          AnalyticalModel("ice", k * P * p_log * (1 + b * v), syms, "")),
+        StructuralVariant("Gaussian near-freezing", "Gaussian regime window centred at 0°C",
+                          AnalyticalModel("ice", k * P * p_gauss * (1 + b * v), syms, "")),
+        StructuralVariant("Hard threshold (τ=1/5)", "Steep logistic ≈ Heaviside",
+                          AnalyticalModel("ice", k * P * p_step * (1 + b * v), syms, "")),
+    ]
+
+
+def _wind_variants() -> list[StructuralVariant]:
+    v = sp.Symbol("v", positive=True); G = sp.Symbol("G", positive=True)
+    f = sp.Symbol("f", nonnegative=True); z = sp.Symbol("z_0", positive=True)
+    # Variant A: kinetic-energy (v²G²)
+    H_ke = sp.Rational(1, 1000) * v**2 * G**2 * f * (1 - z / 2)
+    # Variant B: drag-coefficient with z0-dependent reduction r = z0/(z0 + 0.1)
+    r = z / (z + sp.Rational(1, 10))
+    H_drag = sp.Rational(1, 1000) * v**2 * G**2 * f * (1 - r)
+    # Variant C: cubic-power loading (turbine convention)
+    H_cube = sp.Rational(1, 10000) * v**3 * G * f * (1 - z / 2)
+    syms = {"wind_speed_mps": v, "gust_factor": G, "marine_exposure": f, "z0_m": z}
+    return [
+        StructuralVariant("Kinetic energy (v²G²)", "Canonical drag loading", AnalyticalModel("wind", H_ke, syms, "")),
+        StructuralVariant("Log-law roughness", "Roughness via z0/(z0 + δ)", AnalyticalModel("wind", H_drag, syms, "")),
+        StructuralVariant("Cubic loading (v³G)", "Turbine-style cubic exposure", AnalyticalModel("wind", H_cube, syms, "")),
+    ]
+
+
+def _corrosion_variants() -> list[StructuralVariant]:
+    RH = sp.Symbol("RH", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+    Cl = sp.Symbol("Cl", nonnegative=True)
+    S = sp.Symbol("S", nonnegative=True)
+    m = sp.Symbol("m", nonnegative=True)
+    P = sp.Symbol("P", nonnegative=True)
+    # Variant A: ISO 9223 power-law
+    H_iso = sp.Rational(1, 100) * (RH / 100) ** 4 * sp.exp(T / 30) * (1 + Cl / 5 + S / 2) * (1 + m / 2) * (1 + P / 20)
+    # Variant B: linear-TOW (RH > 80%)
+    H_lin = sp.Rational(1, 100) * (RH - 80) / 20 * sp.exp(T / 30) * (1 + Cl / 5 + S / 2)
+    # Variant C: log-RH dependence
+    H_log = sp.Rational(1, 100) * sp.log(1 + (RH / 50)) * sp.exp(T / 30) * (1 + Cl / 5)
+    syms = {
+        "relative_humidity_mean_pct": RH, "temperature_mean_c": T,
+        "chloride_total_mg_m2_day": Cl, "sulfur_dry_mg_m2_day": S,
+        "marine_exposure_index": m, "precipitation_mm": P,
+    }
+    return [
+        StructuralVariant("ISO 9223 power-law", "(RH/100)^4 · exp(αT) · (1+βCl+γS)",
+                          AnalyticalModel("corrosion", H_iso, syms, "")),
+        StructuralVariant("Linear TOW (RH > 80 %)", "Threshold time-of-wetness",
+                          AnalyticalModel("corrosion", H_lin, syms, "")),
+        StructuralVariant("Log-RH dependence", "Saturating log curve",
+                          AnalyticalModel("corrosion", H_log, syms, "")),
+    ]
+
+
+STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
+    "drought": _drought_variants,
+    "ice": _ice_variants,
+    "wind": _wind_variants,
+    "corrosion": _corrosion_variants,
+}
+
+
+def variants_for(hazard_key: str) -> list[StructuralVariant]:
+    """Return the catalogued structural variants for ``hazard_key`` (empty if none)."""
+    fn = STRUCTURAL_VARIANTS.get(hazard_key)
+    return fn() if fn else []

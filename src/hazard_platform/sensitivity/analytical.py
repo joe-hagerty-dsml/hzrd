@@ -1,0 +1,370 @@
+"""Analytical (sympy) hazard formulations + symbolic partial derivatives.
+
+For each hazard we define a *canonical* closed-form expression for the
+hazard index H as a function of the parameters the dashboard tracks. The
+canonical form is a deliberate simplification of the production kernels
+(which use empirical fits, lookup tables, threshold logic, etc.) — but
+it captures the dominant physics, so the resulting symbolic partial
+derivatives are the right sign and order of magnitude. Their value to
+the user is two-fold:
+
+1. They render as **LaTeX equations** directly in the dashboard, so the
+   user sees the math behind a sensitivity, not just a number.
+2. The analytical ∂H/∂x is **compared side-by-side** with the
+   finite-difference estimate from :mod:`drivers`. Agreement is a sanity
+   check; disagreement points at a place where the production kernel
+   adds physics the canonical form omits (e.g. a non-monotonic regime
+   change), and the chart annotates the gap.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import sympy as sp
+
+
+@dataclass
+class AnalyticalModel:
+    """One canonical formulation of a hazard with symbolic derivatives.
+
+    :attr:`formula` is the sympy expression for H.
+    :attr:`symbols` maps the platform parameter name (the column on the input
+    frame) to the sympy symbol used in :attr:`formula`.
+    """
+
+    hazard_key: str
+    formula: sp.Expr
+    symbols: dict[str, sp.Symbol]
+    description: str
+
+    # ------------------------------------------------------------------ math
+
+    def partial(self, parameter: str) -> sp.Expr:
+        """Symbolic ∂H/∂x for the given parameter name."""
+        if parameter not in self.symbols:
+            raise KeyError(f"{parameter!r} not in analytical model for "
+                           f"{self.hazard_key!r}; known: {list(self.symbols)}")
+        return sp.diff(self.formula, self.symbols[parameter])
+
+    def evaluate(self, values: dict[str, float]) -> float:
+        """Numerically evaluate H at ``values`` (parameter_name -> float)."""
+        subs = self._subs(values)
+        return float(self.formula.evalf(subs=subs))
+
+    def evaluate_partial(self, parameter: str, values: dict[str, float]) -> float:
+        """Numerical value of the symbolic ∂H/∂x at ``values``."""
+        subs = self._subs(values)
+        return float(self.partial(parameter).evalf(subs=subs))
+
+    def _subs(self, values: dict[str, float]) -> dict[sp.Symbol, float]:
+        return {
+            self.symbols[name]: float(values[name])
+            for name in self.symbols if name in values
+        }
+
+    # -------------------------------------------------------------- LaTeX
+
+    def formula_latex(self, lhs: str = "H") -> str:
+        """LaTeX of the full formula, ready for a Plotly title / annotation."""
+        return f"{lhs} \\;=\\; {sp.latex(self.formula)}"
+
+    def partial_latex(self, parameter: str, lhs: str | None = None) -> str:
+        """LaTeX of ∂H/∂x for the given parameter."""
+        sym = self.symbols[parameter]
+        lhs = lhs or f"\\frac{{\\partial H}}{{\\partial {sp.latex(sym)}}}"
+        return f"{lhs} \\;=\\; {sp.latex(self.partial(parameter))}"
+
+
+# ---------------------------------------------------------------------------
+# Per-hazard canonical formulations
+# ---------------------------------------------------------------------------
+
+# WIND: kinetic-energy + gust + roughness + marine exposure
+#
+#   H_W = c · v^2 · G^2 · f_marine · (1 - α · z0)
+#
+# A square-of-velocity term modulated by the gust factor and damped by surface
+# roughness; marine exposure amplifies. Quadratic in v and G captures
+# kinetic-energy loading on conductors.
+def _wind() -> AnalyticalModel:
+    v = sp.Symbol("v", positive=True)        # wind_speed_mps
+    G = sp.Symbol("G", positive=True)        # gust_factor
+    f = sp.Symbol("f", nonnegative=True)     # marine_exposure
+    z = sp.Symbol("z_0", positive=True)      # z0_m
+    c = sp.Rational(1, 1000)
+    alpha = sp.Rational(1, 2)
+    H = c * v**2 * G**2 * f * (1 - alpha * z)
+    return AnalyticalModel(
+        hazard_key="wind",
+        formula=H,
+        symbols={
+            "wind_speed_mps": v,
+            "gust_factor": G,
+            "marine_exposure": f,
+            "z0_m": z,
+        },
+        description=(
+            "Kinetic-energy loading proxy. ½·ρ·v²·G²·(1-α·z₀)·f_marine, with "
+            "constants absorbed for unit-normalised H. Roughness reduces "
+            "exposure linearly; marine exposure scales it."
+        ),
+    )
+
+
+# DROUGHT: Hargreaves reference ET minus precipitation; shrink-swell amplifies.
+#
+#   PET = 0.0023 · RA · sqrt(T_max - T_min) · (T_mean + 17.8)
+#   H_D = β · (PET - P) · (1 + γ · clay)
+#
+# Captures the CWD signal (PET − P) and the soil-foundation coupling through
+# clay-driven shrink-swell.
+def _drought() -> AnalyticalModel:
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    VPD = sp.Symbol("VPD", nonnegative=True)
+    clay = sp.Symbol("c", nonnegative=True)
+    RA = sp.Symbol("RA", positive=True)
+    # We keep the formula simple and use Tmax as the temperature driver so the
+    # partial derivative reads cleanly. VPD enters as an evaporative-demand
+    # accelerator on PET.
+    PET = sp.Rational(23, 10000) * RA * (Tmax + sp.Rational(178, 10)) * (1 + sp.Rational(1, 2) * VPD)
+    beta = sp.Rational(1, 100)
+    gamma = sp.Rational(1, 2)
+    H = beta * (PET - P) * (1 + gamma * clay)
+    return AnalyticalModel(
+        hazard_key="drought",
+        formula=H,
+        symbols={
+            "temperature_max_c": Tmax,
+            "precipitation_mm": P,
+            "vpd_kpa": VPD,
+            "clay_fraction": clay,
+            "ra_mj_m2_day": RA,
+        },
+        description=(
+            "Hargreaves-style PET minus precip, with clay-driven shrink-swell "
+            "amplification. β·(PET − P)·(1 + γ·c). PET = 0.0023·RA·(T+17.8)·(1+VPD/2)."
+        ),
+    )
+
+
+# ICE: phase-partition fraction × precip × wind splash term.
+#
+#   p_ice = 1 / (1 + exp((T_wb − T_crit)/τ));   T_wb ≈ ½(T_max+T_min) − a·(1−RH/100)
+#   H_I   = k · P · p_ice · (1 + b · v)
+def _ice() -> AnalyticalModel:
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    v = sp.Symbol("v", nonnegative=True)
+    RH = sp.Symbol("RH", nonnegative=True)
+    Twb = (Tmin + Tmax) / 2 - sp.Rational(3, 1) * (1 - RH / 100)
+    Tcrit = sp.Integer(0)
+    tau = sp.Rational(1, 1)
+    p_ice = 1 / (1 + sp.exp((Twb - Tcrit) / tau))
+    k = sp.Rational(1, 20)
+    b = sp.Rational(1, 30)
+    H = k * P * p_ice * (1 + b * v)
+    return AnalyticalModel(
+        hazard_key="ice",
+        formula=H,
+        symbols={
+            "temperature_min_c": Tmin,
+            "temperature_max_c": Tmax,
+            "precipitation_mm": P,
+            "wind_speed_mps": v,
+            "relative_humidity_mean_pct": RH,
+        },
+        description=(
+            "Logistic phase-partition on a wet-bulb proxy, times precip and a "
+            "wind-driven splash term. T_wb ≈ ½(T_min+T_max) − 3·(1−RH/100); "
+            "p_ice = σ(−T_wb)."
+        ),
+    )
+
+
+# SNOW (wet-snow): Gaussian near-freezing × precip × RH.
+#
+#   ψ = exp(-T_mean^2 / 2σ^2)
+#   H_S = k · P · ψ · (RH/100) · (1 + a · v)
+def _snow() -> AnalyticalModel:
+    Tmean = sp.Symbol("T_{mean}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    RH = sp.Symbol("RH", nonnegative=True)
+    v = sp.Symbol("v", nonnegative=True)
+    sigma = sp.Rational(15, 10)
+    psi = sp.exp(-Tmean**2 / (2 * sigma**2))
+    k = sp.Rational(1, 25)
+    a = sp.Rational(1, 50)
+    H = k * P * psi * (RH / 100) * (1 + a * v)
+    return AnalyticalModel(
+        hazard_key="snow",
+        formula=H,
+        symbols={
+            "temperature_mean_c": Tmean,
+            "precipitation_mm": P,
+            "relative_humidity_mean_pct": RH,
+            "wind_speed_mps": v,
+        },
+        description=(
+            "Gaussian wet-snow window centred at 0°C, modulated by precip, RH, "
+            "and a wind-density term. ψ = exp(−T_mean²/(2σ²))."
+        ),
+    )
+
+
+# SOIL: bounded saturation via 1 − exp(−(P − ET)/S_max).
+#
+#   ET = c_ET · T_max · R / R_ref
+#   H = 1 − exp(−(P − ET)·a / S_max),    bounded in [0, 1]
+def _soil() -> AnalyticalModel:
+    P = sp.Symbol("P", nonnegative=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    R = sp.Symbol("R", nonnegative=True)
+    Smax = sp.Symbol("S_{max}", positive=True)
+    runoff = sp.Symbol("r", nonnegative=True)
+    cET = sp.Rational(1, 30)
+    Rref = sp.Integer(150)
+    a = sp.Rational(1, 1)
+    ET = cET * Tmax * R / Rref
+    H = 1 - sp.exp(-a * (1 - runoff) * (P - ET) / Smax)
+    return AnalyticalModel(
+        hazard_key="soil",
+        formula=H,
+        symbols={
+            "precipitation_mm": P,
+            "temperature_max_c": Tmax,
+            "radiation_wm2": R,
+            "storage_capacity_mm": Smax,
+            "runoff_coefficient": runoff,
+        },
+        description=(
+            "Bounded soil-saturation via 1 − exp(−a(1−r)(P − ET)/S_max). "
+            "ET = (1/30)·T_max·R/R_ref captures evaporative loss."
+        ),
+    )
+
+
+# THERMAL: heating + cooling degree-day stress + diurnal range + VPD.
+#
+#   H = α·max(0, T_max - T_hot)^2 + β·max(0, T_cold - T_min)^2
+#       + γ·(T_max - T_min) + δ·VPD
+def _thermal() -> AnalyticalModel:
+    Tmax = sp.Symbol("T_{max}", real=True)
+    Tmin = sp.Symbol("T_{min}", real=True)
+    R = sp.Symbol("R", nonnegative=True)
+    VPD = sp.Symbol("VPD", nonnegative=True)
+    Thot = sp.Integer(25)
+    Tcold = -sp.Integer(5)
+    alpha = sp.Rational(1, 100)
+    beta = sp.Rational(1, 100)
+    gamma = sp.Rational(1, 50)
+    delta = sp.Rational(1, 10)
+    rho = sp.Rational(1, 1000)
+    # Use a smooth ramp to keep derivatives well-defined: max(0, x) ≈ x·σ(x)
+    def smooth_pos(x: sp.Expr) -> sp.Expr:
+        return x / (1 + sp.exp(-2 * x))
+    H = (
+        alpha * smooth_pos(Tmax - Thot) ** 2
+        + beta * smooth_pos(Tcold - Tmin) ** 2
+        + gamma * (Tmax - Tmin)
+        + delta * VPD
+        + rho * R
+    )
+    return AnalyticalModel(
+        hazard_key="thermal",
+        formula=H,
+        symbols={
+            "temperature_max_c": Tmax,
+            "temperature_min_c": Tmin,
+            "radiation_wm2": R,
+            "vpd_kpa": VPD,
+        },
+        description=(
+            "Quadratic hot/cold degree-day stress + diurnal range + VPD load. "
+            "Smooth-ramp approximation of max(0, ·) keeps every derivative "
+            "well-defined."
+        ),
+    )
+
+
+# CORROSION: ISO 9223-style. RH^k · exp(α·T) · (1 + β·Cl + γ·S) · (1 + δ·marine).
+def _corrosion() -> AnalyticalModel:
+    RH = sp.Symbol("RH", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+    Cl = sp.Symbol("Cl", nonnegative=True)
+    S = sp.Symbol("S", nonnegative=True)
+    m = sp.Symbol("m", nonnegative=True)
+    P = sp.Symbol("P", nonnegative=True)
+    k = sp.Integer(4)
+    alpha = sp.Rational(1, 30)
+    beta = sp.Rational(1, 5)
+    gamma = sp.Rational(1, 2)
+    delta = sp.Rational(1, 2)
+    epsilon = sp.Rational(1, 20)
+    K = sp.Rational(1, 100)
+    H = (
+        K * (RH / 100) ** k
+        * sp.exp(alpha * T)
+        * (1 + beta * Cl + gamma * S)
+        * (1 + delta * m)
+        * (1 + epsilon * P)
+    )
+    return AnalyticalModel(
+        hazard_key="corrosion",
+        formula=H,
+        symbols={
+            "relative_humidity_mean_pct": RH,
+            "temperature_mean_c": T,
+            "chloride_total_mg_m2_day": Cl,
+            "sulfur_dry_mg_m2_day": S,
+            "marine_exposure_index": m,
+            "precipitation_mm": P,
+        },
+        description=(
+            "ISO 9223 proxy: K·(RH/100)^k·exp(αT)·(1+βCl+γS)·(1+δ·marine)·(1+εP). "
+            "RH dominates through TOW; Arrhenius term picks up temp; chloride "
+            "and sulfur enter linearly."
+        ),
+    )
+
+
+ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
+    m.hazard_key: m for m in (
+        _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
+    )
+}
+
+
+def analytical_table(hazard_key: str, baseline: dict[str, float]) -> list[dict]:
+    """One row per tracked parameter with symbolic + numeric derivatives.
+
+    Each row: ``parameter``, ``partial_latex``, ``analytical_dH_dx``,
+    ``analytical_elasticity``, ``formula_latex``. Used by the dashboard to
+    render the analytical/numerical comparison table.
+    """
+    if hazard_key not in ANALYTICAL_MODELS:
+        return []
+    model = ANALYTICAL_MODELS[hazard_key]
+    H0 = model.evaluate(baseline)
+    rows = []
+    for pname in model.symbols:
+        if pname not in baseline:
+            continue
+        try:
+            d = model.evaluate_partial(pname, baseline)
+        except Exception:
+            d = float("nan")
+        x0 = float(baseline[pname])
+        elasticity = (x0 / H0) * d if H0 else float("nan")
+        rows.append(
+            {
+                "parameter": pname,
+                "formula_latex": model.formula_latex(),
+                "partial_latex": model.partial_latex(pname),
+                "analytical_dH_dx": d,
+                "analytical_elasticity": elasticity,
+            }
+        )
+    return rows
