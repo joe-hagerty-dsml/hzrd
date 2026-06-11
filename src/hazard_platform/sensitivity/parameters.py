@@ -1,0 +1,235 @@
+"""Per-hazard parameter manifests for the Key Drivers analysis.
+
+Each :class:`ParameterSpec` records ONE driver:
+
+- ``name``         — the column it lives on in the input frame
+- ``source``       — which input layer it comes from (``met`` / ``support`` /
+                     ``foundation.<engine>`` / ``chem``)
+- ``baseline``     — nominal value used to anchor the central-difference
+- ``low`` / ``high`` — physically-plausible range used by response curves and
+                     the Monte-Carlo UQ harness
+- ``units``        — for axis labels and reports
+- ``description``  — what it represents physically
+
+The manifests below are the bridge between the *foundation engine outputs*
+(what the foundation actually computes — ET, soil saturation, time-of-
+wetness, near-freezing efficiency, ...) and the *hazard pipelines* (what
+turns those into a hazard index). They're how the dashboard tells the user
+"a 5 % change in clay fraction nudges the drought hazard index by N %".
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ParameterSpec:
+    """One driver to perturb in the sensitivity analysis."""
+
+    name: str
+    source: str
+    baseline: float
+    low: float
+    high: float
+    units: str
+    description: str
+
+    def perturbed(self, factor: float) -> float:
+        """Return the baseline scaled by ``factor`` (e.g. 1.05 for +5 %)."""
+        return self.baseline * factor
+
+
+@dataclass(frozen=True)
+class HazardParameterManifest:
+    """All drivers tracked for one hazard."""
+
+    hazard_key: str
+    output_col: str
+    parameters: tuple[ParameterSpec, ...] = field(default_factory=tuple)
+
+
+# ---------------------------------------------------------------------------
+# Manifests per hazard
+# ---------------------------------------------------------------------------
+def _met(name: str, base: float, lo: float, hi: float, units: str, desc: str) -> ParameterSpec:
+    return ParameterSpec(name=name, source="met", baseline=base, low=lo, high=hi,
+                         units=units, description=desc)
+
+
+def _support(name: str, base: float, lo: float, hi: float, units: str, desc: str) -> ParameterSpec:
+    return ParameterSpec(name=name, source="support", baseline=base, low=lo, high=hi,
+                         units=units, description=desc)
+
+
+def _chem(name: str, base: float, lo: float, hi: float, units: str, desc: str) -> ParameterSpec:
+    return ParameterSpec(name=name, source="chem", baseline=base, low=lo, high=hi,
+                         units=units, description=desc)
+
+
+WIND = HazardParameterManifest(
+    hazard_key="wind",
+    output_col="hazard_index",
+    parameters=(
+        _met("wind_speed_mps", 7.0, 1.0, 25.0, "m/s",
+             "Sustained 10 m wind speed (foundation.terrain.exposure feeds gust factor)"),
+        _met("gust_speed_mps", 11.0, 2.0, 35.0, "m/s",
+             "Gust speed (peak-3-sec)"),
+        _met("wind_direction_deg", 225.0, 0.0, 360.0, "deg",
+             "Wind direction"),
+        _support("z0_m", 0.5, 0.001, 1.5, "m",
+                 "Surface roughness from NLCD class (foundation.terrain consumes this)"),
+        _support("slope_deg", 2.0, 0.0, 12.0, "deg",
+                 "Local slope from DEM (foundation.terrain consumes this)"),
+        _support("marine_exposure", 0.4, 0.0, 1.0, "0-1",
+                 "Marine exposure from distance-to-coast (foundation.terrain)"),
+        _support("gust_factor", 1.7, 1.2, 2.5, "x",
+                 "Gust factor multiplier"),
+    ),
+)
+
+DROUGHT = HazardParameterManifest(
+    hazard_key="drought",
+    output_col="drought_hazard_index",
+    parameters=(
+        _met("precipitation_mm", 3.0, 0.0, 25.0, "mm/day",
+             "Daily precipitation (foundation.hydrology consumes this)"),
+        _met("temperature_max_c", 8.0, -10.0, 35.0, "deg C",
+             "Daily max temp (foundation.energy_balance, foundation.hydrology)"),
+        _met("vpd_kpa", 0.6, 0.0, 3.0, "kPa",
+             "Vapor pressure deficit (foundation.moisture)"),
+        _support("clay_fraction", 0.20, 0.05, 0.50, "0-1",
+                 "Clay fraction (foundation.soil_state.shrink_swell)"),
+        _support("ra_mj_m2_day", 25.0, 5.0, 40.0, "MJ/m2/day",
+                 "Extraterrestrial radiation (foundation.energy_balance.reference_et)"),
+    ),
+)
+
+ICE = HazardParameterManifest(
+    hazard_key="ice",
+    output_col="ice_hazard_index",
+    parameters=(
+        _met("temperature_min_c", -3.0, -25.0, 5.0, "deg C",
+             "Daily min temp (foundation.phase.near_freezing)"),
+        _met("temperature_max_c", 4.0, -15.0, 15.0, "deg C",
+             "Daily max temp"),
+        _met("precipitation_mm", 4.0, 0.0, 30.0, "mm/day",
+             "Daily precip (foundation.phase partitions to liquid/freezing)"),
+        _met("wind_speed_mps", 6.0, 0.5, 25.0, "m/s",
+             "Wind speed (foundation.moisture wetness retention)"),
+        _met("relative_humidity_mean_pct", 85.0, 40.0, 100.0, "%",
+             "RH (foundation.moisture)"),
+    ),
+)
+
+SNOW = HazardParameterManifest(
+    hazard_key="snow",
+    output_col="snow_hazard_index",
+    parameters=(
+        _met("temperature_mean_c", 0.5, -15.0, 8.0, "deg C",
+             "Daily mean temp (foundation.phase wet-snow regime)"),
+        _met("precipitation_mm", 5.0, 0.0, 30.0, "mm/day",
+             "Daily precip (foundation.phase partitions to snow vs rain)"),
+        _met("relative_humidity_mean_pct", 87.0, 50.0, 100.0, "%",
+             "RH (foundation.moisture)"),
+        _met("wind_speed_mps", 5.0, 0.5, 20.0, "m/s",
+             "Wind speed"),
+    ),
+)
+
+SOIL = HazardParameterManifest(
+    hazard_key="soil",
+    output_col="hazard_index",
+    parameters=(
+        _met("precipitation_mm", 4.0, 0.0, 30.0, "mm/day",
+             "Daily precip (foundation.hydrology daily soil water balance)"),
+        _met("temperature_max_c", 8.0, -10.0, 30.0, "deg C",
+             "Daily max temp (foundation.energy_balance.et)"),
+        _met("radiation_wm2", 120.0, 30.0, 350.0, "W/m2",
+             "Solar radiation (foundation.energy_balance)"),
+        _support("runoff_coefficient", 0.35, 0.1, 0.7, "0-1",
+                 "Runoff coefficient (foundation.soil_state from SSURGO)"),
+        _support("infiltration_capacity_mm_hr", 10.0, 2.0, 25.0, "mm/hr",
+                 "Infiltration capacity (foundation.soil_state)"),
+        _support("storage_capacity_mm", 120.0, 30.0, 250.0, "mm",
+                 "Soil water storage (foundation.soil_state, foundation.hydrology)"),
+    ),
+)
+
+THERMAL = HazardParameterManifest(
+    hazard_key="thermal",
+    output_col="thermal_hazard_index",
+    parameters=(
+        _met("temperature_max_c", 8.0, -10.0, 40.0, "deg C",
+             "Daily max temp (foundation.energy_balance.mean_temperature)"),
+        _met("temperature_min_c", -2.0, -25.0, 25.0, "deg C",
+             "Daily min temp (foundation.energy_balance.diurnal_range)"),
+        _met("radiation_wm2", 120.0, 30.0, 400.0, "W/m2",
+             "Radiation"),
+        _met("vpd_kpa", 0.5, 0.0, 3.0, "kPa",
+             "VPD (foundation.energy_balance, foundation.moisture)"),
+    ),
+)
+
+CORROSION = HazardParameterManifest(
+    hazard_key="corrosion",
+    output_col="corrosion_hazard_index",
+    parameters=(
+        _met("relative_humidity_mean_pct", 85.0, 40.0, 100.0, "%",
+             "Mean RH (foundation.moisture.time_of_wetness)"),
+        _met("relative_humidity_max_pct", 95.0, 70.0, 100.0, "%",
+             "Max RH"),
+        _met("precipitation_mm", 4.0, 0.0, 30.0, "mm/day",
+             "Precip (foundation.moisture wet-dry cycles)"),
+        _met("temperature_mean_c", 6.0, -10.0, 30.0, "deg C",
+             "Mean temp (foundation.energy_balance)"),
+        _chem("chloride_total_mg_m2_day", 3.0, 0.1, 50.0, "mg/m2/day",
+              "Chloride loading (NADP wet deposition)"),
+        _chem("sulfur_dry_mg_m2_day", 0.5, 0.0, 10.0, "mg/m2/day",
+              "Sulfur dry deposition"),
+        _support("marine_exposure_index", 0.5, 0.0, 1.0, "0-1",
+                 "Marine exposure (foundation.terrain)"),
+    ),
+)
+
+
+# Snow Shedding and Line Slap are precursor-driven; the same input perturbation
+# pattern doesn't apply cleanly because the precursor builders synthesize their
+# own internal forcing. They're tracked here so the dashboard can still index
+# them as part of the suite, with parameters set to their *precursor* tables.
+SNOW_SHEDDING = HazardParameterManifest(
+    hazard_key="snow_shedding",
+    output_col="snow_shedding_support_index",
+    parameters=(
+        # Foundation forcings used by the shedding precursors.
+        _met("temperature_mean_c", 0.5, -10.0, 5.0, "deg C",
+             "Mean temp -> shedding_temperature_trigger_support"),
+        _met("radiation_wm2", 100.0, 30.0, 300.0, "W/m2",
+             "Radiation -> shedding_radiation_trigger_support"),
+        _met("wind_speed_mps", 5.0, 0.5, 20.0, "m/s",
+             "Wind -> shedding_wind_trigger_support"),
+        _met("precipitation_mm", 4.0, 0.0, 25.0, "mm/day",
+             "Precip -> antecedent_snow_load_support"),
+    ),
+)
+
+LINE_SLAP = HazardParameterManifest(
+    hazard_key="line_slap",
+    output_col="line_slap_support_index",
+    parameters=(
+        _met("temperature_mean_c", 0.0, -10.0, 5.0, "deg C",
+             "Mean temp -> release_transition_support + ice/snow precursors"),
+        _met("wind_speed_mps", 5.0, 0.5, 20.0, "m/s",
+             "Wind -> dynamic_excitation_support"),
+        _met("precipitation_mm", 4.0, 0.0, 25.0, "mm/day",
+             "Precip -> antecedent ice/snow load"),
+    ),
+)
+
+
+ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
+    m.hazard_key: m for m in (
+        WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
+        SNOW_SHEDDING, LINE_SLAP,
+    )
+}
