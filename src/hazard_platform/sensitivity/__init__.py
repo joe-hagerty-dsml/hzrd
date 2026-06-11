@@ -18,6 +18,11 @@ Top-level surface:
 from __future__ import annotations
 
 from hazard_platform.sensitivity import viz
+from hazard_platform.sensitivity.analytical import (
+    ANALYTICAL_MODELS,
+    AnalyticalModel,
+    analytical_table,
+)
 from hazard_platform.sensitivity.drivers import (
     KeyDriverAnalysis,
     KeyDriverConfig,
@@ -33,6 +38,17 @@ from hazard_platform.sensitivity.response import (
     response_curves_for_top_drivers,
     response_surface,
 )
+from hazard_platform.sensitivity.sobol import (
+    SobolConfig,
+    sobol_indices,
+)
+from hazard_platform.sensitivity.structural import (
+    StructuralConfig,
+    StructuralVariant,
+    run_structural_ensemble,
+    summarize_ensemble,
+    variants_for,
+)
 from hazard_platform.sensitivity.uq import (
     UQConfig,
     monte_carlo,
@@ -42,17 +58,27 @@ from hazard_platform.sensitivity.uq import (
 
 __all__ = [
     "ALL_MANIFESTS",
+    "ANALYTICAL_MODELS",
+    "AnalyticalModel",
     "HazardParameterManifest",
     "KeyDriverAnalysis",
     "KeyDriverConfig",
     "ParameterSpec",
+    "SobolConfig",
+    "StructuralConfig",
+    "StructuralVariant",
     "UQConfig",
+    "analytical_table",
     "build_cross_hazard_matrix",
     "monte_carlo",
     "response_curve",
     "response_curves_for_top_drivers",
     "response_surface",
+    "run_structural_ensemble",
+    "sobol_indices",
     "summarize",
+    "summarize_ensemble",
     "variance_shares",
+    "variants_for",
     "viz",
 ]

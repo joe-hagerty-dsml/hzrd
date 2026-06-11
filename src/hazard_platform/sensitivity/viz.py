@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html as _html
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -225,5 +227,196 @@ def cross_hazard_heatmap(
         title=title or f"Cross-hazard {value} heatmap",
         height=height, template="plotly_white",
         margin=dict(l=200, r=20, t=60, b=80),
+    )
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Analytical formula card (LaTeX panel + numerical comparison table)
+# ---------------------------------------------------------------------------
+def analytical_formula_card_html(
+    model, baseline: dict, numerical_sens: pd.DataFrame | None = None,
+) -> str:
+    """A dedicated HTML panel rendering the canonical sympy formula in LaTeX,
+    a tidy table of symbolic partials and their analytical vs numerical
+    derivative values, and a model description.
+
+    Returned as an HTML string for embedding inside the dashboard page.
+    MathJax is loaded by the dashboard <head> so the ``$$...$$`` blocks
+    render as proper equations.
+    """
+    H0 = model.evaluate({k: float(v) for k, v in baseline.items()
+                         if k in model.symbols})
+    rows_html = []
+    num_by_param = (
+        numerical_sens.set_index("parameter")[["dH_dx", "elasticity"]]
+        if numerical_sens is not None and not numerical_sens.empty else None
+    )
+    for pname in model.symbols:
+        if pname not in baseline:
+            continue
+        try:
+            d_ana = model.evaluate_partial(pname, baseline)
+            partial_tex = model.partial_latex(pname)
+        except Exception:
+            d_ana, partial_tex = float("nan"), ""
+        if num_by_param is not None and pname in num_by_param.index:
+            d_num = float(num_by_param.loc[pname, "dH_dx"])
+            elast = float(num_by_param.loc[pname, "elasticity"])
+        else:
+            d_num, elast = float("nan"), float("nan")
+        rows_html.append(
+            "<tr>"
+            f"<td>{_html.escape(pname)}</td>"
+            f"<td>$$ {partial_tex} $$</td>"
+            f"<td class='num'>{d_ana: .4f}</td>"
+            f"<td class='num'>{d_num: .4f}</td>"
+            f"<td class='num'>{elast: .4f}</td>"
+            "</tr>"
+        )
+    table_rows = "\n".join(rows_html)
+    formula_tex = model.formula_latex()
+    return f"""
+<div class="formula-card">
+  <h3>Canonical formulation</h3>
+  <div class="formula">$$ {formula_tex} $$</div>
+  <p class="muted">{_html.escape(model.description)}</p>
+  <p>Baseline H = <b>{H0:.4f}</b> · derivatives evaluated at the baseline parameter values.</p>
+  <table class="dt">
+    <thead><tr>
+      <th>Parameter</th><th>∂H/∂x (symbolic)</th>
+      <th>Analytical ∂H/∂x</th><th>Numerical ∂H/∂x</th>
+      <th>Numerical elasticity</th>
+    </tr></thead>
+    <tbody>{table_rows}</tbody>
+  </table>
+</div>
+"""
+
+
+# ---------------------------------------------------------------------------
+# Sobol bar plot — first-order vs total-order indices
+# ---------------------------------------------------------------------------
+def sobol_bar_plot(
+    sobol_df: pd.DataFrame, *, title: str | None = None, height: int = 520,
+) -> go.Figure:
+    """Side-by-side S₁ and Sₜ bars per parameter; the gap is interaction strength."""
+    if sobol_df.empty:
+        return go.Figure(layout={"title": title or "no Sobol data"})
+    d = sobol_df.sort_values("ST")
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            y=d["parameter"], x=d["S1"], orientation="h",
+            name="First-order S₁  (main effect alone)",
+            marker_color="#2b5797",
+            hovertemplate="<b>%{y}</b><br>S₁ = %{x:.3f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            y=d["parameter"], x=d["interaction"], orientation="h",
+            name="Interaction (Sₜ − S₁)",
+            marker_color="#aa4d00", base=d["S1"],
+            hovertemplate="<b>%{y}</b><br>interaction = %{x:.3f}<extra></extra>",
+        )
+    )
+    fig.add_vline(x=0, line_width=1, line_color="#888")
+    fig.update_layout(
+        title=title or "Sobol indices — variance decomposition",
+        xaxis_title="Variance share (0 → 1)",
+        yaxis_title="",
+        barmode="stack",
+        height=height, template="plotly_white",
+        legend=dict(orientation="h", y=1.08),
+        margin=dict(l=180, r=20, t=80, b=50),
+    )
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Structural-uncertainty ensemble — overlaid distributions per variant
+# ---------------------------------------------------------------------------
+def structural_ensemble_plot(
+    samples: pd.DataFrame, *, title: str | None = None, height: int = 460,
+) -> go.Figure:
+    """Per-variant violin distributions overlaid for direct visual comparison."""
+    if samples.empty:
+        return go.Figure(layout={"title": title or "no ensemble"})
+    fig = go.Figure()
+    palette = ["#2b5797", "#aa4d00", "#117a3a", "#5a2a82", "#7a4a00"]
+    for i, (variant, sub) in enumerate(samples.groupby("variant")):
+        fig.add_trace(
+            go.Violin(
+                y=sub["H"].dropna(),
+                name=variant,
+                box_visible=True, meanline_visible=True,
+                line_color=palette[i % len(palette)],
+                fillcolor=palette[i % len(palette)],
+                opacity=0.45, points=False,
+            )
+        )
+    fig.update_layout(
+        title=title or "Structural-uncertainty ensemble (per kernel variant)",
+        yaxis_title="H",
+        height=height, template="plotly_white",
+        margin=dict(l=60, r=20, t=60, b=80),
+    )
+    return fig
+
+
+def structural_summary_table_html(summary: pd.DataFrame) -> str:
+    """Tidy HTML for the per-variant mean/std/percentiles."""
+    if summary.empty:
+        return "<p class='muted'>no structural ensemble data.</p>"
+    df = summary.round(4)
+    return df.to_html(index=False, classes="dt", border=0, justify="left")
+
+
+# ---------------------------------------------------------------------------
+# Tornado with analytical overlay (numerical bars + analytical markers)
+# ---------------------------------------------------------------------------
+def tornado_with_analytical_overlay(
+    sens: pd.DataFrame, analytical_rows: list[dict],
+    *, title: str | None = None, height: int = 520,
+) -> go.Figure:
+    """Numerical-elasticity bars plus analytical-elasticity dot markers."""
+    if sens.empty:
+        return go.Figure(layout={"title": title or "no drivers"})
+    d = sens.sort_values("elasticity", key=lambda s: s.abs())
+    colors = [_source_color(s) for s in d["source"]]
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            y=d["parameter"], x=d["elasticity"], orientation="h",
+            marker_color=colors, opacity=0.85,
+            name="Numerical elasticity",
+            hovertemplate="<b>%{y}</b><br>num elasticity %{x:.3f}<extra></extra>",
+        )
+    )
+    by_param = {r["parameter"]: r for r in analytical_rows}
+    ana_xs, ana_ys = [], []
+    for pname in d["parameter"]:
+        r = by_param.get(pname)
+        if r is not None and np.isfinite(r.get("analytical_elasticity", float("nan"))):
+            ana_xs.append(r["analytical_elasticity"]); ana_ys.append(pname)
+    if ana_xs:
+        fig.add_trace(
+            go.Scatter(
+                x=ana_xs, y=ana_ys, mode="markers",
+                marker=dict(symbol="diamond", size=14,
+                            color="#fff", line=dict(width=2, color="#222")),
+                name="Analytical elasticity (symbolic)",
+                hovertemplate="<b>%{y}</b><br>analytical elasticity %{x:.3f}<extra></extra>",
+            )
+        )
+    fig.add_vline(x=0, line_width=1, line_color="#888")
+    fig.update_layout(
+        title=title or "Numerical vs analytical elasticity",
+        xaxis_title="Elasticity  ( ∂H/∂x · x/H )",
+        yaxis_title="",
+        height=height, template="plotly_white",
+        legend=dict(orientation="h", y=1.05),
+        margin=dict(l=180, r=20, t=80, b=50),
     )
     return fig
