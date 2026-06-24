@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hzrd · RI 365-day cumulative</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+body { font-family: -apple-system, system-ui, sans-serif; max-width: 1280px;
+       margin: 1em auto; padding: 0 1em; color: #1a1a1a; }
+h1 { border-bottom: 2px solid #444; padding-bottom: .35em; }
+.lead { background: #f5f7fa; padding: 1em 1.25em; border-left: 4px solid #2b5797;
+         margin: 1em 0 2em; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+         gap: 1em; }
+.card { display: block; padding: 1em; border-radius: 8px;
+         background: #fff; border: 1px solid #ddd; text-decoration: none;
+         color: inherit; }
+.card:hover { box-shadow: 0 2px 12px rgba(0,0,0,.08); border-color: #2b5797; }
+.ck { font-size: 1.1em; font-weight: 600; color: #2b5797; }
+.cv { font-family: ui-monospace, monospace; color: #555; margin: .35em 0; }
+.cm { font-size: .9em; color: #444; }
+.note { color: #666; font-size: .9em; }
+</style></head><body>
+<h1>Rhode Island · 365-day cumulative hazard dashboard</h1>
+<div class="lead">
+  <p>Every hazard model run end-to-end on the full RI state polygon for one
+  calendar year of forcing, with the new <strong>cumulative-hazard
+  layer</strong> appended:</p>
+  <ul>
+    <li><b>Cumulative H(t)</b> — running total, peak-to-date, per-window
+        (7d / 30d / 90d / 365d) cumulatives, exceedance-day counts.</li>
+    <li><b>Survival S(t)</b> = exp(−H(t)/τ) and <b>failure probability</b>
+        F(t) = 1 − S(t).</li>
+    <li><b>Time-to-threshold</b> per cell.</li>
+    <li><b>Damage models</b>: Miner's-rule fatigue for wind / ice / snow /
+        line slap, ISO 9223-style mass loss for corrosion.</li>
+  </ul>
+  <p>The docker container's <code>state_runner --days 365</code> produces
+  identical artefacts from real gridMET 4 km daily forcing; this page is
+  the locally-rendered preview.</p>
+</div>
+<section>
+  <h2>Per-hazard pages</h2>
+  <div class="grid"><a class="card" href="wind.html"><div class="ck">Wind</div><div class="cv">cum max 226.30 · cum median 104.13</div><div class="cm">min survival 0.001 · click → cumulative + survival + damage</div></a><a class="card" href="drought.html"><div class="ck">Drought</div><div class="cv">cum max 184.82 · cum median 31.40</div><div class="cm">min survival 0.002 · click → cumulative + survival + damage</div></a><a class="card" href="ice.html"><div class="ck">Ice</div><div class="cv">cum max 56.59 · cum median 24.34</div><div class="cm">min survival 0.152 · click → cumulative + survival + damage</div></a><a class="card" href="snow.html"><div class="ck">Wet Snow</div><div class="cv">cum max 46.81 · cum median 20.37</div><div class="cm">min survival 0.210 · click → cumulative + survival + damage</div></a><a class="card" href="soil.html"><div class="ck">Soil Saturation</div><div class="cv">cum max 224.51 · cum median 108.51</div><div class="cm">min survival 0.001 · click → cumulative + survival + damage</div></a><a class="card" href="thermal.html"><div class="ck">Thermal</div><div class="cv">cum max 111.10 · cum median 40.51</div><div class="cm">min survival 0.025 · click → cumulative + survival + damage</div></a><a class="card" href="corrosion.html"><div class="ck">Corrosion</div><div class="cv">cum max 239.04 · cum median 83.02</div><div class="cm">min survival 0.000 · click → cumulative + survival + damage</div></a></div>
+</section>
+</body></html>

@@ -91,16 +91,21 @@ WIND = HazardParameterManifest(
 DROUGHT = HazardParameterManifest(
     hazard_key="drought",
     output_col="drought_hazard_index",
+    # Drought is a *summer* phenomenon; baselines anchored on a warm, dry,
+    # high-evaporative-demand day so the canonical formula PET > P and the
+    # numerical pipeline lives in the active regime. Winter baselines drove
+    # both the analytical H and the numerical sensitivity to near-zero and
+    # produced nonsense elasticities (sign flips, exploding magnitudes).
     parameters=(
-        _met("precipitation_mm", 3.0, 0.0, 25.0, "mm/day",
+        _met("precipitation_mm", 1.0, 0.0, 25.0, "mm/day",
              "Daily precipitation (foundation.hydrology consumes this)"),
-        _met("temperature_max_c", 8.0, -10.0, 35.0, "deg C",
+        _met("temperature_max_c", 28.0, -10.0, 38.0, "deg C",
              "Daily max temp (foundation.energy_balance, foundation.hydrology)"),
-        _met("vpd_kpa", 0.6, 0.0, 3.0, "kPa",
+        _met("vpd_kpa", 1.8, 0.0, 4.0, "kPa",
              "Vapor pressure deficit (foundation.moisture)"),
         _support("clay_fraction", 0.20, 0.05, 0.50, "0-1",
                  "Clay fraction (foundation.soil_state.shrink_swell)"),
-        _support("ra_mj_m2_day", 25.0, 5.0, 40.0, "MJ/m2/day",
+        _support("ra_mj_m2_day", 32.0, 5.0, 45.0, "MJ/m2/day",
                  "Extraterrestrial radiation (foundation.energy_balance.reference_et)"),
     ),
 )

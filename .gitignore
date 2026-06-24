@@ -24,3 +24,6 @@ htmlcov/
 .pytest_cache/
 *.log
 .DS_Store
+
+# Large regenerable gold-layer parquet outputs (exceed GitHub's 100MB file limit)
+examples/demo_outputs/**/gold/*.parquet

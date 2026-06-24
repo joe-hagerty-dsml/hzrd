@@ -48,4 +48,4 @@ ENV HZRD_CACHE_DIR=/cache HZRD_OUT_DIR=/out
 USER $MAMBA_USER
 ENTRYPOINT ["micromamba", "run", "-n", "base", \
             "python", "-m", "hazard_platform.orchestration.state_runner"]
-CMD ["--state", "RI", "--days", "30"]
+CMD ["--state", "RI", "--days", "365"]

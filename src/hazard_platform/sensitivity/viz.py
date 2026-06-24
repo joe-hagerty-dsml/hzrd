@@ -420,3 +420,248 @@ def tornado_with_analytical_overlay(
         margin=dict(l=180, r=20, t=80, b=50),
     )
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Section 7 — Advanced spatio-temporal viz
+# ---------------------------------------------------------------------------
+
+def spatial_sensitivity_choropleth(
+    sens_df: pd.DataFrame,
+    *,
+    driver: str,
+    title: str | None = None,
+    color_scale: str = "RdBu",
+    height: int = 480,
+) -> go.Figure:
+    """Per-cell sensitivity (Pearson r) of one driver, rendered as an H3 choropleth.
+
+    ``sens_df`` must come from :func:`spatiotemporal.per_cell_pearson_sensitivity`
+    (columns: cell, r, centroid_lat, centroid_lon).
+    """
+    if sens_df.empty:
+        return go.Figure(layout={"title": title or "no spatial sensitivity"})
+    # Build a GeoJSON of the H3 cells.
+    try:
+        from hazard_platform.viz.interactive import h3_cells_to_geojson
+        geojson = h3_cells_to_geojson(sens_df["h3_index_res9"].tolist())
+        fig = go.Figure(
+            go.Choroplethmapbox(
+                geojson=geojson,
+                locations=sens_df["h3_index_res9"],
+                z=sens_df["r"], zmin=-1, zmax=1,
+                colorscale=color_scale,
+                colorbar=dict(title="Pearson r"),
+                marker_opacity=0.75, marker_line_width=0,
+            )
+        )
+        center = dict(
+            lat=float(sens_df["centroid_lat"].mean()),
+            lon=float(sens_df["centroid_lon"].mean()),
+        )
+        fig.update_layout(
+            mapbox=dict(style="carto-positron", center=center, zoom=8),
+            title=title or f"Per-cell sensitivity (Pearson r) for {driver}",
+            height=height,
+            margin=dict(l=0, r=0, t=50, b=0),
+        )
+        return fig
+    except Exception:
+        # Fall back to a scatter map if the geojson conversion fails.
+        return go.Figure(
+            go.Scattermapbox(
+                lat=sens_df["centroid_lat"], lon=sens_df["centroid_lon"],
+                mode="markers",
+                marker=dict(size=10, color=sens_df["r"], colorscale=color_scale,
+                            cmin=-1, cmax=1, colorbar=dict(title="Pearson r")),
+                hovertemplate="r = %{marker.color:.3f}<extra></extra>",
+            ),
+            layout=dict(
+                mapbox=dict(style="carto-positron", zoom=8,
+                            center=dict(lat=float(sens_df['centroid_lat'].mean()),
+                                        lon=float(sens_df['centroid_lon'].mean()))),
+                title=title or f"Per-cell sensitivity for {driver}",
+                height=height,
+                margin=dict(l=0, r=0, t=50, b=0),
+            ),
+        )
+
+
+def monthly_elasticity_heatmap(
+    monthly: pd.DataFrame,
+    *,
+    title: str | None = None,
+    height: int = 460,
+) -> go.Figure:
+    """Drivers × month heatmap of elasticity (diverging at 0)."""
+    if monthly.empty:
+        return go.Figure(layout={"title": title or "no monthly data"})
+    pivot = monthly.pivot_table(
+        index="driver", columns="month", values="elasticity", aggfunc="mean",
+    )
+    if pivot.size == 0 or pivot.isna().all().all():
+        return go.Figure(layout={"title": title or "no monthly elasticity"})
+    months_int = sorted(pivot.columns.tolist())
+    pivot = pivot.reindex(columns=months_int)
+    import calendar
+    month_labels = [calendar.month_abbr[m] for m in months_int]
+    arr = np.asarray(pivot.values, dtype=np.float64)
+    finite = arr[np.isfinite(arr)]
+    cmax = float(np.max(np.abs(finite))) if finite.size else 1.0
+    if cmax <= 0:
+        cmax = 1.0
+    fig = go.Figure(
+        go.Heatmap(
+            z=pivot.values, x=month_labels, y=pivot.index,
+            colorscale="RdBu", zmid=0, zmin=-cmax, zmax=cmax,
+            colorbar=dict(title="Elasticity"),
+            hovertemplate=(
+                "month %{x}<br>driver %{y}<br>"
+                "elasticity %{z:.3f}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        title=title or "Driver elasticity by calendar month",
+        xaxis_title="Month", yaxis_title="Driver",
+        height=height, template="plotly_white",
+        margin=dict(l=180, r=20, t=60, b=50),
+    )
+    return fig
+
+
+def conditional_sensitivity_bars(
+    cond: pd.DataFrame,
+    *,
+    title: str | None = None,
+    height: int = 440,
+) -> go.Figure:
+    """Grouped bars of elasticity per (driver, regime-quartile)."""
+    if cond.empty:
+        return go.Figure(layout={"title": title or "no conditional data"})
+    drivers = cond["driver"].unique().tolist()
+    fig = go.Figure()
+    palette = ["#2b5797", "#117a3a", "#aa4d00", "#5a2a82"]
+    for i, drv in enumerate(drivers):
+        sub = cond[cond["driver"] == drv].sort_values("regime")
+        fig.add_trace(
+            go.Bar(
+                x=sub["regime"], y=sub["elasticity"], name=drv,
+                marker_color=palette[i % len(palette)],
+                hovertemplate=(
+                    f"<b>{drv}</b><br>"
+                    "regime %{x}<br>elasticity %{y:.3f}"
+                    "<extra></extra>"
+                ),
+            )
+        )
+    fig.update_layout(
+        title=title or "Conditional elasticity by driver-quartile regime",
+        xaxis_title="Driver quartile (Q1 = lowest values, Q4 = highest)",
+        yaxis_title="Elasticity within regime",
+        height=height, template="plotly_white",
+        barmode="group",
+        legend=dict(orientation="h", y=1.12),
+        margin=dict(l=70, r=20, t=80, b=50),
+    )
+    fig.add_hline(y=0, line_width=1, line_color="#888")
+    return fig
+
+
+def return_level_plot(
+    fit, levels: pd.DataFrame,
+    *,
+    title: str | None = None,
+    height: int = 420,
+) -> go.Figure:
+    """Return-level curve x_T vs T on a log-x axis."""
+    if levels.empty or not np.isfinite(levels["return_level"]).any():
+        return go.Figure(layout={"title": title or "no GPD fit"})
+    fig = go.Figure(
+        go.Scatter(
+            x=levels["return_period_years"], y=levels["return_level"],
+            mode="lines+markers",
+            line=dict(width=3, color="#aa4d00"),
+            marker=dict(size=10),
+            hovertemplate="<b>%{x:.0f}-yr return</b><br>level %{y:.3f}<extra></extra>",
+        )
+    )
+    fig.add_hline(
+        y=fit.threshold, line_dash="dot", line_color="#888",
+        annotation_text=f"POT threshold u = {fit.threshold:.3f}",
+        annotation_position="bottom right",
+    )
+    subtitle = (
+        f"GPD fit: shape ξ = {fit.shape:.3f}, scale σ = {fit.scale:.3f}, "
+        f"rate ζ_u = {fit.rate:.3f}  ({fit.n_exceedances} exceedances of {fit.n_total} obs)"
+    )
+    fig.update_layout(
+        title=title or "Return-level curve (POT + GPD)",
+        xaxis=dict(title="Return period (years)", type="log"),
+        yaxis_title="Return level x_T",
+        height=height, template="plotly_white",
+        margin=dict(l=60, r=20, t=70, b=50),
+        annotations=[dict(
+            x=0.0, y=1.12, xref="paper", yref="paper",
+            text=subtitle, showarrow=False, align="left",
+            font=dict(size=11, color="#666"),
+        )],
+    )
+    return fig
+
+
+def acf_plot(
+    acf: np.ndarray, e_fold: float,
+    *,
+    title: str | None = None,
+    height: int = 360,
+) -> go.Figure:
+    """Bar plot of the autocorrelation function with the 1/e marker."""
+    lags = np.arange(len(acf))
+    fig = go.Figure(
+        go.Bar(
+            x=lags, y=acf, marker_color="#2b5797",
+            hovertemplate="lag %{x} d<br>ACF %{y:.3f}<extra></extra>",
+        )
+    )
+    fig.add_hline(y=1 / np.e, line_dash="dot", line_color="#aa4d00",
+                  annotation_text="1/e ≈ 0.368", annotation_position="top right")
+    if np.isfinite(e_fold):
+        fig.add_vline(x=e_fold, line_dash="dot", line_color="#117a3a",
+                      annotation_text=f"e-folding = {e_fold:.0f} d",
+                      annotation_position="top right")
+    fig.update_layout(
+        title=title or "Autocorrelation function — temporal persistence",
+        xaxis_title="Lag (days)", yaxis_title="ACF",
+        yaxis=dict(range=[-0.1, 1.05]),
+        height=height, template="plotly_white",
+        margin=dict(l=60, r=20, t=60, b=50),
+    )
+    return fig
+
+
+def st_variance_donut(
+    decomp: dict,
+    *,
+    title: str | None = None,
+    height: int = 360,
+) -> go.Figure:
+    """Donut of spatial / temporal / residual variance shares."""
+    labels = ["Spatial (cell)", "Temporal (day)", "Residual"]
+    vals = [decomp.get("spatial", 0.0),
+            decomp.get("temporal", 0.0),
+            decomp.get("residual", 0.0)]
+    fig = go.Figure(
+        go.Pie(
+            labels=labels, values=vals, hole=0.55,
+            marker_colors=["#2b5797", "#aa4d00", "#888"],
+            textinfo="label+percent",
+            hovertemplate="<b>%{label}</b><br>share %{value:.1%}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title=title or "Spatio-temporal variance decomposition",
+        height=height, template="plotly_white",
+        margin=dict(l=20, r=20, t=60, b=20),
+    )
+    return fig
