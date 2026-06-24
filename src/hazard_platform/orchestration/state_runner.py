@@ -309,6 +309,23 @@ def _run_hazards(
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
+def _decorate_with_cumulative(golds: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Append the unified cumulative-hazard layer to every gold table."""
+    import hazard_platform.cumulative as cum
+    out: dict[str, pd.DataFrame] = {}
+    col_map = dict(HAZARD_PIPELINES)
+    for hazard, gold in golds.items():
+        hazard_col = col_map.get(hazard)
+        if hazard_col is None or hazard_col not in gold.columns:
+            out[hazard] = gold
+            continue
+        logger.info("cumulative: %s on %s", hazard, hazard_col)
+        out[hazard] = cum.apply(
+            gold, hazard_col=hazard_col, hazard_key=hazard,
+        )
+    return out
+
+
 def _write_parquets(golds: dict[str, pd.DataFrame], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     for hazard, gold in golds.items():
@@ -363,7 +380,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--state", "--states", dest="states", default="RI",
         help="State code(s), e.g. RI, or PA,KY,RI,VA",
     )
-    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--days", type=int, default=365)
     p.add_argument(
         "--end-date", type=datetime.date.fromisoformat,
         default=datetime.date(2020, 12, 31),
@@ -386,6 +403,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(os.environ.get("HZRD_OUT_DIR", "out")),
     )
     p.add_argument("--no-viz", action="store_true")
+    p.add_argument(
+        "--no-cumulative", action="store_true",
+        help="Skip the cumulative-hazard decoration of each gold table.",
+    )
     return p.parse_args(argv)
 
 
@@ -399,6 +420,7 @@ def run_one_state(
     output_dir: Path,
     max_cells: int | None,
     render_viz: bool,
+    add_cumulative: bool = True,
 ) -> None:
     """Run the full pipeline chain for one state."""
     logger.info(
@@ -419,6 +441,8 @@ def run_one_state(
 
     support = _mock_support_frames(domain, hex_grid)
     golds = _run_hazards(joined, support)
+    if add_cumulative:
+        golds = _decorate_with_cumulative(golds)
 
     state_out = output_dir / state.code
     _write_parquets(golds, state_out)
@@ -444,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             max_cells=args.max_cells,
             render_viz=not args.no_viz,
+            add_cumulative=not args.no_cumulative,
         )
 
     logger.info("done. outputs at %s", args.output_dir.resolve())
