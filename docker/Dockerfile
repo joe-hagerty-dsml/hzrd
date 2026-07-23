@@ -33,12 +33,24 @@ RUN micromamba install -n base -y -f /tmp/environment.yml && \
 ARG APP_HOME=/app
 WORKDIR ${APP_HOME}
 COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml ${APP_HOME}/pyproject.toml
+COPY --chown=$MAMBA_USER:$MAMBA_USER README.md ${APP_HOME}/README.md
+
+# pip-only runtime deps the conda env does not provide (the geo stack comes
+# from conda-forge above). Installed BEFORE copying src so editing source does
+# not bust this (heavy: pyspark) layer's cache. `--no-deps -e .` below then
+# stays conflict-free with conda's numpy/pandas/geopandas.
+ARG MAMBA_DOCKERFILE_ACTIVATE=1
+RUN pip install \
+        "pyspark>=3.5" "delta-spark>=3.1" "click>=8.0" \
+        "structlog>=23.0" "sympy>=1.13"
+
 COPY --chown=$MAMBA_USER:$MAMBA_USER src ${APP_HOME}/src
 COPY --chown=$MAMBA_USER:$MAMBA_USER configs ${APP_HOME}/configs
 
-# Editable install so re-mounted source replaces packaged source at run time.
-ARG MAMBA_DOCKERFILE_ACTIVATE=1
-RUN pip install --no-deps -e .
+# Editable install of the project + optional extras (e.g. INSTALL_EXTRAS="viz").
+ARG INSTALL_EXTRAS=""
+RUN pip install --no-deps -e . \
+    && if [ -n "$INSTALL_EXTRAS" ]; then pip install -e ".[$INSTALL_EXTRAS]"; fi
 
 # 3) cache + output volumes
 RUN mkdir -p /cache /out && chown -R $MAMBA_USER:$MAMBA_USER /cache /out

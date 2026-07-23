@@ -16,6 +16,7 @@ metastore_db/
 derby.log
 .databricks/
 output/
+out/
 *.delta/
 .coverage
 htmlcov/
