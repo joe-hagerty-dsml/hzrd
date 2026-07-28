@@ -98,7 +98,7 @@ order.
 ## Phase E — Remaining hazards (after refactor complete)
 
 Only after Phase D passes:
-- Flood Support
+- Flood Support — **DONE** (`hazards/flood/`, `gold.grid_daily_flood`)
 - Frost Heave
 - Wet-Dry Cycling
 - Salt Spray / Marine Aerosol

@@ -185,6 +185,62 @@ class TestDroughtPipelineIntegration:
         assert cell_ss["cell_2"] >= cell_ss["cell_0"]
 
 
+class TestFloodPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        # Cell 0 = flat valley bottom on clay; cell 2 = steep sandy ridge.
+        support["slope_deg"] = [0.5, 5.0, 22.0]
+        support["elevation_m"] = [10.0, 60.0, 180.0]
+        support["reference_elevation_m"] = 60.0
+        support["flow_accumulation"] = [150.0, 40.0, 5.0]
+        support["hsg"] = ["D", "B", "A"]
+        support["awc_mm"] = 150.0
+
+        result = FloodHazardPipeline().run(met, support)
+        assert len(result) == 360
+        for col in (
+            "liquid_precipitation_mm", "snowfall_swe_mm", "snowmelt_mm",
+            "water_input_mm", "runoff_coefficient", "total_runoff_mm",
+            "antecedent_wetness_index", "burst_intensity",
+            "topographic_wetness_index", "ponding_proxy_mm",
+            "inundation_susceptibility", "flood_favorability",
+            "chronic_flood_functional", "flood_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["flood_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # The flat, low-lying, high-accumulation cell must be the most
+        # flood-prone of the three under identical forcing.
+        by_cell = result.groupby("h3_index_res9")["inundation_susceptibility"].mean()
+        assert by_cell["cell_0"] > by_cell["cell_1"] > by_cell["cell_2"]
+        hazard_by_cell = result.groupby("h3_index_res9")["flood_hazard_index"].mean()
+        assert hazard_by_cell["cell_0"] > hazard_by_cell["cell_2"]
+
+    def test_january_forcing_produces_snowpack_and_melt(self):
+        """Winter forcing exercises the phase + snowpack + melt path."""
+        from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+        grid = _make_grid(2)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        support["slope_deg"] = 3.0
+        support["elevation_m"] = 50.0
+        support["flow_accumulation"] = 40.0
+        support["hsg"] = "B"
+
+        result = FloodHazardPipeline().run(met, support)
+        # The synthetic series runs Jan-Apr, so some precip falls as snow
+        # and the pack releases it as the season warms.
+        assert result["snowfall_swe_mm"].sum() > 0.0
+        assert result["snowmelt_mm"].sum() > 0.0
+        # Melt is bounded by everything that ever fell as snow.
+        assert result["snowmelt_mm"].sum() <= result["snowfall_swe_mm"].sum() + 1e-6
+
+
 class TestSnowSheddingPipelineIntegration:
     """End-to-end integration of 5E precursors → 5F shedding model → gold output."""
 

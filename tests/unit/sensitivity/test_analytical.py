@@ -13,7 +13,10 @@ from hazard_platform.sensitivity.parameters import ALL_MANIFESTS
 
 @pytest.mark.unit
 def test_every_analytical_model_covers_its_hazard() -> None:
-    expected_hazards = {"wind", "drought", "ice", "snow", "soil", "thermal", "corrosion"}
+    expected_hazards = {
+        "wind", "drought", "ice", "snow", "soil", "thermal", "corrosion",
+        "flood",
+    }
     assert set(ANALYTICAL_MODELS) == expected_hazards
 
 

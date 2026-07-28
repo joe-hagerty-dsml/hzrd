@@ -232,9 +232,37 @@ LINE_SLAP = HazardParameterManifest(
 )
 
 
+FLOOD = HazardParameterManifest(
+    hazard_key="flood",
+    output_col="flood_hazard_index",
+    # Baselines anchored on a wet, near-freezing early-spring day: that is
+    # the regime where the model is actually active (storm forcing on an
+    # already-wet catchment, with a pack available to melt). A dry summer
+    # baseline drives runoff and burst intensity to zero and makes every
+    # elasticity degenerate.
+    parameters=(
+        _met("precipitation_mm", 25.0, 0.0, 120.0, "mm/day",
+             "Daily precip (foundation.phase partitions it; drives water input)"),
+        _met("temperature_min_c", 0.0, -20.0, 15.0, "deg C",
+             "Daily min temp (foundation.phase wet-bulb -> rain/snow split)"),
+        _met("temperature_max_c", 8.0, -10.0, 30.0, "deg C",
+             "Daily max temp (foundation.energy_balance.melt_support)"),
+        _met("relative_humidity_pct", 85.0, 30.0, 100.0, "%",
+             "RH (foundation.phase.wet_bulb_proxy_stull)"),
+        _support("slope_deg", 3.0, 0.0, 30.0, "deg",
+                 "Local slope (foundation.terrain TWI + runoff coefficient)"),
+        _support("flow_accumulation", 40.0, 1.0, 400.0, "cells",
+                 "Upslope contributing area (foundation.terrain TWI, "
+                 "foundation.hydrology.flow_concentration)"),
+        _support("awc_mm", 150.0, 40.0, 250.0, "mm",
+                 "Available water capacity (foundation.hydrology.storage_capacity)"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
-        SNOW_SHEDDING, LINE_SLAP,
+        SNOW_SHEDDING, LINE_SLAP, FLOOD,
     )
 }

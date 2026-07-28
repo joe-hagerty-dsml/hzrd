@@ -37,7 +37,7 @@ flowchart TD
     LSLAP[Line Slap Support]
     DROUGHT[Dryness & Drought]
     SAT[Soil Saturation]
-    FLOOD[Flood Support*]
+    FLOOD[Flood Support]
     FROST[Frost Heave*]
     WDC[Wet-Dry Cycling*]
     SALT[Salt Spray*]
@@ -125,7 +125,7 @@ flowchart TD
 | Line Slap Support  | Terrain, Forecast                                 | Shedding, Wet Snow, Ice, Wind |
 | Drought            | Hydrology, Energy, Soil, Climatology, Forecast    | —                        |
 | Soil Saturation    | Hydrology, Soil, Climatology, Forecast            | —                        |
-| Flood Support*     | Hydrology, Terrain, Phase, Forecast               | —                        |
+| Flood Support      | Hydrology, Terrain, Phase, Energy Balance          | —                        |
 | Frost Heave*       | Hydrology, Energy, Soil, Phase                    | —                        |
 | Wet-Dry Cycling*   | Moisture, Climatology                             | —                        |
 | Salt Spray*        | Terrain, Moisture                                 | Wind                     |

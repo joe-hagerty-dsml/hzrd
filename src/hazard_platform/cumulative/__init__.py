@@ -52,8 +52,10 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     "snow_shedding": "miner",
     "line_slap":     "miner",
     "corrosion":     "corrosion",
-    # drought, soil, thermal accumulate as cumulative-only — Miner's rule
-    # isn't a natural fit for slow-onset hydrologic / thermal stress.
+    # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
+    # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
+    # nor for flood, where damage is event-driven inundation rather than
+    # cyclic fatigue.
 }
 
 
