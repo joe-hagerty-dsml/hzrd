@@ -39,6 +39,7 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from hazard_platform.config.loader import load_domain_config
@@ -46,6 +47,7 @@ from hazard_platform.config.models import BoundingBox, DomainConfig
 from hazard_platform.foundation.resolution import build_resolution_crosswalk
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
@@ -247,11 +249,39 @@ def _mock_support_frames(
     corrosion_sup = base.copy()
     corrosion_sup["marine_exposure_index"] = wind["marine_exposure"]
 
+    # Flood support — terrain routing + soil hydrologic group.
+    flood_sup = sup.copy()
+    # NRCS hydrologic soil group proxied from clay content until a real
+    # gSSURGO HSG attribute is ingested: sandier soils infiltrate (A),
+    # clayey soils shed (D).
+    clay_pct = sup["clay_pct"]
+    flood_sup["hsg"] = np.select(
+        [clay_pct < 10.0, clay_pct < 20.0, clay_pct < 35.0],
+        ["A", "B", "C"],
+        default="D",
+    )
+    # Available water capacity proxy — silt-rich soils hold the most.
+    flood_sup["awc_mm"] = (50.0 + sup["silt_pct"] * 2.0).clip(40.0, 250.0)
+    # Flow-accumulation proxy: no DEM-derived accumulation grid is wired
+    # yet, so gentle low-lying cells are treated as collecting more
+    # upslope area. Replace once foundation.spatial emits real MFD
+    # accumulation from the state DEM.
+    elev = sup["elevation_m"]
+    elev_ref = float(elev.mean())
+    flood_sup["reference_elevation_m"] = elev_ref
+    relief_rank = (elev_ref - elev).clip(lower=0.0) / max(
+        float(elev.std() or 1.0), 1.0,
+    )
+    flood_sup["flow_accumulation"] = (
+        10.0 + 40.0 * relief_rank / (1.0 + sup["slope_deg"].clip(lower=0.0))
+    ).clip(1.0, 500.0)
+
     return {
         "wind": wind,
         "drought": drought,
         "soil": soil_sup,
         "corrosion": corrosion_sup,
+        "flood": flood_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -279,6 +309,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("soil", "hazard_index"),
     ("thermal", "thermal_hazard_index"),
     ("corrosion", "corrosion_hazard_index"),
+    ("flood", "flood_hazard_index"),
 ]
 
 
@@ -303,6 +334,8 @@ def _run_hazards(
     logger.info("hazard: corrosion")
     chem = _chem_frame_from_met(met)
     golds["corrosion"] = CorrosionHazardPipeline().run(met, chem, support["corrosion"])
+    logger.info("hazard: flood")
+    golds["flood"] = FloodHazardPipeline().run(met, support["flood"])
     return golds
 
 

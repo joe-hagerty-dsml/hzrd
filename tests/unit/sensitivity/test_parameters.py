@@ -12,10 +12,10 @@ from hazard_platform.sensitivity.parameters import (
 
 
 @pytest.mark.unit
-def test_all_9_hazards_have_a_manifest() -> None:
+def test_all_10_hazards_have_a_manifest() -> None:
     expected = {
         "wind", "drought", "ice", "snow", "soil", "thermal", "corrosion",
-        "snow_shedding", "line_slap",
+        "snow_shedding", "line_slap", "flood",
     }
     assert set(ALL_MANIFESTS) == expected
 

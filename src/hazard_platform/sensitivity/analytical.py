@@ -330,9 +330,59 @@ def _corrosion() -> AnalyticalModel:
     )
 
 
+# FLOOD: runoff response on total water input, routed by terrain.
+#
+#   W   = P * (1 + m*T_max/20)       (warmth adds snowmelt to the rain)
+#   C   = c0 + cs*(1 - AWC/250)      (less storage -> sheds a larger fraction)
+#   TWI = ln(FA / (tan(slope) + eps))  (foundation.terrain form, exactly)
+#   H_F = beta * W * C * (1 + g*TWI/12) / (1 + slope/15)
+#
+# Written over *perturbable pipeline inputs only*, per the platform
+# convention: melt and saturation are pipeline-derived, so they enter
+# through the inputs that drive them (T_max for melt, AWC for storage)
+# rather than as free symbols. TWI is the literal foundation.terrain
+# expression in flow accumulation and slope.
+def _flood() -> AnalyticalModel:
+    P = sp.Symbol("P", nonnegative=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    AWC = sp.Symbol("AWC", positive=True)
+    FA = sp.Symbol("FA", positive=True)
+    slope = sp.Symbol("s", nonnegative=True)
+
+    # Total water input: rain plus a temperature-driven melt contribution.
+    W = P * (1 + sp.Rational(1, 2) * Tmax / 20)
+    # Runoff coefficient: rises as available storage falls.
+    C = sp.Rational(1, 4) + sp.Rational(35, 100) * (1 - AWC / 250)
+    # Foundation TWI, verbatim.
+    TWI = sp.log(FA / (sp.tan(slope * sp.pi / 180) + sp.Rational(1, 100)))
+
+    beta = sp.Rational(1, 100)
+    gamma = sp.Rational(1, 2)
+    H = beta * W * C * (1 + gamma * TWI / 12) / (1 + slope / 15)
+    return AnalyticalModel(
+        hazard_key="flood",
+        formula=H,
+        symbols={
+            "precipitation_mm": P,
+            "temperature_max_c": Tmax,
+            "awc_mm": AWC,
+            "flow_accumulation": FA,
+            "slope_deg": slope,
+        },
+        description=(
+            "Runoff response on total water input, terrain-routed. "
+            "beta*W*C*(1+gamma*TWI/12)/(1+slope/15), where "
+            "W = P*(1+m*T_max/20) folds snowmelt into rain, "
+            "C = c0+cs*(1-AWC/250) is the storage-driven runoff coefficient, "
+            "and TWI = ln(FA/(tan(slope)+eps)) is the foundation.terrain form."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
+        _flood(),
     )
 }
 

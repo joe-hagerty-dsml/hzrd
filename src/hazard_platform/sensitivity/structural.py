@@ -234,11 +234,66 @@ def _corrosion_variants() -> list[StructuralVariant]:
     ]
 
 
+def _flood_variants() -> list[StructuralVariant]:
+    """Competing runoff-generation formulations.
+
+    The structural question for flood is *which runoff mechanism governs*.
+    All three variants take the same water input and terrain routing and
+    differ only in how input is converted to runoff.
+    """
+    P = sp.Symbol("P", nonnegative=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    AWC = sp.Symbol("AWC", positive=True)
+    FA = sp.Symbol("FA", positive=True)
+    slope = sp.Symbol("s", nonnegative=True)
+
+    W = P * (1 + sp.Rational(1, 2) * Tmax / 20)
+    TWI = sp.log(FA / (sp.tan(slope * sp.pi / 180) + sp.Rational(1, 100)))
+    routing = (1 + sp.Rational(1, 2) * TWI / 12) / (1 + slope / 15)
+    beta = sp.Rational(1, 100)
+    # Storage-derived wetness stand-in: a small AWC is a near-full store.
+    Sat = 1 - AWC / 250
+
+    # Variant A: rational runoff coefficient (the implemented form) -
+    # wetness linearly raises the shed fraction.
+    R_coef = W * (sp.Rational(1, 4) + sp.Rational(35, 100) * Sat)
+    # Variant B: SCS curve-number style - runoff is quadratic in input
+    # above an initial abstraction, so small storms shed almost nothing.
+    S_ret = sp.Rational(100, 1) * (1 - Sat)
+    R_scs = W ** 2 / (W + S_ret)
+    # Variant C: saturation-excess threshold - runoff only once the store
+    # is nearly full, then near-total shedding.
+    R_sat = W * Sat ** 3
+
+    syms = {
+        "precipitation_mm": P, "temperature_max_c": Tmax, "awc_mm": AWC,
+        "flow_accumulation": FA, "slope_deg": slope,
+    }
+    return [
+        StructuralVariant(
+            "Linear runoff coefficient",
+            "Original (foundation.hydrology.runoff_coefficient)",
+            AnalyticalModel("flood", beta * R_coef * routing, syms, ""),
+        ),
+        StructuralVariant(
+            "SCS curve number",
+            "Quadratic-above-abstraction alternative",
+            AnalyticalModel("flood", beta * R_scs * routing, syms, ""),
+        ),
+        StructuralVariant(
+            "Saturation excess",
+            "Threshold storage-driven shedding",
+            AnalyticalModel("flood", beta * R_sat * routing, syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
     "wind": _wind_variants,
     "corrosion": _corrosion_variants,
+    "flood": _flood_variants,
 }
 
 

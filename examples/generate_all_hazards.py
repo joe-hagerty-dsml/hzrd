@@ -39,6 +39,7 @@ from hazard_platform.config.loader import load_domain_config
 # --- pipelines -------------------------------------------------------------
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
@@ -143,6 +144,22 @@ def _drought_support(grid: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+def _flood_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Terrain gradient from flat valley bottoms to steep sandy ridges."""
+    s = grid.copy()
+    n = len(s)
+    s["elevation_m"] = np.linspace(5.0, 180.0, n)
+    s["reference_elevation_m"] = 90.0
+    s["slope_deg"] = np.linspace(0.4, 22.0, n)
+    s["flow_accumulation"] = np.linspace(180.0, 4.0, n)
+    s["hsg"] = np.select(
+        [np.arange(n) < n / 4, np.arange(n) < n / 2, np.arange(n) < 3 * n / 4],
+        ["D", "C", "B"], default="A",
+    )
+    s["awc_mm"] = np.linspace(200.0, 60.0, n)
+    return s
+
+
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
@@ -189,6 +206,10 @@ def run_wind(ctx: RunContext) -> pd.DataFrame:
 
 def run_drought(ctx: RunContext) -> pd.DataFrame:
     return DroughtHazardPipeline().run(ctx.met, _drought_support(ctx.grid))
+
+
+def run_flood(ctx: RunContext) -> pd.DataFrame:
+    return FloodHazardPipeline().run(ctx.met, _flood_support(ctx.grid))
 
 
 def run_ice(ctx: RunContext) -> pd.DataFrame:
@@ -274,6 +295,7 @@ HAZARDS: list[HazardSpec] = [
                "snow_shedding_support_index", "Tealgrn"),
     HazardSpec("line_slap", "Line Slap", run_line_slap,
                "line_slap_support_index", "Sunsetdark"),
+    HazardSpec("flood", "Flood Support", run_flood, "flood_hazard_index", "PuBu"),
 ]
 
 
