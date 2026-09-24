@@ -475,3 +475,65 @@ class TestFrostHeavePipelineIntegration:
         assert result["cumulative_heave_mm"].max() <= 150.0
         # Frost depth stays within the configured maximum.
         assert result["frost_depth_m"].max() <= 3.0
+
+
+class TestWetDryPipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        # Cell 0 = expansive clay; cell 2 = non-expansive sand that cycles
+        # just as often and moves nothing.
+        support["clay_fraction"] = [0.55, 0.30, 0.05]
+        support["awc_mm"] = [200.0, 150.0, 90.0]
+        support["canopy_fraction"] = [0.1, 0.4, 0.8]
+        support["ra_mj_m2_day"] = 22.0
+
+        result = WetDryHazardPipeline().run(met, support)
+        assert len(result) == 360
+        for col in (
+            "soil_saturation", "half_cycle_range", "half_cycle_count",
+            "swell_strain", "cycle_damage_increment", "cumulative_cycle_damage",
+            "moisture_cycle_amplitude", "surface_wet_dry_cycles",
+            "desiccation_crack_depth", "crack_enhanced_infiltration_mm_day",
+            "time_of_wetness", "drying_rate", "surface_retention",
+            "material_cycling_damage", "shrink_swell_susceptibility",
+            "wet_dry_favorability", "chronic_wet_dry_functional",
+            "wet_dry_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["wet_dry_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # Susceptibility gates the soil damage: the sand accumulates none
+        # however hard its moisture swings.
+        by_cell = result.groupby("h3_index_res9")["shrink_swell_susceptibility"].mean()
+        assert by_cell["cell_0"] > by_cell["cell_1"] > by_cell["cell_2"]
+        assert by_cell["cell_2"] == 0.0
+        damage = result.groupby("h3_index_res9")["cumulative_cycle_damage"].max()
+        assert damage["cell_2"] == 0.0
+        assert damage["cell_0"] >= damage["cell_1"]
+
+    def test_the_sand_still_cycles_it_just_does_not_move(self):
+        """Separates the two damage routes.
+
+        A non-expansive soil is exempt from the shrink-swell term but not
+        from the surface cycling that attacks coatings and timber, so the
+        material term must survive where the soil term is zeroed.
+        """
+        from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
+        grid = _make_grid(2)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        support["clay_fraction"] = 0.05
+        support["awc_mm"] = 120.0
+        support["canopy_fraction"] = 0.3
+
+        result = WetDryHazardPipeline().run(met, support)
+        assert result["cumulative_cycle_damage"].max() == 0.0
+        assert result["desiccation_crack_depth"].max() == 0.0
+        # The surface still wets and dries.
+        assert result["surface_wet_dry_cycles"].max() > 0.0
+        assert result["time_of_wetness"].max() > 0.0

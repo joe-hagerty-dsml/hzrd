@@ -33,6 +33,7 @@ from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 
 # Set per run, expected to differ between any two runs.
@@ -135,6 +136,16 @@ def _frost_heave_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _wet_dry_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the soil/canopy support wet-dry cycling reads."""
+    support = _grid(n_cells)
+    support["clay_fraction"] = np.linspace(0.05, 0.60, n_cells)
+    support["awc_mm"] = np.linspace(90.0, 210.0, n_cells)
+    support["canopy_fraction"] = np.linspace(0.0, 0.8, n_cells)
+    support["ra_mj_m2_day"] = 22.0
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -217,6 +228,10 @@ CASES = [
     HazardCase(
         "frost_heave", FrostHeaveHazardPipeline, ("frost_heave_hazard_index",),
         support=_frost_heave_support,
+    ),
+    HazardCase(
+        "wet_dry", WetDryHazardPipeline, ("wet_dry_hazard_index",),
+        support=_wet_dry_support,
     ),
 ]
 IDS = [c.name for c in CASES]

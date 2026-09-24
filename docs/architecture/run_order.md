@@ -36,7 +36,7 @@ reuse the same topology; mode is selected per run via config.
 6. Future hazards (post-refactor)
    ├── Flood Support              (Hydrology, Terrain, Phase, Forecast)
    ├── Frost Heave                (Hydrology, Energy, Soil, Phase, Terrain)
-   ├── Wet-Dry Cycling            (Moisture, Climatology)
+   ├── Wet-Dry Cycling            (Moisture, Hydrology, Soil, Energy)
    ├── Salt Spray                 (Terrain, Wind, Moisture)
    ├── Wind-Induced Fatigue       (Wind + Climatology)
    ├── Thermal Sag                (Thermal + Wind + Forecast)

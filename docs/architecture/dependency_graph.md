@@ -39,7 +39,7 @@ flowchart TD
     SAT[Soil Saturation]
     FLOOD[Flood Support]
     FROST[Frost Heave]
-    WDC[Wet-Dry Cycling*]
+    WDC[Wet-Dry Cycling]
     SALT[Salt Spray*]
 
     %% Dependencies
@@ -127,7 +127,7 @@ flowchart TD
 | Soil Saturation    | Hydrology, Soil, Climatology, Forecast            | —                        |
 | Flood Support      | Hydrology, Terrain, Phase, Energy Balance          | —                        |
 | Frost Heave        | Hydrology, Energy, Soil, Phase, Terrain, Temporal | Freezing front, ice lensing, thaw weakening |
-| Wet-Dry Cycling*   | Moisture, Climatology                             | —                        |
+| Wet-Dry Cycling    | Moisture, Hydrology, Soil, Energy, Temporal       | Amplitude-weighted cycle fatigue, desiccation cracking |
 | Salt Spray*        | Terrain, Moisture                                 | Wind                     |
 
 ## Foundation inter-engine deps

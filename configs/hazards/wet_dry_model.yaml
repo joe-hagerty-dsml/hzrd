@@ -1,0 +1,128 @@
+wet_dry_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — read before interpreting outputs as physical
+  # quantities. Order-of-magnitude values, not site-calibrated constants.
+  #
+  #   - cycle.deadband decides how many cycles exist at all. Too small and
+  #     daily noise manufactures spurious micro-cycles; too large and real
+  #     seasonal swings go uncounted. This is the model's most consequential
+  #     single parameter and the first thing to calibrate.
+  #   - damage.exponent decides how much the large swings dominate. At 1.0
+  #     the model collapses toward a weighted cycle count; the structural
+  #     variants exist to show how far apart those readings can be.
+  #   - damage.strain_per_unit_saturation / strain_reference are nominal,
+  #     so cumulative_cycle_damage is a RELATIVE index, not a predicted
+  #     strain or a probability of failure.
+  #   - clay_fraction is expected from SSURGO. Where state_runner proxies
+  #     it, that proxy is the dominant uncertainty.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 55.0
+    precip_max_mm: 500.0
+    wind_max_mps: 60.0
+    radiation_max_wm2: 1400.0
+
+  # Local soil-water balance — used where no upstream foundation.hydrology
+  # output is supplied. Drains above field capacity and loses water to ET,
+  # both via foundation kernels, so the store actually cycles rather than
+  # filling monotonically.
+  soil_water:
+    field_capacity_fraction: 0.65
+    initial_saturation_fraction: 0.5
+    k_drain: 0.2
+    infiltration_capacity_mm_day: 35.0
+    runoff_coefficient: 0.25
+    default_awc_mm: 150.0
+    default_ra_mj_m2_day: 22.0
+
+  # foundation.soil_state.shrink_swell_susceptibility — expansive behaviour
+  # is a clay-mineralogy property with a practical threshold: below ~20%
+  # clay a soil barely moves however much its moisture swings.
+  susceptibility:
+    clay_threshold: 0.20
+    clay_scale: 0.30
+    default_clay_fraction: 0.25
+
+  # Deadband turning-point extraction on the saturation series. This is
+  # what makes the model amplitude-resolved rather than a cycle count.
+  cycle:
+    deadband: 0.05
+    amplitude_window_days: 90
+    cycle_count_window_days: 365
+
+  # Amplitude-weighted (Miner-style) accumulation. exponent > 1 is the
+  # whole point: a handful of large seasonal swings dominates thousands of
+  # small ones, which a transition count structurally cannot express.
+  damage:
+    strain_per_unit_saturation: 0.06
+    strain_reference: 0.02
+    exponent: 2.5
+    damage_reference: 50.0
+
+  # Desiccation cracking and its positive feedback. Both rates read as
+  # "fraction of full depth per day at full drive", normalised either side
+  # of crack_threshold — see kernels.desiccation_crack_step for why that
+  # normalisation is load-bearing rather than cosmetic.
+  #
+  # A mature crack network is years of cycling, not one dry summer: opening
+  # faster than this saturates the state at its cap within a single season,
+  # after which crack depth carries no information and the infiltration
+  # feedback stops varying between cells.
+  crack:
+    crack_threshold: 0.35
+    open_rate: 0.012
+    close_rate: 0.06
+    max_depth: 1.0
+    max_infiltration_enhancement: 2.0
+
+  # Surface wetness / drying — foundation.moisture. Feeds the material
+  # (coating / timber) term, which scores a different asset class from the
+  # same forcing than the soil terms do.
+  surface:
+    rh_wet_threshold_pct: 80.0
+    precip_wet_threshold_mm: 0.2
+    time_of_wetness_window_days: 30
+    surface_cycle_window_days: 90
+    canopy_weight: 0.2
+    default_canopy_fraction: 0.3
+    default_vpd_kpa: 0.6
+    vpd_coef: 1.2
+    wind_coef: 0.6
+    radiation_coef: 0.8
+    temp_coef: 0.5
+    intercept: -1.2
+
+  material:
+    cycle_reference: 30.0
+    severity_weight: 0.6
+
+  favorability:
+    w_amplitude: 0.65
+    w_crack: 0.35
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    c1_damage: 0.30
+    c2_favorability: 0.20
+    c3_material: 0.16
+    c4_amplitude: 0.14
+    c5_chronic: 0.12
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.40
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only — affects run time and peak memory, never results.
+  execution:
+    max_cells_per_panel: 1024

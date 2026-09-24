@@ -292,9 +292,39 @@ FROST_HEAVE = HazardParameterManifest(
 )
 
 
+WET_DRY = HazardParameterManifest(
+    hazard_key="wet_dry",
+    output_col="wet_dry_hazard_index",
+    # Baselines anchored on a moderately expansive clay in a seasonal
+    # climate - a soil that actually cycles. A baseline below the clay
+    # threshold zeroes the susceptibility and makes every elasticity
+    # degenerate, and a baseline where supply and demand happen to balance
+    # sits at the bottom of the amplitude term.
+    parameters=(
+        _met("precipitation_mm", 4.0, 0.0, 80.0, "mm/day",
+             "Daily precip (drives the wetting half of every cycle)"),
+        _met("temperature_min_c", 8.0, -25.0, 30.0, "deg C",
+             "Daily min temp (Hargreaves evaporative demand)"),
+        _met("temperature_max_c", 24.0, -10.0, 50.0, "deg C",
+             "Daily max temp (Hargreaves demand; drives the drying half)"),
+        _met("relative_humidity_pct", 65.0, 10.0, 100.0, "%",
+             "RH (foundation.moisture surface wetness + retention)"),
+        _support("clay_fraction", 0.35, 0.0, 0.7, "fraction",
+                 "Clay content (foundation.soil_state."
+                 "shrink_swell_susceptibility; below ~0.2 the soil "
+                 "barely moves)"),
+        _support("awc_mm", 150.0, 40.0, 250.0, "mm",
+                 "Available water capacity (foundation.hydrology."
+                 "storage_capacity; a deeper store buffers the swing)"),
+        _support("canopy_fraction", 0.3, 0.0, 1.0, "fraction",
+                 "Canopy cover (foundation.moisture.surface_retention)"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
-        SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE,
+        SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE, WET_DRY,
     )
 }
