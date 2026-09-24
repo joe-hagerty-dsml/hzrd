@@ -411,15 +411,43 @@ def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
     return 1.0 / (1.0 + np.exp(-z_clipped))
 
 
-def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, np.nan)
-    x_min, x_max = np.min(valid), np.max(valid)
+def min_max_normalize(
+    x: NDArray[np.float64], axis: int | None = None,
+) -> NDArray[np.float64]:
+    """Min-max normalize, over the whole array or along one axis.
+
+    ``axis=None`` (the default) is the original whole-array behaviour,
+    which is what the domain-wide normalization before the hazard index
+    needs. ``axis=-1`` normalizes each series against its own range,
+    which is what a ``(n_cells, n_days)`` panel needs so that one cell's
+    extremes cannot move another cell's normalized values.
+
+    Both paths are bitwise identical to the per-series original: min and
+    max are exact selections, and the subtract/divide that follow are
+    single IEEE operations.
+    """
+    if axis is None:
+        valid = x[~np.isnan(x)]
+        if len(valid) == 0:
+            return np.full_like(x, np.nan)
+        x_min, x_max = np.min(valid), np.max(valid)
+        denom = x_max - x_min
+        if denom < 1e-10:
+            return np.where(np.isnan(x), np.nan, 0.5)
+        return (x - x_min) / denom
+
+    arr = np.asarray(x, dtype=np.float64)
+    nan_mask = np.isnan(arr)
+    # min/max over infinities instead of nanmin/nanmax, which warn on
+    # all-NaN slices.
+    x_min = np.where(nan_mask, np.inf, arr).min(axis=axis, keepdims=True)
+    x_max = np.where(nan_mask, -np.inf, arr).max(axis=axis, keepdims=True)
     denom = x_max - x_min
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return (x - x_min) / denom
+    degenerate = denom < 1e-10
+    scaled = (arr - x_min) / np.where(degenerate, 1.0, denom)
+    out = np.where(degenerate, np.where(nan_mask, np.nan, 0.5), scaled)
+    all_nan = nan_mask.all(axis=axis, keepdims=True)
+    return np.where(all_nan, np.nan, out)
 
 
 def snow_hazard_index(
@@ -442,3 +470,76 @@ def snow_hazard_index(
         + d4 * safe(cum_n) + d5 * safe(chronic_n) + d6 * safe(anom_n)
     )
     return sigmoid(scale * (z - center))
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)

@@ -11,10 +11,11 @@ import uuid
 
 import numpy as np
 import pandas as pd
-from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
-from hazard_platform.hazards.thermal.config import ThermalHazardModelConfig
+from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.thermal import kernels
+from hazard_platform.hazards.thermal.config import ThermalHazardModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -65,26 +66,36 @@ class ThermalHazardPipeline:
         logger.info("Starting thermal hazard pipeline (run_id=%s)", self.run_id)
         cfg = self.config
 
-        support_lookup = self._build_support_lookup(support_df)
-        cells = met_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
-
-        all_results = []
-        for cell in cells:
-            cell_met = met_df[met_df["h3_index_res9"] == cell].copy()
-            cell_met = cell_met.sort_values("date").reset_index(drop=True)
-            if len(cell_met) == 0:
-                continue
-            support = support_lookup.get(cell)
-            if support is None:
-                logger.warning("No support for cell %s, skipping", cell)
-                continue
-            all_results.append(self._process_cell(cell, cell_met, support))
-
-        if not all_results:
+        if len(met_df) == 0:
             return pd.DataFrame()
 
-        result = pd.concat(all_results, ignore_index=True)
+        support_lookup = self._build_support_lookup(support_df)
+        met = _panels.sort_for_panels(met_df)
+        blocks = _panels.build_cell_panels(
+            met,
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
+
+        all_results = [
+            self._process_panel(block, met, support_lookup) for block in blocks
+        ]
+        result = (
+            all_results[0]
+            if len(all_results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(all_results, ignore_index=True),
+            )
+        )
+        if len(all_results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
+
         result = self._apply_global_normalization(result)
         result = self._compute_hazard_index(result)
 
@@ -117,29 +128,60 @@ class ThermalHazardPipeline:
             }
         return lookup
 
-    def _process_cell(
-        self, cell: str, cell_met: pd.DataFrame, support: dict,
+    def _process_panel(
+        self,
+        panel: _panels.CellPanel,
+        met: pd.DataFrame,
+        support_lookup: dict[str, dict],
     ) -> pd.DataFrame:
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
+
+        Each kernel below is the same call the per-cell implementation
+        made; it just receives a 2-D panel instead of a 1-D series.
+        Elementwise kernels broadcast, the rolling kernels reduce along
+        the time (last) axis, and the climatology kernels have explicit
+        ``*_panel`` counterparts. Cells never interact, so the results
+        are identical to processing each cell alone.
+        """
         cfg = self.config
-        n = len(cell_met)
-        dates = pd.to_datetime(cell_met["date"])
+        n_cells, n_days = panel.n_cells, panel.n_days
+        shape = (n_cells, n_days)
+
+        def _met(name: str, default: float) -> np.ndarray:
+            if name in met.columns:
+                return panel.gather(met[name].to_numpy(dtype=np.float64))
+            return np.full(shape, default, dtype=np.float64)
 
         # ── Extract arrays ──────────────────────────────────────────
-        t_min = cell_met.get("temperature_min_c", pd.Series(np.full(n, 5.0))).values.astype(np.float64)
-        t_max = cell_met.get("temperature_max_c", pd.Series(np.full(n, 15.0))).values.astype(np.float64)
-        rad = cell_met.get("radiation_wm2", pd.Series(np.full(n, 150.0))).values.astype(np.float64)
-        vpd = cell_met.get("vpd_kpa", pd.Series(np.full(n, 1.0))).values.astype(np.float64)
+        t_min = _met("temperature_min_c", 5.0)
+        t_max = _met("temperature_max_c", 15.0)
+        rad = _met("radiation_wm2", 150.0)
+        vpd = _met("vpd_kpa", 1.0)
+
+        # Coverage reflects the *raw* observation, before validation
+        # substitutes anything, so it is read straight off the frame.
+        if "temperature_min_c" not in met.columns:
+            raise ValueError(
+                "met_df must provide 'temperature_min_c' to derive coverage_flag",
+            )
+        coverage = ~np.isnan(
+            panel.gather(met["temperature_min_c"].to_numpy(dtype=np.float64)),
+        )
 
         # ── S2: Validation ──────────────────────────────────────────
-        t_min = kernels.validate_temperature(t_min, cfg.validation.temp_min_c, cfg.validation.temp_max_c)
-        t_max = kernels.validate_temperature(t_max, cfg.validation.temp_min_c, cfg.validation.temp_max_c)
-        # Enforce Tmin <= Tmax
+        t_min = kernels.validate_temperature(
+            t_min, cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        t_max = kernels.validate_temperature(
+            t_max, cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        # Enforce Tmin <= Tmax. NaN comparisons are False, so NaN pairs
+        # are left alone exactly as the per-cell version left them.
         swap = t_min > t_max
         if np.any(swap):
-            t_min[swap], t_max[swap] = t_max[swap], t_min[swap].copy()
+            t_min, t_max = np.where(swap, t_max, t_min), np.where(swap, t_min, t_max)
         rad = kernels.validate_radiation(rad, cfg.validation.radiation_max_wm2)
         vpd = np.clip(np.nan_to_num(vpd, nan=0.0), 0.0, 10.0)
-        coverage = ~np.isnan(cell_met.get("temperature_min_c", pd.Series(dtype=float)).values)
 
         # ── S3: Core derived ────────────────────────────────────────
         t_mean = kernels.mean_temperature(t_min, t_max)
@@ -159,10 +201,9 @@ class ThermalHazardPipeline:
             w_rad=cfg.solar.w_rad, w_temp=cfg.solar.w_temp, w_vpd=cfg.solar.w_vpd,
         )
 
-        # ── S7: Thermal cycles ──────────────────────────────────────
-        ft_cycle = kernels.freeze_thaw_cycle(t_min, t_max, cfg.thermal_cycle.freeze_thaw_threshold_c)
-
         # ── S8: Baseline favorability ───────────────────────────────
+        # _safe_normalize is min-max over its input. The per-cell version
+        # normalized within one cell, so it is applied per row here.
         bl = cfg.baseline
         t_base = kernels.thermal_baseline_favorability(
             kernels._safe_normalize(t_mean),
@@ -183,51 +224,64 @@ class ThermalHazardPipeline:
         freeze_30d = kernels.rolling_count_true(i_freeze, 30)
 
         # ── S10: Climatology ────────────────────────────────────────
-        months = dates.dt.month.values.astype(np.int32)
-        clim_mean = kernels.monthly_climatology(t_mean, months)
-        clim_std = kernels.monthly_climatology_std(t_mean, months)
-        clim_mean_ts = np.array([clim_mean.get(m, 0.0) for m in months])
-        t_anom = kernels.anomaly(t_mean, months, clim_mean)
-        t_anom_norm = kernels.normalized_anomaly(t_anom, months, clim_std)
-        pct_rank = kernels.empirical_percentile_rank(t_mean)
+        # Every cell in a panel shares one date axis, so the month vector
+        # is shared too.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        clim_mean = kernels.monthly_climatology_panel(t_mean, months)
+        clim_std = kernels.monthly_climatology_std_panel(t_mean, months)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
+        t_anom = kernels.anomaly_panel(t_mean, months, clim_mean)
+        t_anom_norm = kernels.normalized_anomaly_panel(t_anom, months, clim_std)
+        pct_rank = kernels.empirical_percentile_rank_panel(t_mean)
 
         # ── S12: Chronic fatigue ────────────────────────────────────
-        d_thermal = kernels.chronic_baseline_functional(t_base, cfg.chronic.kappa_baseline)
+        d_thermal = kernels.chronic_baseline_functional(
+            t_base, cfg.chronic.kappa_baseline,
+        )
 
         # ── Build output ────────────────────────────────────────────
-        date_strs = dates.dt.strftime("%Y-%m-%d")
+        flat = panel.flatten
+        support = [support_lookup[c] for c in panel.cells]
+
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
 
         return pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": date_strs,
-            "timestamp": dates,
-            "min_temperature": np.round(t_min, 2),
-            "max_temperature": np.round(t_max, 2),
-            "mean_temperature": np.round(t_mean, 2),
-            "diurnal_temperature_range": np.round(delta_t, 2),
-            "heating_degree_support": np.round(hdd, 2),
-            "cooling_degree_support": np.round(cdd, 2),
-            "hot_day_indicator": i_hot,
-            "freeze_indicator": i_freeze,
-            "solar_thermal_loading": np.round(q_solar, 4),
-            "thermal_baseline": np.round(t_base, 6),
-            "rolling_mean_temp_30d": np.round(tmean_30d, 2),
-            "cumulative_thermal_exposure_30d": np.round(cum_30, 4),
-            "cumulative_thermal_exposure_90d": np.round(cum_90, 4),
-            "cumulative_thermal_exposure_365d": np.round(cum_365, 4),
-            "chronic_thermal_functional": np.round(d_thermal, 4),
-            "hot_day_count_30d": np.round(hot_30d, 0),
-            "freeze_day_count_30d": np.round(freeze_30d, 0),
-            "temperature_climatology_mean": np.round(clim_mean_ts, 2),
-            "temperature_anomaly": np.round(t_anom, 2),
-            "temperature_anomaly_normalized": np.round(t_anom_norm, 4),
-            "temperature_percentile": np.round(pct_rank, 2),
-            "coverage_flag": coverage,
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(
+                panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells,
+            ),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
+            "min_temperature": np.round(flat(t_min), 2),
+            "max_temperature": np.round(flat(t_max), 2),
+            "mean_temperature": np.round(flat(t_mean), 2),
+            "diurnal_temperature_range": np.round(flat(delta_t), 2),
+            "heating_degree_support": np.round(flat(hdd), 2),
+            "cooling_degree_support": np.round(flat(cdd), 2),
+            "hot_day_indicator": flat(i_hot),
+            "freeze_indicator": flat(i_freeze),
+            "solar_thermal_loading": np.round(flat(q_solar), 4),
+            "thermal_baseline": np.round(flat(t_base), 6),
+            "rolling_mean_temp_30d": np.round(flat(tmean_30d), 2),
+            "cumulative_thermal_exposure_30d": np.round(flat(cum_30), 4),
+            "cumulative_thermal_exposure_90d": np.round(flat(cum_90), 4),
+            "cumulative_thermal_exposure_365d": np.round(flat(cum_365), 4),
+            "chronic_thermal_functional": np.round(flat(d_thermal), 4),
+            "hot_day_count_30d": np.round(flat(hot_30d), 0),
+            "freeze_day_count_30d": np.round(flat(freeze_30d), 0),
+            "temperature_climatology_mean": np.round(flat(clim_mean_ts), 2),
+            "temperature_anomaly": np.round(flat(t_anom), 2),
+            "temperature_anomaly_normalized": np.round(flat(t_anom_norm), 4),
+            "temperature_percentile": np.round(flat(pct_rank), 2),
+            "coverage_flag": flat(coverage).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
