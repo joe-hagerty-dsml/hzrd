@@ -105,6 +105,20 @@ class ClippingConfig(BaseModel):
     index_max: float = 1.0
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
 class DroughtHazardModelConfig(BaseModel):
     """Top-level Drought model configuration."""
 
@@ -122,3 +136,4 @@ class DroughtHazardModelConfig(BaseModel):
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     clipping: ClippingConfig = Field(default_factory=ClippingConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
