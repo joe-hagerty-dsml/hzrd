@@ -223,3 +223,39 @@ class TestFreezeThawTransitionSupport:
         out = kernels.freeze_thaw_transition_support(ts, sigma_c=2.0)
         # Mid-array sample is near zero with a 1.5 C jump -> non-trivial
         assert out[1] > 0.1
+
+
+@pytest.mark.unit
+class TestTimeDifferencingOnPanels:
+    """``warming_rate`` and the freeze-thaw support difference in time.
+
+    Both used first-axis indexing, which is correct for one series but
+    differences cell against cell on a ``(n_cells, n_steps)`` panel.
+    """
+
+    def test_warming_rate_one_row_panel_matches_flat(self) -> None:
+        rng = np.random.default_rng(19)
+        ts = rng.normal(0.0, 6.0, 40)
+        np.testing.assert_array_equal(
+            kernels.warming_rate(ts[None, :])[0], kernels.warming_rate(ts),
+        )
+
+    def test_warming_rate_rows_are_independent(self) -> None:
+        rng = np.random.default_rng(20)
+        panel = rng.normal(0.0, 6.0, (4, 30))
+        got = kernels.warming_rate(panel)
+        assert got.shape == panel.shape
+        for i in range(panel.shape[0]):
+            np.testing.assert_array_equal(got[i], kernels.warming_rate(panel[i]))
+
+    def test_warming_rate_constant_row_is_zero_beside_a_varying_row(self) -> None:
+        """The first-axis bug would give the constant row a nonzero rate."""
+        panel = np.vstack([np.full(10, 5.0), np.arange(10.0) * 3.0])
+        got = kernels.warming_rate(panel)
+        assert np.all(got[0] == 0.0)
+        assert np.all(got[1][1:] == 3.0)
+
+    def test_single_step_panel_is_all_zero(self) -> None:
+        got = kernels.warming_rate(np.array([[4.0], [9.0]]))
+        assert got.shape == (2, 1)
+        assert np.all(got == 0.0)

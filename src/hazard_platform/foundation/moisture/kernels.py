@@ -71,9 +71,12 @@ def wet_dry_cycle_count(wetness: np.ndarray, window: int) -> np.ndarray:
         raise ValueError("window must be >= 2 to detect transitions")
     w = np.asarray(wetness, dtype=np.float64)
     if w.size == 0:
-        return np.zeros(0, dtype=np.float64)
+        return np.zeros(w.shape, dtype=np.float64)
+    # Differences along the time (last) axis, so a (n_cells, n_steps)
+    # panel compares each cell against itself rather than against its
+    # neighbours. Identical to the 1-D form for a single series.
     flips = np.zeros(w.shape, dtype=np.float64)
-    flips[1:] = (w[1:] != w[:-1]).astype(np.float64)
+    flips[..., 1:] = (w[..., 1:] != w[..., :-1]).astype(np.float64)
     return rolling.rolling_sum(flips, window=window)
 
 
