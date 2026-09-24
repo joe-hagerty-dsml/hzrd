@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.soil.config import SoilHazardModelConfig
 from hazard_platform.hazards.soil import kernels
@@ -70,32 +71,36 @@ class SoilHazardPipeline:
         logger.info("Starting soil hazard pipeline (run_id=%s)", self.run_id)
         cfg = self.config
 
-        support_lookup = self._build_support_lookup(support_df)
-        cells = met_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
-
-        all_results = []
-
-        for cell in cells:
-            cell_met = met_df[met_df["h3_index_res9"] == cell].copy()
-            cell_met = cell_met.sort_values("date").reset_index(drop=True)
-
-            if len(cell_met) == 0:
-                continue
-
-            support = support_lookup.get(cell)
-            if support is None:
-                logger.warning("No support data for cell %s, skipping", cell)
-                continue
-
-            cell_result = self._process_cell(cell, cell_met, support)
-            all_results.append(cell_result)
-
-        if not all_results:
+        if len(met_df) == 0:
             logger.warning("No results produced")
             return pd.DataFrame()
+        support_lookup = self._build_support_lookup(support_df)
+        met = _panels.sort_for_panels(met_df)
+        blocks = _panels.build_cell_panels(
+            met,
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            logger.warning("No results produced")
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
 
-        result = pd.concat(all_results, ignore_index=True)
+        all_results = [
+            self._process_panel(block, met, support_lookup) for block in blocks
+        ]
+        result = (
+            all_results[0]
+            if len(all_results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(all_results, ignore_index=True),
+            )
+        )
+        if len(all_results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
 
         # Section 11 — Global normalization (across all cells/times)
         result = self._apply_global_normalization(result)
@@ -141,34 +146,53 @@ class SoilHazardPipeline:
             }
         return lookup
 
-    def _process_cell(
+    def _process_panel(
         self,
-        cell: str,
-        cell_met: pd.DataFrame,
-        support: dict[str, float],
+        panel: _panels.CellPanel,
+        met: pd.DataFrame,
+        support_lookup: dict[str, dict],
     ) -> pd.DataFrame:
-        """Process a single cell's time series through all physics steps.
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
 
-        Args:
-            cell: H3 cell index.
-            cell_met: Meteorological data for this cell, sorted by date.
-            support: Support data dict for this cell.
-
-        Returns:
-            DataFrame with all computed columns for this cell.
+        The water balance in Section 5 is genuinely sequential in time,
+        but cells do not interact, so the day loop is kept and each step
+        advances every cell in the panel at once - one vectorized call
+        per day instead of a scalar call per cell per day. Every step
+        inside the loop is elementwise, so the result is bit-identical.
+        Everything outside it is either elementwise, a rolling reduction
+        along the last axis, or a ``*_panel`` climatology kernel.
         """
         cfg = self.config
+        n_cells, n_days = panel.n_cells, panel.n_days
+        shape = (n_cells, n_days)
+        support = [support_lookup[c] for c in panel.cells]
+
+        def per_cell(key: str, default: float = 0.0) -> np.ndarray:
+            return np.array(
+                [float(s.get(key, default)) for s in support], dtype=np.float64,
+            )
 
         # Extract arrays
-        precip_raw = cell_met["precipitation_mm"].values.astype(np.float64)
-        t_min = cell_met.get("temperature_min_c", cell_met.get("temperature_mean_c", pd.Series(dtype=float)))
-        t_max = cell_met.get("temperature_max_c", cell_met.get("temperature_mean_c", pd.Series(dtype=float)))
-        t_mean = cell_met["temperature_mean_c"].values.astype(np.float64)
-        t_min_arr = t_min.values.astype(np.float64) if hasattr(t_min, 'values') else np.full_like(t_mean, t_mean)
-        t_max_arr = t_max.values.astype(np.float64) if hasattr(t_max, 'values') else np.full_like(t_mean, t_mean)
-
-        ra = cell_met["radiation_wm2"].values.astype(np.float64) if "radiation_wm2" in cell_met.columns else np.full(len(cell_met), cfg.et.ra_default_wm2)
-        dates = pd.to_datetime(cell_met["date"])
+        precip_raw = panel.gather(
+            met["precipitation_mm"].to_numpy(dtype=np.float64),
+        )
+        t_mean = panel.gather(met["temperature_mean_c"].to_numpy(dtype=np.float64))
+        # The per-cell version fell back to Tmean when Tmin/Tmax were absent.
+        t_min_arr = (
+            panel.gather(met["temperature_min_c"].to_numpy(dtype=np.float64))
+            if "temperature_min_c" in met.columns
+            else t_mean
+        )
+        t_max_arr = (
+            panel.gather(met["temperature_max_c"].to_numpy(dtype=np.float64))
+            if "temperature_max_c" in met.columns
+            else t_mean
+        )
+        ra = (
+            panel.gather(met["radiation_wm2"].to_numpy(dtype=np.float64))
+            if "radiation_wm2" in met.columns
+            else np.full(shape, cfg.et.ra_default_wm2, dtype=np.float64)
+        )
 
         # --- Section 2: Validation ---
         precip, coverage = kernels.validate_precipitation(
@@ -185,12 +209,12 @@ class SoilHazardPipeline:
         )
 
         # --- Section 3: Effective precipitation ---
-        runoff_c = support["runoff_coefficient"]
-        infil_cap = support["infiltration_capacity_mm_hr"]
+        runoff_c = per_cell("runoff_coefficient")
+        infil_cap = per_cell("infiltration_capacity_mm_hr")
         p_eff = kernels.effective_precipitation(
             precip,
-            np.full_like(precip, runoff_c),
-            np.full_like(precip, infil_cap),
+            np.broadcast_to(runoff_c[:, None], shape),
+            np.broadcast_to(infil_cap[:, None], shape),
         )
 
         # --- Section 4: ET estimation ---
@@ -204,69 +228,51 @@ class SoilHazardPipeline:
         )
 
         # --- Section 5: Water balance (foundation.hydrology) ---
-        # Daily storage evolution driven by the foundation hydrology
-        # kernels. Replaces the deprecated Brooks-Corey
-        # ``kernels.run_water_balance``: drainage is now field-capacity-
-        # based (``D = k_drain * max(0, S - FC)``) rather than ``θ^β``,
-        # and infiltration is explicitly capped by remaining storage
-        # via :func:`foundation.hydrology.kernels.actual_infiltration`.
-        storage_cap = support["storage_capacity_mm"]
+        storage_cap = per_cell("storage_capacity_mm")
         wb_cfg = cfg.water_balance
-        infil_cap_daily = support["infiltration_capacity_mm_hr"] * 24.0
+        infil_cap_daily = infil_cap * 24.0
         field_capacity_mm = storage_cap * cfg.threshold.field_capacity_fraction
 
-        n = len(precip)
-        soil_moisture = np.zeros(n, dtype=np.float64)
-        theta = np.zeros(n, dtype=np.float64)
-        drainage = np.zeros(n, dtype=np.float64)
-        actual_et = np.zeros(n, dtype=np.float64)
+        soil_moisture = np.zeros(shape, dtype=np.float64)
+        theta = np.zeros(shape, dtype=np.float64)
+        drainage = np.zeros(shape, dtype=np.float64)
+        actual_et = np.zeros(shape, dtype=np.float64)
         s_prev = storage_cap * wb_cfg.initial_saturation_fraction
-        cap_arr = np.array([storage_cap], dtype=np.float64)
-        fc_arr = np.array([field_capacity_mm], dtype=np.float64)
-        for t in range(n):
-            s_prev_arr = np.array([s_prev], dtype=np.float64)
-            sat_prev = _hydro_kernels.soil_saturation(s_prev_arr, cap_arr)[0]
+
+        for t in range(n_days):
+            sat_prev = _hydro_kernels.soil_saturation(s_prev, storage_cap)
             # ET reduced by current saturation (water-stress).
-            et_a = _hydro_kernels.actual_evapotranspiration(
-                np.array([et[t]]), np.array([sat_prev]),
-            )[0]
+            et_a = _hydro_kernels.actual_evapotranspiration(et[:, t], sat_prev)
             # P_eff has already accounted for the runoff coefficient.
             infil = _hydro_kernels.actual_infiltration(
-                p_eff_mm=np.array([p_eff[t]]),
-                i_cap_mm=np.array([infil_cap_daily]),
-                capacity_remaining_mm=np.array([storage_cap - s_prev]),
-            )[0]
+                p_eff_mm=p_eff[:, t],
+                i_cap_mm=infil_cap_daily,
+                capacity_remaining_mm=storage_cap - s_prev,
+            )
             d_t = _hydro_kernels.drainage_above_field_capacity(
-                s_prev_arr,
-                field_capacity_mm=fc_arr,
+                s_prev,
+                field_capacity_mm=field_capacity_mm,
                 k_drain=wb_cfg.k_drain,
-            )[0]
+            )
             # Single-cell mode: no neighbors, so lateral_net_flow = 0.
             s_new = _hydro_kernels.update_soil_storage(
-                s_prev_arr,
-                infiltration_mm=np.array([infil]),
-                eta_mm=np.array([et_a]),
-                drain_mm=np.array([d_t]),
-                lateral_net_mm=np.array([0.0]),
-                capacity_mm=cap_arr,
-            )[0]
-            soil_moisture[t] = s_new
-            theta[t] = _hydro_kernels.soil_saturation(
-                np.array([s_new]), cap_arr,
-            )[0]
-            drainage[t] = d_t
-            actual_et[t] = et_a
+                s_prev,
+                infiltration_mm=infil,
+                eta_mm=et_a,
+                drain_mm=d_t,
+                lateral_net_mm=np.zeros(n_cells, dtype=np.float64),
+                capacity_mm=storage_cap,
+            )
+            soil_moisture[:, t] = s_new
+            theta[:, t] = _hydro_kernels.soil_saturation(s_new, storage_cap)
+            drainage[:, t] = d_t
+            actual_et[:, t] = et_a
             s_prev = s_new
 
         # --- Section 6: Lateral redistribution ---
-        # The cell-by-cell pipeline has no neighbor topology, so the
-        # foundation ``lateral_net_flow`` would be 0 (see the
-        # update_soil_storage call above). The legacy capacity-aware
-        # adjustment is kept as a thin post-balance modifier that the
-        # asset-support layer can interpret.
-        lat_factor = support["lateral_redistribution_factor"]
+        lat_factor = per_cell("lateral_redistribution_factor")
         theta_adj = kernels.lateral_moisture_adjustment(
-            theta, lat_factor, weight=cfg.lateral.weight,
+            theta, lat_factor[:, None], weight=cfg.lateral.weight,
         )
 
         # --- Section 7: Temporal operators (7-day window) ---
@@ -278,7 +284,9 @@ class SoilHazardPipeline:
         cum_surplus_fc = kernels.cumulative_surplus(
             theta_adj, cfg.threshold.field_capacity_fraction,
         )
-        wet_days_7 = kernels.precipitation_persistence(precip, threshold_mm=1.0, window=w7)
+        wet_days_7 = kernels.precipitation_persistence(
+            precip, threshold_mm=1.0, window=w7,
+        )
 
         # --- Section 8: Threshold exceedance ---
         exceeds_fc = kernels.threshold_exceedance(
@@ -289,72 +297,73 @@ class SoilHazardPipeline:
         )
         exc_count_7 = kernels.rolling_exceedance_count(exceeds_fc, w7)
 
-        # --- Section 9: Climatology ---
-        months = dates.dt.month.values.astype(np.int32)
-        clim_mean = kernels.monthly_climatology(theta_adj, months)
-        clim_std = kernels.monthly_climatology_std(theta_adj, months)
-        pct_rank = kernels.empirical_percentile_rank(theta_adj)
+        # --- Section 9/10: Climatology + anomaly ---
+        # Every cell in a panel shares one date axis, so the month vector
+        # is shared too.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        clim_mean = kernels.monthly_climatology_panel(theta_adj, months)
+        clim_std = kernels.monthly_climatology_std_panel(theta_adj, months)
+        pct_rank = kernels.empirical_percentile_rank_panel(theta_adj)
+        anom = kernels.anomaly_panel(theta_adj, months, clim_mean)
+        anom_norm = kernels.normalized_anomaly_panel(anom, months, clim_std)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
 
-        # --- Section 10: Anomaly ---
-        anom = kernels.anomaly(theta_adj, months, clim_mean)
-        anom_norm = kernels.normalized_anomaly(anom, months, clim_std)
+        flat = panel.flatten
 
-        # Climatology mean per timestep (for output)
-        clim_mean_ts = np.array([clim_mean.get(m, 0.0) for m in months])
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
 
-        # --- Build output DataFrame ---
-        date_strs = dates.dt.strftime("%Y-%m-%d")
-
-        out = pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": date_strs,
-            "timestamp": dates,
+        return pd.DataFrame({
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
             # Meteorological inputs
-            "precipitation_mm": np.round(precip, 2),
-            "temperature_mean_c": np.round(t_mean_clean, 2),
-            "et_mm": np.round(et, 3),
+            "precipitation_mm": np.round(flat(precip), 2),
+            "temperature_mean_c": np.round(flat(t_mean_clean), 2),
+            "et_mm": np.round(flat(et), 3),
             # Effective precip
-            "effective_precipitation_mm": np.round(p_eff, 3),
+            "effective_precipitation_mm": np.round(flat(p_eff), 3),
             # Water balance
-            "soil_moisture_mm": np.round(soil_moisture, 2),
-            "saturation_ratio": np.round(theta, 4),
-            "drainage_mm": np.round(drainage, 3),
+            "soil_moisture_mm": np.round(flat(soil_moisture), 2),
+            "saturation_ratio": np.round(flat(theta), 4),
+            "drainage_mm": np.round(flat(drainage), 3),
             # Lateral
-            "saturation_ratio_adjusted": np.round(theta_adj, 4),
-            "lateral_redistribution_factor": float(lat_factor),
+            "saturation_ratio_adjusted": np.round(flat(theta_adj), 4),
+            "lateral_redistribution_factor": flat(lat_factor),
             # Support factors
-            "runoff_coefficient": float(runoff_c),
-            "infiltration_capacity_mm_hr": float(infil_cap),
-            "drainage_factor": float(support["drainage_factor"]),
-            "storage_capacity_mm": float(storage_cap),
-            "surface_wetness_index": float(support["surface_wetness_index"]),
+            "runoff_coefficient": flat(runoff_c),
+            "infiltration_capacity_mm_hr": flat(infil_cap),
+            "drainage_factor": flat(per_cell("drainage_factor")),
+            "storage_capacity_mm": flat(storage_cap),
+            "surface_wetness_index": flat(per_cell("surface_wetness_index")),
             # Temporal
-            "saturation_rolling_mean_7d": np.round(sat_mean_7, 4),
-            "saturation_rolling_max_7d": np.round(sat_max_7, 4),
-            "saturation_rolling_std_7d": np.round(sat_std_7, 4),
+            "saturation_rolling_mean_7d": np.round(flat(sat_mean_7), 4),
+            "saturation_rolling_max_7d": np.round(flat(sat_max_7), 4),
+            "saturation_rolling_std_7d": np.round(flat(sat_std_7), 4),
             # Cumulative surplus
-            "cumulative_surplus_fc": np.round(cum_surplus_fc, 4),
+            "cumulative_surplus_fc": np.round(flat(cum_surplus_fc), 4),
             # Persistence
-            "wet_day_count_7d": np.round(wet_days_7, 1),
+            "wet_day_count_7d": np.round(flat(wet_days_7), 1),
             # Threshold exceedance
-            "exceeds_field_capacity": exceeds_fc,
-            "exceeds_saturation": exceeds_sat,
-            "exceedance_count_7d": np.round(exc_count_7, 1),
+            "exceeds_field_capacity": flat(exceeds_fc),
+            "exceeds_saturation": flat(exceeds_sat),
+            "exceedance_count_7d": np.round(flat(exc_count_7), 1),
             # Climatology + anomaly
-            "climatology_mean_theta": np.round(clim_mean_ts, 4),
-            "anomaly_theta": np.round(anom, 4),
-            "anomaly_normalized": np.round(anom_norm, 4),
-            "percentile_rank": np.round(pct_rank, 2),
+            "climatology_mean_theta": np.round(flat(clim_mean_ts), 4),
+            "anomaly_theta": np.round(flat(anom), 4),
+            "anomaly_normalized": np.round(flat(anom_norm), 4),
+            "percentile_rank": np.round(flat(pct_rank), 2),
             # Coverage
-            "coverage_flag": coverage,
+            "coverage_flag": flat(coverage).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
-
-        return out
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
         """Apply min-max normalization across all cells/times (Section 11).
