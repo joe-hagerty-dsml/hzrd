@@ -1,0 +1,164 @@
+frost_heave_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — read before interpreting the outputs as physical
+  # quantities. These are physically reasonable order-of-magnitude values
+  # for the northeastern United States, not site-calibrated constants.
+  #
+  #   - frost_depth.coefficient_m_per_sqrt_dd is a lumped Stefan /
+  #     modified-Berggren constant, NOT derived from measured soil thermal
+  #     properties. Treat frost_depth_m as a relative index until it is
+  #     checked against local frost-depth observations.
+  #   - segregation.* sets the ice-lensing rate window. The optimum and
+  #     width are literature-shaped, not fitted, so cumulative_heave_mm is
+  #     a relative magnitude rather than a predicted millimetre of heave.
+  #   - susceptibility silt/clay weights follow the Casagrande / Beskow
+  #     ordering but the exact values are a judgement call.
+  #   - silt_fraction / clay_fraction are expected from SSURGO. Where
+  #     state_runner proxies them, that proxy is the dominant uncertainty.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 55.0
+    precip_max_mm: 500.0
+    wind_max_mps: 60.0
+    radiation_max_wm2: 1400.0
+
+  # Soil-surface temperature — foundation.energy_balance.surface_temperature_proxy.
+  # Frost heave is driven by the surface, not the 2 m air temperature; snow,
+  # wind and radiation can separate them by several degrees, which is enough
+  # to decide whether the front advances at all.
+  surface_temperature:
+    b1_radiation: 2.0
+    b2_solar: 1.5
+    b3_wind: 1.0
+    b4_wetness: 0.8
+    b5_land_cover: 0.5
+    wind_scale_mps: 10.0
+    default_land_cover_modifier: 0.0
+    default_albedo: 0.25
+    absorbed_fraction: 0.7
+    longwave_temperature_coef: 0.5
+    longwave_humidity_coef: 0.2
+    radiation_reference_wm2: 300.0
+
+  # Snowpack insulation — foundation.phase splits the precipitation; the pack
+  # then damps frost penetration. A persistent pack can keep the ground from
+  # freezing through a cold winter, so omitting this would put the deepest
+  # modelled frost exactly where snow is deepest.
+  snow:
+    phase_temp_c: 1.0
+    phase_slope: 0.6
+    snow_water_ratio: 10.0
+    melt_rate_mm_per_dd: 3.0
+    insulation_depth_mm: 200.0
+    max_damping: 0.85
+
+  degree_day:
+    freeze_reference_c: 0.0
+    thaw_reference_c: 0.0
+    # Trailing window rather than an open-ended seasonal accumulation, so
+    # the index relaxes through a thaw instead of ratcheting.
+    freezing_index_window_days: 60
+
+  frost_depth:
+    coefficient_m_per_sqrt_dd: 0.045
+    max_depth_m: 3.0
+    advance_fraction: 0.25
+    # Retreat is what makes this a seasonal cycle rather than a ratchet.
+    thaw_retreat_m_per_dd: 0.02
+    base_temperature_c: 4.0
+    min_gradient_depth_m: 0.1
+    gradient_reference_c_per_m: 20.0
+
+  # Local soil-water balance — used only where no upstream
+  # foundation.hydrology output is supplied. Drains above field capacity and
+  # loses water to ET, both via foundation kernels, so it recovers during dry
+  # spells instead of filling monotonically.
+  soil_water:
+    field_capacity_fraction: 0.65
+    initial_saturation_fraction: 0.5
+    k_drain: 0.15
+    infiltration_capacity_mm_day: 40.0
+    default_awc_mm: 150.0
+    default_ra_mj_m2_day: 20.0
+    groundwater_alpha: 0.1
+    twi_epsilon: 0.01
+
+  # foundation.soil_state.frost_susceptibility — silt dominates ice lensing
+  # (fine pores for cryosuction AND enough permeability to feed the lens);
+  # clay has the suction but not the permeability.
+  susceptibility:
+    silt_weight: 0.85
+    clay_weight: 0.30
+    default_silt_fraction: 0.35
+    default_clay_fraction: 0.20
+    frozen_temp_slope: 1.5
+
+  water_supply:
+    capillary_rise_m: 1.5
+    saturation_weight: 0.6
+    groundwater_weight: 0.5
+
+  # Segregation potential (Konrad & Morgenstern). optimal_rate_mm_day is the
+  # frost-penetration rate at which lensing is most effective: faster and
+  # pore water freezes in place before cryosuction can feed the lens, slower
+  # and too little new soil freezes to matter. This is why the model's worst
+  # day is not its coldest, and it is the parameter most worth calibrating
+  # against local heave observations.
+  segregation:
+    optimal_rate_mm_day: 8.0
+    rate_sigma_mm_day: 6.0
+    heave_scale_mm_per_day: 6.0
+    max_cumulative_heave_mm: 150.0
+    # Lenses melt out over days-to-weeks. Too fast here and the ice is gone
+    # before thaw_support rises, so the spring thaw-weakening window never
+    # opens.
+    heave_relaxation_mm_per_dd: 0.15
+    ice_richness_reference_mm: 25.0
+
+  # Spring thaw weakening — ice richness gates this multiplicatively, so a
+  # warm wet day with no segregated ice scores near zero. Generally the more
+  # damaging half of the frost cycle.
+  thaw_weakening:
+    temp_scale_c: 8.0
+    rad_weight: 0.3
+    warming_weight: 0.2
+    ice_exponent: 1.0
+    w_saturation: 0.6
+    w_drainage: 0.4
+    default_drainage_limitation: 0.4
+
+  cycling:
+    transition_sigma_c: 2.0
+    cycle_threshold: 0.25
+    cycle_window_days: 30
+    amplitude_window_days: 30
+
+  favorability:
+    gradient_weight: 0.4
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    c1_heave: 0.28
+    c2_favorability: 0.18
+    c3_thaw_weakening: 0.24
+    c4_cycles: 0.12
+    c5_chronic: 0.10
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.42
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only — affects run time and peak memory, never results.
+  execution:
+    max_cells_per_panel: 1024

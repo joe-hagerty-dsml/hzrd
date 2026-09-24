@@ -28,6 +28,7 @@ import pytest
 
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
@@ -119,6 +120,21 @@ def _soil_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _frost_heave_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the soil/terrain support frost heave reads."""
+    support = _grid(n_cells)
+    support["silt_fraction"] = np.linspace(0.05, 0.75, n_cells)
+    support["clay_fraction"] = np.linspace(0.05, 0.40, n_cells)
+    support["awc_mm"] = np.linspace(80.0, 220.0, n_cells)
+    support["slope_deg"] = np.linspace(0.5, 18.0, n_cells)
+    support["flow_accumulation"] = np.linspace(200.0, 5.0, n_cells)
+    support["z0_m"] = 0.1
+    support["land_cover_modifier"] = 0.0
+    support["drainage_limitation"] = np.linspace(0.8, 0.1, n_cells)
+    support["ra_mj_m2_day"] = 20.0
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -198,6 +214,10 @@ CASES = [
         support=_corrosion_support, runner=_run_corrosion,
     ),
     HazardCase("wind", WindHazardPipeline, ("hazard_index",), support=_wind_support),
+    HazardCase(
+        "frost_heave", FrostHeaveHazardPipeline, ("frost_heave_hazard_index",),
+        support=_frost_heave_support,
+    ),
 ]
 IDS = [c.name for c in CASES]
 

@@ -379,10 +379,63 @@ def _flood() -> AnalyticalModel:
     )
 
 
+def _frost_heave() -> AnalyticalModel:
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    silt = sp.Symbol("f_{silt}", nonnegative=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    # Frost susceptibility, verbatim from foundation.soil_state.
+    FS = sp.Rational(85, 100) * silt + sp.Rational(30, 100) * clay
+    # Water availability: saturating in precipitation against storage, so
+    # a wetter day helps with diminishing returns rather than linearly.
+    W = P / (P + AWC / 10)
+    # Freezing intensity in degree-days/day; positive means freezing.
+    D = -(Tmin + Tmax) / 2
+    # The segregation-potential rate window: lensing peaks at a MODERATE
+    # freezing intensity. This Gaussian is what makes dH/dT change sign -
+    # colder helps up to the optimum and hurts past it - which no other
+    # hazard in the roster does, and which the numeric pipeline reproduces.
+    # Deliberately not equal to the manifest baseline D: sitting exactly
+    # on the optimum would make dH/dT identically zero and the temperature
+    # elasticities degenerate. The baseline sits just past it, on the
+    # too-cold side.
+    d_opt = sp.Rational(3, 1)
+    sigma = sp.Rational(3, 1)
+    rate_term = sp.exp(-((D - d_opt) ** 2) / (2 * sigma ** 2))
+
+    beta = sp.Rational(1, 2)
+    H = beta * FS * W * rate_term
+    return AnalyticalModel(
+        hazard_key="frost_heave",
+        formula=H,
+        symbols={
+            "temperature_min_c": Tmin,
+            "temperature_max_c": Tmax,
+            "precipitation_mm": P,
+            "silt_fraction": silt,
+            "clay_fraction": clay,
+            "awc_mm": AWC,
+        },
+        description=(
+            "Ice-lens growth as susceptibility x water supply x a rate "
+            "window. beta*FS*W*exp(-(D-d_opt)^2/(2*sigma^2)), where "
+            "FS = 0.85*silt+0.30*clay is the foundation frost "
+            "susceptibility, W = P/(P+AWC/10) is saturating water "
+            "availability, and D = -(T_min+T_max)/2 is freezing "
+            "intensity. The Gaussian is the Konrad-Morgenstern "
+            "segregation potential: heave peaks at a moderate freezing "
+            "rate, so dH/dT_min changes sign at D = d_opt."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
-        _flood(),
+        _flood(), _frost_heave(),
     )
 }
 

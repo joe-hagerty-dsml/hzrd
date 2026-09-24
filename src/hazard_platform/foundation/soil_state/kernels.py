@@ -138,10 +138,13 @@ def moisture_cycle_amplitude(saturation: np.ndarray, *, window: int) -> np.ndarr
         raise ValueError("window must be >= 2")
     arr = np.asarray(saturation, dtype=np.float64)
     out = np.full(arr.shape, np.nan, dtype=np.float64)
-    if arr.size < window:
+    # Window over the time (last) axis, and short-circuit on that axis
+    # rather than on total size: a (n_cells, n_steps) panel can hold more
+    # elements than the window while each series is still too short.
+    if arr.shape[-1] < window:
         return out
-    view = np.lib.stride_tricks.sliding_window_view(arr, window)
-    out[window - 1:] = np.nanmax(view, axis=-1) - np.nanmin(view, axis=-1)
+    view = np.lib.stride_tricks.sliding_window_view(arr, window, axis=-1)
+    out[..., window - 1:] = np.nanmax(view, axis=-1) - np.nanmin(view, axis=-1)
     return out
 
 

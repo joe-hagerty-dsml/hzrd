@@ -260,9 +260,41 @@ FLOOD = HazardParameterManifest(
 )
 
 
+FROST_HEAVE = HazardParameterManifest(
+    hazard_key="frost_heave",
+    output_col="frost_heave_hazard_index",
+    # Baselines anchored on a cold, wet late-winter day on a silty soil:
+    # the regime where the model is actually active. A summer baseline
+    # drives the frozen-state gate to zero and makes every elasticity
+    # degenerate, and a bone-dry one starves the freezing front no matter
+    # how cold it gets.
+    parameters=(
+        _met("temperature_min_c", -8.0, -35.0, 10.0, "deg C",
+             "Daily min temp (drives freezing degree-days and the front)"),
+        _met("temperature_max_c", 0.0, -25.0, 20.0, "deg C",
+             "Daily max temp (thawing degree-days, front retreat, thaw support)"),
+        _met("precipitation_mm", 8.0, 0.0, 80.0, "mm/day",
+             "Daily precip (foundation.phase splits it; snow insulates, "
+             "rain feeds the water store)"),
+        _support("silt_fraction", 0.45, 0.0, 0.9, "fraction",
+                 "Silt content (foundation.soil_state.frost_susceptibility; "
+                 "the dominant ice-lensing term)"),
+        _support("clay_fraction", 0.20, 0.0, 0.6, "fraction",
+                 "Clay content (foundation.soil_state.frost_susceptibility)"),
+        _support("awc_mm", 150.0, 40.0, 250.0, "mm",
+                 "Available water capacity (foundation.hydrology.storage_capacity)"),
+        _support("drainage_limitation", 0.4, 0.0, 1.0, "index",
+                 "Drainage limitation from the soil-state engine "
+                 "(gates spring thaw weakening)"),
+        _support("slope_deg", 3.0, 0.0, 30.0, "deg",
+                 "Local slope (foundation.terrain TWI -> shallow groundwater)"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
-        SNOW_SHEDDING, LINE_SLAP, FLOOD,
+        SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE,
     )
 }
