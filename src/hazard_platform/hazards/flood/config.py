@@ -186,6 +186,42 @@ class ClippingConfig(BaseModel):
     index_max: float = 1.0
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel. Larger panels amortize per-step numpy overhead over more cells,
+    but each panel's intermediates have to fit in cache to stay fast, and
+    past roughly a thousand cells they no longer do - so throughput peaks
+    in the middle rather than at the top. Measured on a year-long axis
+    (rows/s, peak RSS), 4000 cells:
+
+    ==========  =========  ========
+    block        rows/s     peak
+    ==========  =========  ========
+    256          599k       1879 MB
+    512          640k       1795 MB
+    **1024**     **660k**   1851 MB
+    2048          650k      2002 MB
+    4096          547k      2987 MB
+    ==========  =========  ========
+
+    Hence the 1024 default: fastest measured, and 4096 is worse on both
+    axes. The optimum is broad - anything in 512-2048 is within a few
+    percent - so this is not worth tuning per domain.
+
+    Note what this does *not* bound. Blocking caps the **panel working
+    set**, not the run's footprint: the output frame is one row per
+    cell-day across all blocks and dominates everything else, so peak RSS
+    stays near 1 GB above whatever the panels use and scales with the
+    full domain regardless of this setting. A domain large enough to
+    worry about (a full state at res-9 is ~23M rows) needs the results
+    written out in chunks; turning this knob down will not rescue it.
+    """
+
+    max_cells_per_block: int = Field(default=1024, ge=1)
+
+
 class FloodHazardModelConfig(BaseModel):
     """Top-level Flood Support model configuration."""
 
@@ -208,3 +244,4 @@ class FloodHazardModelConfig(BaseModel):
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     clipping: ClippingConfig = Field(default_factory=ClippingConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

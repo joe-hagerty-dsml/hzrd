@@ -366,3 +366,243 @@ class TestSusceptibilityKernel:
         assert ((out >= 0.0) & (out <= 1.0)).all()
         # Monotonic across the jointly-worsening gradient.
         assert (np.diff(out) > 0).all()
+
+
+# ---------------------------------------------------------------------------
+# Panel execution model
+# ---------------------------------------------------------------------------
+#
+# Cells are processed in panels of shape (n_cells, n_days). Panels are a
+# batching strategy only: `execution.max_cells_per_block` and the way
+# ragged date coverage splits cells across panels must never change a
+# result. These tests pin that, and pin which columns are cell-local (all
+# of them but `flood_hazard_index`, which is min-max normalized across
+# the whole domain by design).
+
+# Set by the run itself, expected to differ between any two runs.
+_RUN_METADATA_COLUMNS = (
+    "run_id",
+    "processing_timestamp",
+    "forecast_issue_time",
+    "forecast_valid_time",
+    "forecast_horizon_hours",
+)
+
+# Normalized against the whole result frame, so it is a function of the
+# cell set, not of one cell's forcing. See _apply_global_normalization.
+_DOMAIN_NORMALIZED_COLUMNS = ("flood_hazard_index",)
+
+_KEY = ["h3_index_res9", "date"]
+
+
+def _panel_cell(i: int) -> str:
+    return f"8928308{i:04d}ffff"
+
+
+def _multi_cell_inputs(
+    n_cells: int = 6,
+    n_days: int = 120,
+    *,
+    ragged: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Varied per-cell forcing and support, seeded for reproducibility.
+
+    With ``ragged=True`` the cells get three different record lengths, so
+    they cannot all share one date axis.
+    """
+    rng = np.random.default_rng(2024)
+    all_dates = pd.date_range("2024-01-01", periods=n_days, freq="D")
+    met_parts, support_rows = [], []
+    for i in range(n_cells):
+        dates = all_dates[: n_days - 19 * (i % 3)] if ragged else all_dates
+        k = len(dates)
+        # A seasonal cycle crossing 0 C, so snow accumulation, melt and
+        # rain-on-snow all occur somewhere in the record.
+        t_mean = 6.0 - 11.0 * np.cos(2 * np.pi * np.arange(k) / 365.25)
+        t_mean += rng.normal(0.0, 3.0, k)
+        met_parts.append(pd.DataFrame({
+            "h3_index_res9": _panel_cell(i),
+            "date": dates,
+            "temperature_min_c": t_mean - 5.0,
+            "temperature_max_c": t_mean + 5.0,
+            # Intermittent gamma storms: wet bursts separated by dry
+            # spells, which exercises both the wetting and the drainage/ET
+            # recovery branch of the local soil store.
+            "precipitation_mm": rng.gamma(0.5, 9.0, k) * (rng.random(k) < 0.4),
+            "relative_humidity_pct": np.clip(rng.normal(78.0, 10.0, k), 20.0, 100.0),
+        }))
+        support_rows.append({
+            "h3_index_res9": _panel_cell(i),
+            "grid_cell_id": f"cell-{i}",
+            "h3_res7": "res7",
+            "h3_res8": "res8",
+            "centroid_lat": 41.5 + 0.01 * i,
+            "centroid_lon": -71.5 + 0.01 * i,
+            "slope_deg": float(rng.uniform(0.2, 28.0)),
+            "elevation_m": float(rng.uniform(2.0, 300.0)),
+            "reference_elevation_m": 50.0,
+            "flow_accumulation": float(rng.uniform(1.0, 500.0)),
+            "hsg": "ABCD"[i % 4],
+            "awc_mm": float(rng.uniform(60.0, 220.0)),
+        })
+    return (
+        pd.concat(met_parts, ignore_index=True),
+        pd.DataFrame(support_rows),
+    )
+
+
+def _run(met, support, block_size=None, **kwargs) -> pd.DataFrame:
+    config = FloodHazardModelConfig()
+    if block_size is not None:
+        config.execution.max_cells_per_block = block_size
+    gold = FloodHazardPipeline(config).run(met, support, **kwargs)
+    return gold.sort_values(_KEY).reset_index(drop=True)
+
+
+def _assert_frames_match(
+    left: pd.DataFrame,
+    right: pd.DataFrame,
+    *,
+    skip: tuple[str, ...] = _RUN_METADATA_COLUMNS,
+) -> None:
+    """Assert every column matches, ignoring ``skip``."""
+    assert list(left.columns) == list(right.columns)
+    assert len(left) == len(right)
+    for column in left.columns:
+        if column in skip:
+            continue
+        a, b = left[column], right[column]
+        if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
+            np.testing.assert_allclose(
+                a.to_numpy(np.float64), b.to_numpy(np.float64),
+                rtol=1e-9, atol=1e-12, equal_nan=True,
+                err_msg=f"column {column!r} differs",
+            )
+        else:
+            assert (a.astype(str) == b.astype(str)).all(), f"column {column!r} differs"
+
+
+@pytest.mark.unit
+class TestPanelBatchingIsResultNeutral:
+    @pytest.mark.parametrize("block_size", [1, 2, 3, 5, 6, 7, 50, 4096])
+    def test_block_size_never_changes_results(self, block_size: int) -> None:
+        """Every column, including the domain-normalized index."""
+        met, support = _multi_cell_inputs()
+        _assert_frames_match(_run(met, support, block_size), _run(met, support))
+
+    @pytest.mark.parametrize("block_size", [1, 2, 4, 4096])
+    def test_block_size_neutral_with_ragged_date_axes(
+        self, block_size: int,
+    ) -> None:
+        """Ragged coverage already splits panels; capping must still not matter."""
+        met, support = _multi_cell_inputs(ragged=True)
+        _assert_frames_match(_run(met, support, block_size), _run(met, support))
+
+    def test_ragged_cells_keep_their_own_record_lengths(self) -> None:
+        met, support = _multi_cell_inputs(n_cells=6, n_days=120, ragged=True)
+        gold = _run(met, support)
+        per_cell = gold.groupby("h3_index_res9").size()
+        expected = met.groupby("h3_index_res9").size()
+        assert per_cell.to_dict() == expected.to_dict()
+        assert set(per_cell) == {120, 101, 82}
+
+    def test_zero_block_size_is_clamped_not_fatal(self) -> None:
+        """``max_cells_per_block`` is floored at 1 rather than dividing by zero."""
+        met, support = _multi_cell_inputs(n_cells=3, n_days=60)
+        config = FloodHazardModelConfig()
+        config.execution.max_cells_per_block = 1
+        reference = FloodHazardPipeline(config).run(met, support)
+        # Pydantic's ge=1 rejects 0 up front; the pipeline's own max(...,1)
+        # guard is what protects a config mutated after construction.
+        config.execution.max_cells_per_block = 0
+        got = FloodHazardPipeline(config).run(met, support)
+        assert len(got) == len(reference)
+
+
+@pytest.mark.unit
+class TestPanelCellIndependence:
+    def test_cell_physics_matches_running_that_cell_alone(self) -> None:
+        """A cell's physics must not depend on its panel neighbours.
+
+        This is the core guarantee of the panel rewrite: the snowpack,
+        runoff-balance and groundwater recursions advance every cell in
+        lockstep, so a bug that let one cell's state bleed into another
+        would show up here and nowhere else.
+        """
+        met, support = _multi_cell_inputs(n_cells=5, n_days=150)
+        panel = _run(met, support)
+        skip = _RUN_METADATA_COLUMNS + _DOMAIN_NORMALIZED_COLUMNS
+        for i in range(5):
+            cell = _panel_cell(i)
+            alone = _run(
+                met[met["h3_index_res9"] == cell],
+                support[support["h3_index_res9"] == cell],
+            )
+            _assert_frames_match(
+                panel[panel["h3_index_res9"] == cell].reset_index(drop=True),
+                alone,
+                skip=skip,
+            )
+
+    def test_only_the_hazard_index_depends_on_the_cell_set(self) -> None:
+        """Pins the exception above: exactly one column is domain-wide.
+
+        If a future change makes another column globally normalized, this
+        fails and the skip list has to be updated deliberately.
+        """
+        met, support = _multi_cell_inputs(n_cells=4, n_days=120)
+        cell = _panel_cell(0)
+        panel = _run(met, support)
+        alone = _run(
+            met[met["h3_index_res9"] == cell],
+            support[support["h3_index_res9"] == cell],
+        )
+        mine = panel[panel["h3_index_res9"] == cell].reset_index(drop=True)
+
+        differing = set()
+        for column in mine.columns:
+            if column in _RUN_METADATA_COLUMNS:
+                continue
+            a, b = mine[column], alone[column]
+            if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
+                if not np.allclose(
+                    a.to_numpy(np.float64), b.to_numpy(np.float64),
+                    rtol=1e-9, atol=1e-12, equal_nan=True,
+                ):
+                    differing.add(column)
+            elif (a.astype(str) != b.astype(str)).any():
+                differing.add(column)
+        assert differing == set(_DOMAIN_NORMALIZED_COLUMNS)
+
+    def test_cell_order_in_the_input_does_not_change_per_cell_results(self) -> None:
+        met, support = _multi_cell_inputs(n_cells=5, n_days=100)
+        reversed_cells = list(reversed(support["h3_index_res9"].tolist()))
+        order = {c: i for i, c in enumerate(reversed_cells)}
+        met_rev = (
+            met.assign(_o=met["h3_index_res9"].map(order))
+            .sort_values(["_o", "date"], kind="stable")
+            .drop(columns="_o")
+            .reset_index(drop=True)
+        )
+        support_rev = support.iloc[::-1].reset_index(drop=True)
+        _assert_frames_match(_run(met_rev, support_rev), _run(met, support))
+
+    def test_cells_without_support_are_dropped_not_misaligned(self) -> None:
+        """Dropping an unsupported cell must not shift another cell's support."""
+        met, support = _multi_cell_inputs(n_cells=4, n_days=90)
+        dropped = _panel_cell(1)
+        partial_support = support[support["h3_index_res9"] != dropped]
+        gold = _run(met, partial_support)
+        assert dropped not in set(gold["h3_index_res9"])
+        skip = _RUN_METADATA_COLUMNS + _DOMAIN_NORMALIZED_COLUMNS
+        for i in (0, 2, 3):
+            cell = _panel_cell(i)
+            alone = _run(
+                met[met["h3_index_res9"] == cell],
+                support[support["h3_index_res9"] == cell],
+            )
+            _assert_frames_match(
+                gold[gold["h3_index_res9"] == cell].reset_index(drop=True),
+                alone,
+                skip=skip,
+            )

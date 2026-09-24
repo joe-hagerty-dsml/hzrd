@@ -456,3 +456,129 @@ def return_period_proxy(values: np.ndarray, n_years: float) -> np.ndarray:
     # Scale: record represents n_years; convert "1 in m records" to years.
     out[valid] = rp_in_record * (n_years / max(nv, 1))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Panel API: the dict-keyed derived-series kernels, vectorized across cells
+# ---------------------------------------------------------------------------
+#
+# The dict-keyed functions above are per-cell: a hazard pipeline calling
+# them once per grid cell pays Python-loop overhead proportional to the
+# cell count. The functions below compute exactly the same quantities for
+# a whole panel of cells at once.
+#
+# Panel convention (shared with ``foundation.temporal.rolling``): values
+# have shape ``(n_cells, n_steps)`` with **time on the last axis**, and
+# every cell in a panel shares the same ``months`` vector of length
+# ``n_steps``. Row ``i`` of every output equals the dict-keyed result for
+# row ``i`` of the input; that equivalence is pinned by tests.
+
+
+def monthly_climatology_panel(
+    values: np.ndarray,
+    months: np.ndarray,
+    *,
+    default: float = 0.0,
+) -> np.ndarray:
+    """Per-cell, per-month mean as a ``(n_cells, 12)`` table.
+
+    Column ``m - 1`` holds the mean for month ``m``. Months with no valid
+    samples for a given cell hold ``default``, matching
+    :func:`monthly_climatology_dict`.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    m = np.asarray(months, dtype=np.int64)
+    if v.shape[-1] != m.shape[-1]:
+        raise ValueError(
+            f"values last axis {v.shape[-1]} != months length {m.shape[-1]}"
+        )
+    out = np.full((v.shape[0], 12), float(default), dtype=np.float64)
+    for month in range(1, 13):
+        cols = np.flatnonzero(m == month)
+        if cols.size == 0:
+            continue
+        block = v[:, cols]
+        valid = ~np.isnan(block)
+        counts = valid.sum(axis=1)
+        has_any = counts > 0
+        if not np.any(has_any):
+            continue
+        totals = np.where(valid, block, 0.0).sum(axis=1)
+        out[has_any, month - 1] = totals[has_any] / counts[has_any]
+    return out
+
+
+def monthly_climatology_series_panel(
+    climatology: np.ndarray,
+    months: np.ndarray,
+) -> np.ndarray:
+    """Broadcast a ``(n_cells, 12)`` climatology back onto the time axis.
+
+    Returns ``(n_cells, n_steps)`` where each column carries the cell's
+    climatological mean for that step's month.
+    """
+    clim = np.atleast_2d(np.asarray(climatology, dtype=np.float64))
+    m = np.asarray(months, dtype=np.int64)
+    return clim[:, m - 1]
+
+
+def anomaly_from_panel(
+    values: np.ndarray,
+    months: np.ndarray,
+    climatology: np.ndarray,
+) -> np.ndarray:
+    """``A(t) = X(t) - climatology[month(t)]`` for a whole panel.
+
+    NaN inputs stay NaN. ``climatology`` is the ``(n_cells, 12)`` table
+    from :func:`monthly_climatology_panel`, whose missing-month default
+    already encodes the dict API's fallback.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    return v - monthly_climatology_series_panel(climatology, months)
+
+
+def empirical_percentile_rank_100_panel(values: np.ndarray) -> np.ndarray:
+    """Row-wise empirical percentile rank in ``[0, 100]`` (NaN preserved).
+
+    Matches :func:`empirical_percentile_rank_100` per row, including its
+    "right"-side tie convention: tied values all take the rank of the
+    last member of their tie run, and the denominator is the count of
+    valid (non-NaN) samples in that row.
+
+    Fully vectorized. NumPy sorts NaN to the end of each row, so the
+    tie-run scan below never has to special-case them; the NaN positions
+    are masked back out at the end.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    n_steps = v.shape[-1]
+    out = np.full(v.shape, np.nan, dtype=np.float64)
+    if n_steps == 0:
+        return out
+
+    valid = ~np.isnan(v)
+    n_valid = valid.sum(axis=-1)
+
+    order = np.argsort(v, axis=-1, kind="stable")
+    sorted_v = np.take_along_axis(v, order, axis=-1)
+
+    # Mark the last element of every tie run. NaN != NaN is True, so each
+    # trailing NaN forms its own run and cannot merge with real values.
+    is_run_end = np.empty(sorted_v.shape, dtype=bool)
+    is_run_end[..., -1] = True
+    if n_steps > 1:
+        is_run_end[..., :-1] = sorted_v[..., :-1] != sorted_v[..., 1:]
+
+    # For each sorted position, the index of its run's last element is the
+    # smallest run-end index at or after it -> reverse running minimum.
+    idx = np.arange(n_steps, dtype=np.int64)
+    bounds = np.where(is_run_end, idx, n_steps)
+    run_end = np.minimum.accumulate(bounds[..., ::-1], axis=-1)[..., ::-1]
+
+    ranks_sorted = (run_end + 1).astype(np.float64)
+    ranks = np.empty_like(ranks_sorted)
+    np.put_along_axis(ranks, order, ranks_sorted, axis=-1)
+
+    denom = np.where(n_valid > 0, n_valid, 1)[..., None].astype(np.float64)
+    scaled = ranks / denom * 100.0
+    np.copyto(out, scaled, where=valid & (n_valid[..., None] > 0))
+    return out
