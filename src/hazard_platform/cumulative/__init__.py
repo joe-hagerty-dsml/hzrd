@@ -52,6 +52,11 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     "snow_shedding": "miner",
     "line_slap":     "miner",
     "corrosion":     "corrosion",
+    # Frost heave IS cyclic fatigue: each freeze-thaw cycle lifts and drops
+    # the same foundation, and the damage is in the repetition rather than
+    # in any single cycle's magnitude. That is exactly Miner's rule, which
+    # is why this one gets it and the other slow-onset hazards do not.
+    "frost_heave":   "miner",
     # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
     # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
     # nor for flood, where damage is event-driven inundation rather than

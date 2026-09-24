@@ -38,7 +38,7 @@ flowchart TD
     DROUGHT[Dryness & Drought]
     SAT[Soil Saturation]
     FLOOD[Flood Support]
-    FROST[Frost Heave*]
+    FROST[Frost Heave]
     WDC[Wet-Dry Cycling*]
     SALT[Salt Spray*]
 
@@ -126,7 +126,7 @@ flowchart TD
 | Drought            | Hydrology, Energy, Soil, Climatology, Forecast    | —                        |
 | Soil Saturation    | Hydrology, Soil, Climatology, Forecast            | —                        |
 | Flood Support      | Hydrology, Terrain, Phase, Energy Balance          | —                        |
-| Frost Heave*       | Hydrology, Energy, Soil, Phase                    | —                        |
+| Frost Heave        | Hydrology, Energy, Soil, Phase, Terrain, Temporal | Freezing front, ice lensing, thaw weakening |
 | Wet-Dry Cycling*   | Moisture, Climatology                             | —                        |
 | Salt Spray*        | Terrain, Moisture                                 | Wind                     |
 

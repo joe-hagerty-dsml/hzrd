@@ -404,3 +404,74 @@ class TestLineSlapPipelineIntegration:
                      "line_slap_anomaly", "line_slap_percentile",
                      "source_forcing", "model_version", "run_id"):
             assert col in result.columns, f"missing {col}"
+
+
+class TestFrostHeavePipelineIntegration:
+    def test_end_to_end(self):
+        from hazard_platform.hazards.frost_heave.pipeline import (
+            FrostHeaveHazardPipeline,
+        )
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        # Cell 0 = silty, flat, poorly drained (the classic heave setting);
+        # cell 2 = sandy, steep, free-draining and effectively frost-immune.
+        support["silt_fraction"] = [0.75, 0.40, 0.05]
+        support["clay_fraction"] = [0.15, 0.20, 0.05]
+        support["awc_mm"] = [200.0, 150.0, 80.0]
+        support["slope_deg"] = [0.5, 5.0, 20.0]
+        support["flow_accumulation"] = [200.0, 40.0, 5.0]
+        support["z0_m"] = 0.1
+        support["land_cover_modifier"] = 0.0
+        support["drainage_limitation"] = [0.85, 0.4, 0.05]
+        support["ra_mj_m2_day"] = 20.0
+
+        result = FrostHeaveHazardPipeline().run(met, support)
+        assert len(result) == 360
+        for col in (
+            "surface_temperature_c", "snowpack_swe_mm", "snow_insulation_damping",
+            "freezing_degree_days", "air_freezing_index", "frost_depth_m",
+            "frost_penetration_rate_mm_day", "thermal_gradient_c_per_m",
+            "capillary_water_supply", "frost_susceptibility",
+            "segregation_potential", "heave_rate_mm_day", "cumulative_heave_mm",
+            "thaw_weakening_index", "freeze_thaw_cycles_30d",
+            "frost_heave_favorability", "chronic_frost_heave_functional",
+            "frost_heave_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["frost_heave_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # The silty, flat, poorly drained cell must out-heave the sandy
+        # ridge under identical forcing - that ordering is the whole point
+        # of the susceptibility term.
+        by_cell = result.groupby("h3_index_res9")["frost_susceptibility"].mean()
+        assert by_cell["cell_0"] > by_cell["cell_1"] > by_cell["cell_2"]
+        heave_by_cell = result.groupby("h3_index_res9")["cumulative_heave_mm"].max()
+        assert heave_by_cell["cell_0"] > heave_by_cell["cell_2"]
+
+    def test_winter_forcing_drives_a_frost_front_and_heave(self):
+        """Jan-Apr forcing exercises freeze, lensing and the spring thaw."""
+        from hazard_platform.hazards.frost_heave.pipeline import (
+            FrostHeaveHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        support["silt_fraction"] = 0.6
+        support["clay_fraction"] = 0.2
+        support["awc_mm"] = 160.0
+        support["slope_deg"] = 2.0
+        support["flow_accumulation"] = 80.0
+        support["drainage_limitation"] = 0.6
+
+        result = FrostHeaveHazardPipeline().run(met, support)
+        # A front forms and then leaves again as the season turns.
+        assert result["freezing_degree_days"].sum() > 0.0
+        assert result["frost_depth_m"].max() > 0.0
+        assert result["cumulative_heave_mm"].max() > 0.0
+        # Heave never exceeds its configured cap.
+        assert result["cumulative_heave_mm"].max() <= 150.0
+        # Frost depth stays within the configured maximum.
+        assert result["frost_depth_m"].max() <= 3.0
