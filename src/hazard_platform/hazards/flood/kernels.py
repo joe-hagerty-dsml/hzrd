@@ -175,9 +175,18 @@ def snowpack_balance(
         max_melt_rate_mm_day: Melt depth (mm) at full support.
         initial_swe_mm: Pack at the start of the series.
 
+    Accepts a 1-D series or a ``(n_cells, n_days)`` panel with time on
+    the last axis; the recursion is over time only, so a panel advances
+    every cell's pack together in one pass per day.
+
+    Args (continued):
+        snowfall_swe_mm: ``(..., n_days)`` daily new snow water equivalent.
+        melt_support_series: ``(..., n_days)`` unit-interval melt support.
+
     Returns:
         ``(swe_start_of_day_mm, melt_mm)`` - the pack *before* the day's
-        snowfall is added, and the melt depth released that day.
+        snowfall is added, and the melt depth released that day, both
+        shaped like the input.
     """
     if max_melt_rate_mm_day < 0:
         raise ValueError("max_melt_rate_mm_day must be non-negative")
@@ -188,15 +197,15 @@ def snowpack_balance(
         np.nan_to_num(np.asarray(melt_support_series, dtype=np.float64), nan=0.0),
         0.0, 1.0,
     )
-    n = len(snow)
-    swe_start = np.zeros(n, dtype=np.float64)
-    melt = np.zeros(n, dtype=np.float64)
-    swe = max(float(initial_swe_mm), 0.0)
+    n = snow.shape[-1]
+    swe_start = np.zeros_like(snow)
+    melt = np.zeros_like(snow)
+    swe = np.full(snow.shape[:-1], max(float(initial_swe_mm), 0.0), dtype=np.float64)
     for i in range(n):
-        swe_start[i] = swe
-        available = swe + snow[i]
-        m = min(support[i] * max_melt_rate_mm_day, available)
-        melt[i] = m
+        swe_start[..., i] = swe
+        available = swe + snow[..., i]
+        m = np.minimum(support[..., i] * max_melt_rate_mm_day, available)
+        melt[..., i] = m
         swe = available - m
     return swe_start, melt
 
@@ -530,22 +539,26 @@ def groundwater_series(
     needs the trajectory, so this drives it day by day. Elementwise
     equivalence with the foundation kernel is pinned by the delegation
     tests.
+
+    Accepts a 1-D series or a ``(n_cells, n_days)`` panel with time on
+    the last axis. The recursion is over time only, so each day's step
+    advances every cell at once.
     """
     sat = np.nan_to_num(np.asarray(saturation, dtype=np.float64), nan=0.0)
     drain = np.nan_to_num(np.asarray(drainage_mm, dtype=np.float64), nan=0.0)
     twi_arr = np.nan_to_num(np.asarray(twi, dtype=np.float64), nan=0.0)
-    n = len(sat)
-    out = np.zeros(n, dtype=np.float64)
-    gw = np.array([float(initial)], dtype=np.float64)
+    n = sat.shape[-1]
+    out = np.zeros_like(sat)
+    gw = np.full(sat.shape[:-1], float(initial), dtype=np.float64)
     for i in range(n):
         gw = shallow_groundwater_proxy(
             gw,
-            saturation=sat[i:i + 1],
-            drainage_mm=drain[i:i + 1],
-            twi=twi_arr[i:i + 1],
+            saturation=sat[..., i],
+            drainage_mm=drain[..., i],
+            twi=twi_arr[..., i],
             alpha=alpha,
         )
-        out[i] = float(gw[0])
+        out[..., i] = gw
     return out
 
 
@@ -568,7 +581,7 @@ def rolling_water_input(
 
 def burst_intensity(
     windowed_totals: list[NDArray[np.float64]],
-    thresholds_mm: list[float],
+    thresholds_mm: list[float] | list[NDArray[np.float64]],
 ) -> NDArray[np.float64]:
     """``[0, 1]`` multi-duration storm-burst index.
 
@@ -579,9 +592,13 @@ def burst_intensity(
     duration governs - the standard depth-duration screening logic.
 
     Args:
-        windowed_totals: One rolling-sum series per duration.
+        windowed_totals: One rolling-sum series per duration. Each entry
+            is a 1-D series or a ``(n_cells, n_days)`` panel.
         thresholds_mm: Flood-relevant accumulation per duration; must be
-            the same length as ``windowed_totals``.
+            the same length as ``windowed_totals``. Each entry is either
+            a scalar depth or an array broadcastable against its series -
+            for a panel, pass shape ``(n_cells, 1)`` to give every cell
+            its own depth-duration-frequency threshold.
 
     Returns:
         Unit-interval index; 1.0 when any window reaches its threshold.
@@ -592,10 +609,10 @@ def burst_intensity(
         raise ValueError("at least one duration window is required")
     scaled = []
     for series, thresh in zip(windowed_totals, thresholds_mm, strict=True):
-        denom = max(float(thresh), 1e-6)
+        denom = np.maximum(np.asarray(thresh, dtype=np.float64), 1e-6)
         arr = np.nan_to_num(np.asarray(series, dtype=np.float64), nan=0.0)
         scaled.append(np.clip(arr / denom, 0.0, 1.0))
-    return np.max(np.vstack(scaled), axis=0)
+    return np.max(np.stack(scaled, axis=0), axis=0)
 
 
 def peak_water_input(
@@ -758,6 +775,39 @@ def empirical_percentile_rank(
 ) -> NDArray[np.float64]:
     """Wrapper around :func:`foundation.climatology.kernels.empirical_percentile_rank_100`."""
     return _climatology_kernels.empirical_percentile_rank_100(values)
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_series_panel`."""
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)
 
 
 # ===========================================================================
