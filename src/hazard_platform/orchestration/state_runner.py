@@ -48,6 +48,7 @@ from hazard_platform.foundation.resolution import build_resolution_crosswalk
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
@@ -276,12 +277,33 @@ def _mock_support_frames(
         10.0 + 40.0 * relief_rank / (1.0 + sup["slope_deg"].clip(lower=0.0))
     ).clip(1.0, 500.0)
 
+    # Frost heave support — soil texture drives ice lensing, terrain drives
+    # the water supply to the freezing front.
+    frost_sup = sup.copy()
+    # Silt is the dominant frost-susceptibility term (Casagrande): fine
+    # enough for cryosuction, permeable enough to actually feed a lens.
+    frost_sup["silt_fraction"] = (sup["silt_pct"] / 100.0).clip(0.0, 0.9)
+    frost_sup["clay_fraction"] = (sup["clay_pct"] / 100.0).clip(0.0, 0.6)
+    frost_sup["awc_mm"] = flood_sup["awc_mm"]
+    frost_sup["flow_accumulation"] = flood_sup["flow_accumulation"]
+    frost_sup["z0_m"] = wind["z0_m"]
+    frost_sup["land_cover_modifier"] = 0.0
+    # Drainage limitation stands in for the soil-state engine output until
+    # that table is wired: clayey, flat cells shed meltwater worst, which
+    # is what drives spring thaw weakening.
+    frost_sup["drainage_limitation"] = (
+        0.3 * (sup["clay_pct"] / 100.0).clip(0.0, 1.0)
+        + 0.7 * (1.0 - (sup["slope_deg"] / 15.0).clip(0.0, 1.0))
+    ).clip(0.0, 1.0)
+    frost_sup["ra_mj_m2_day"] = 20.0
+
     return {
         "wind": wind,
         "drought": drought,
         "soil": soil_sup,
         "corrosion": corrosion_sup,
         "flood": flood_sup,
+        "frost_heave": frost_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -310,6 +332,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("thermal", "thermal_hazard_index"),
     ("corrosion", "corrosion_hazard_index"),
     ("flood", "flood_hazard_index"),
+    ("frost_heave", "frost_heave_hazard_index"),
 ]
 
 
@@ -336,6 +359,10 @@ def _run_hazards(
     golds["corrosion"] = CorrosionHazardPipeline().run(met, chem, support["corrosion"])
     logger.info("hazard: flood")
     golds["flood"] = FloodHazardPipeline().run(met, support["flood"])
+    logger.info("hazard: frost_heave")
+    golds["frost_heave"] = FrostHeaveHazardPipeline().run(
+        met, support["frost_heave"],
+    )
     return golds
 
 

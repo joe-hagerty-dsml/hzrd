@@ -99,7 +99,9 @@ order.
 
 Only after Phase D passes:
 - Flood Support — **DONE** (`hazards/flood/`, `gold.grid_daily_flood`)
-- Frost Heave
+- Frost Heave — **DONE** (`hazards/frost_heave/`,
+  `gold.grid_daily_frost_heave`). Consumes energy_balance, soil_state,
+  hydrology, phase and terrain; built panelized from the start.
 - Wet-Dry Cycling
 - Salt Spray / Marine Aerosol
 - Wind-Induced Fatigue Support

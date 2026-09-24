@@ -26,7 +26,7 @@ computed **once**, in one place, and every hazard model consumes it.
 - **All 8 Level 2 foundation engines** producing canonical `foundation.*`
   tables (terrain, climatology, forecast, hydrology, energy balance,
   moisture, phase, soil state).
-- **10 Level 3 hazard models** consuming the foundation — no duplicated
+- **11 Level 3 hazard models** consuming the foundation — no duplicated
   physics, every model stamps a `confidence_score` from
   `foundation.uncertainty`.
 - **Visualization surface** (`hazard_platform.viz.interactive`) — Plotly
@@ -71,7 +71,7 @@ For depth, see the architecture docs:
 
 ---
 
-## The 10 hazard models
+## The 11 hazard models
 
 | # | Hazard | Pipeline | Output index | What it captures |
 |---|---|---|---|---|
@@ -85,6 +85,7 @@ For depth, see the architecture docs:
 | 8 | **Snow Shedding** | `SnowSheddingSupportPipeline` | `snow_shedding_support_index` | Temperature/radiation/wind trigger, load instability, retention loss |
 | 9 | **Line Slap** | `LineSlapSupportPipeline` | `line_slap_support_index` | Recent-release, asymmetric loading, dynamic excitation, rebound |
 | 10 | **Flood Support** | `FloodHazardPipeline` | `flood_hazard_index` | Rain + snowmelt water input, runoff generation, terrain routing, ponding |
+| 11 | **Frost Heave Support** | `FrostHeaveHazardPipeline` | `frost_heave_hazard_index` | Freezing front, ice lensing at moderate freezing rates, snow insulation, spring thaw weakening |
 
 Every hazard stamps `confidence_score` from the foundation uncertainty
 framework and carries the full canonical envelope (run id, model version,
@@ -112,7 +113,7 @@ pip install -e ".[dev]"
 Writes a small Wind + Drought demo (10 standalone Plotly HTML files +
 index) to `examples/demo_outputs/`. Open `index.html` in a browser.
 
-### Run **all 10 hazards** end-to-end and render the full viz suite
+### Run **all 11 hazards** end-to-end and render the full viz suite
 
 ```bash
 .venv/bin/python examples/generate_all_hazards.py --n-cells 60 --n-days 60
@@ -196,7 +197,7 @@ hzrd/
 │   │   ├── moisture/              # L2: TOW, wet-dry cycles, retention
 │   │   ├── phase/                 # L2: rain vs snow vs freezing rain
 │   │   └── soil_state/            # L2: drainage, restrictive layer, shrink-swell
-│   ├── hazards/                   # L3: 10 hazard models
+│   ├── hazards/                   # L3: 11 hazard models
 │   │   ├── wind/  drought/  ice/  snow/  soil/
 │   │   ├── thermal/  corrosion/
 │   │   ├── snow_shedding/  line_slap_support/
@@ -214,7 +215,7 @@ hzrd/
 ├── docs/architecture/             # spec, dependency DAG, table contracts, …
 ├── examples/
 │   ├── render_demo.py             # wind + drought demo
-│   ├── generate_all_hazards.py    # *** all 10 hazards + multi-hazard compare
+│   ├── generate_all_hazards.py    # *** all 11 hazards + multi-hazard compare
 │   ├── demo_outputs/              # generated HTML (open index.html)
 │   ├── notebooks/                 # exploratory + presentation notebooks
 │   ├── apps/reflex_starter/       # minimal Reflex web app

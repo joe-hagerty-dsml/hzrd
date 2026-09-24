@@ -288,12 +288,71 @@ def _flood_variants() -> list[StructuralVariant]:
     ]
 
 
+def _frost_heave_variants() -> list[StructuralVariant]:
+    """Three competing readings of how freezing rate controls heave.
+
+    This is the structural question that matters most for frost heave,
+    because the three disagree about *where* the worst day of a winter
+    is. The implemented form says heave peaks at a moderate freezing
+    rate; the naive form says colder is always worse; the threshold form
+    says nothing happens until it is cold enough and everything happens
+    after. They can rank the same winter in opposite orders, so the
+    spread between them is a real structural uncertainty rather than a
+    parameter quibble.
+    """
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    silt = sp.Symbol("f_{silt}", nonnegative=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    FS = sp.Rational(85, 100) * silt + sp.Rational(30, 100) * clay
+    W = P / (P + AWC / 10)
+    D = -(Tmin + Tmax) / 2
+    beta = sp.Rational(1, 2)
+
+    # Variant A: segregation potential (the implemented form) - lensing
+    # peaks at a moderate freezing rate.
+    rate_gauss = sp.exp(-((D - 3) ** 2) / 18)
+    # Variant B: monotone in coldness - the naive reading, where more
+    # freezing always means more heave.
+    rate_monotone = sp.Min(D / 10, 1)
+    # Variant C: hard threshold - no heave until a freezing intensity is
+    # reached, saturating immediately after.
+    rate_threshold = 1 / (1 + sp.exp(-2 * (D - 3)))
+
+    syms = {
+        "temperature_min_c": Tmin, "temperature_max_c": Tmax,
+        "precipitation_mm": P, "silt_fraction": silt,
+        "clay_fraction": clay, "awc_mm": AWC,
+    }
+    return [
+        StructuralVariant(
+            "Segregation potential",
+            "Original (Konrad-Morgenstern moderate-rate optimum)",
+            AnalyticalModel("frost_heave", beta * FS * W * rate_gauss, syms, ""),
+        ),
+        StructuralVariant(
+            "Monotone in coldness",
+            "Naive alternative: colder always heaves more",
+            AnalyticalModel("frost_heave", beta * FS * W * rate_monotone, syms, ""),
+        ),
+        StructuralVariant(
+            "Freezing threshold",
+            "Step alternative: nothing below a threshold, saturating above",
+            AnalyticalModel("frost_heave", beta * FS * W * rate_threshold, syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
     "wind": _wind_variants,
     "corrosion": _corrosion_variants,
     "flood": _flood_variants,
+    "frost_heave": _frost_heave_variants,
 }
 
 
