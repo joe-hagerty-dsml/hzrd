@@ -432,10 +432,67 @@ def _frost_heave() -> AnalyticalModel:
     )
 
 
+def _wet_dry() -> AnalyticalModel:
+    P = sp.Symbol("P", nonnegative=True)
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    # Shrink-swell susceptibility: the foundation.soil_state form, but with
+    # a SMOOTH POSITIVE PART. The manifest samples clay down to 0, which
+    # takes the raw (clay - threshold)/scale negative - and a negative base
+    # raised to the fractional exponent below is complex, which the
+    # ensemble would silently drop as non-finite (and which would give the
+    # linear variants negative hazard). This is the differentiable
+    # equivalent of the pipeline's clip to [0, 1].
+    excess = clay - sp.Rational(1, 5)
+    SS = (excess + sp.sqrt(excess ** 2 + sp.Rational(1, 1000))) / 2 / sp.Rational(3, 10)
+    # Evaporative demand, Hargreaves-shaped.
+    Tmean = (Tmin + Tmax) / 2
+    E = sp.sqrt(Tmax - Tmin) * (Tmean + sp.Rational(89, 5)) / 20
+    # Swing amplitude in [0, 1): the IMBALANCE between supply and demand,
+    # saturating against what the store can buffer. Squared rather than
+    # absolute so it stays differentiable and so either direction of
+    # imbalance drives a swing - a soil cycles hard whether the water or
+    # the demand dominates. AWC enters the reference, not the numerator: a
+    # deeper store absorbs the same imbalance into a smaller swing.
+    imbalance = (P - E) ** 2
+    buffer_ref = (sp.Rational(5, 1) + AWC / 50) ** 2
+    A = imbalance / (imbalance + buffer_ref)
+    # Amplitude-weighted damage. The exponent is the distinguishing
+    # feature: it makes H superlinear in the swing, so dH/dP and dH/dclay
+    # both grow with the swing rather than staying constant the way a
+    # cycle-count model's would.
+    m = sp.Rational(5, 2)
+    beta = sp.Rational(60, 1)
+    H = beta * (SS * A) ** m
+    return AnalyticalModel(
+        hazard_key="wet_dry",
+        formula=H,
+        symbols={
+            "precipitation_mm": P,
+            "temperature_min_c": Tmin,
+            "temperature_max_c": Tmax,
+            "clay_fraction": clay,
+            "awc_mm": AWC,
+        },
+        description=(
+            "Amplitude-weighted cyclic fatigue of soil moisture swings. "
+            "beta*(SS*A)^m, where SS = (clay-0.2)/0.3 is the foundation "
+            "shrink-swell susceptibility, A = (P-E)^2/(P+E+AWC/10)^2 is "
+            "the supply/demand imbalance the store must absorb, and "
+            "m = 2.5 makes damage superlinear in the swing. The exponent "
+            "is the point: at m = 1 this collapses to a weighted cycle "
+            "count, which ranks cells differently."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
-        _flood(), _frost_heave(),
+        _flood(), _frost_heave(), _wet_dry(),
     )
 }
 

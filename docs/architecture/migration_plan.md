@@ -102,7 +102,10 @@ Only after Phase D passes:
 - Frost Heave — **DONE** (`hazards/frost_heave/`,
   `gold.grid_daily_frost_heave`). Consumes energy_balance, soil_state,
   hydrology, phase and terrain; built panelized from the start.
-- Wet-Dry Cycling
+- Wet-Dry Cycling — **DONE** (`hazards/wet_dry/`,
+  `gold.grid_daily_wet_dry`). Amplitude-resolved cyclic fatigue;
+  distinct from Corrosion's binary surface counter and from
+  Drought's one-directional dryness. Built panelized from the start.
 - Salt Spray / Marine Aerosol
 - Wind-Induced Fatigue Support
 - Thermal Sag Support
