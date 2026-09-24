@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 11 hazard models.
+"""Generate interactive visualizations for all 12 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,10 +6,11 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 11 models:
+The 12 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
-    Snow Shedding, Line Slap, Flood Support, Frost Heave Support.
+    Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
+    Wet-Dry Cycling.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
@@ -45,6 +46,7 @@ from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 from hazard_platform.viz import interactive as viz
 
@@ -179,6 +181,20 @@ def _frost_heave_support(grid: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Clay gradient from non-expansive sand to a strongly swelling clay."""
+    s = grid.copy()
+    n = len(s)
+    # Sweeping clay across the grid puts the susceptibility threshold
+    # (~0.20) inside the domain, so the choropleth shows cells that cycle
+    # harmlessly next to cells that do not.
+    s["clay_fraction"] = np.linspace(0.05, 0.60, n)
+    s["awc_mm"] = np.linspace(90.0, 210.0, n)
+    s["canopy_fraction"] = np.linspace(0.0, 0.8, n)
+    s["ra_mj_m2_day"] = 22.0
+    return s
+
+
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
@@ -234,6 +250,11 @@ def run_flood(ctx: RunContext) -> pd.DataFrame:
 def run_frost_heave(ctx: RunContext) -> pd.DataFrame:
     """Frost Heave Support over the shared met frame."""
     return FrostHeaveHazardPipeline().run(ctx.met, _frost_heave_support(ctx.grid))
+
+
+def run_wet_dry(ctx: RunContext) -> pd.DataFrame:
+    """Wet-Dry Cycling over the shared met frame."""
+    return WetDryHazardPipeline().run(ctx.met, _wet_dry_support(ctx.grid))
 
 
 def run_ice(ctx: RunContext) -> pd.DataFrame:
@@ -322,6 +343,8 @@ HAZARDS: list[HazardSpec] = [
     HazardSpec("flood", "Flood Support", run_flood, "flood_hazard_index", "PuBu"),
     HazardSpec("frost_heave", "Frost Heave Support", run_frost_heave,
                "frost_heave_hazard_index", "Ice"),
+    HazardSpec("wet_dry", "Wet-Dry Cycling", run_wet_dry,
+               "wet_dry_hazard_index", "BrBG"),
 ]
 
 

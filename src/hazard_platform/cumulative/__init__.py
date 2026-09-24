@@ -57,6 +57,10 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     # in any single cycle's magnitude. That is exactly Miner's rule, which
     # is why this one gets it and the other slow-onset hazards do not.
     "frost_heave":   "miner",
+    # Wet-dry cycling is the platform's most literal fatigue problem:
+    # the model already accumulates amplitude-weighted damage per
+    # half-cycle internally, so Miner is the consistent choice here.
+    "wet_dry":       "miner",
     # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
     # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
     # nor for flood, where damage is event-driven inundation rather than

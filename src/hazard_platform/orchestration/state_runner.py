@@ -53,6 +53,7 @@ from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 from hazard_platform.orchestration.state_bbox import (
     StateBBox,
@@ -190,6 +191,27 @@ NLCD_Z0_M = {
     95: 0.03,   # emergent herbaceous wetlands
 }
 
+# Canopy-cover proxy per NLCD class, for foundation.moisture.surface_retention.
+# Forested classes hold surface moisture and damp the drying half of a cycle.
+NLCD_CANOPY_FRACTION: dict[int, float] = {
+    11: 0.0,   # open water
+    21: 0.10,  # developed, open space
+    22: 0.08,  # developed, low intensity
+    23: 0.05,  # developed, medium intensity
+    24: 0.02,  # developed, high intensity
+    31: 0.0,   # barren
+    41: 0.85,  # deciduous forest
+    42: 0.90,  # evergreen forest
+    43: 0.88,  # mixed forest
+    52: 0.40,  # shrub/scrub
+    71: 0.15,  # grassland
+    81: 0.10,  # pasture/hay
+    82: 0.08,  # cultivated crops
+    90: 0.75,  # woody wetlands
+    95: 0.25,  # emergent herbaceous wetlands
+}
+
+
 
 def _mock_support_frames(
     domain: DomainConfig, hex_grid: pd.DataFrame,
@@ -297,6 +319,18 @@ def _mock_support_frames(
     ).clip(0.0, 1.0)
     frost_sup["ra_mj_m2_day"] = 20.0
 
+    # Wet-dry cycling support — clay drives expansiveness, AWC buffers the
+    # swing, canopy moderates the surface drying half.
+    wet_dry_sup = sup.copy()
+    wet_dry_sup["clay_fraction"] = (sup["clay_pct"] / 100.0).clip(0.0, 0.7)
+    wet_dry_sup["awc_mm"] = flood_sup["awc_mm"]
+    # Canopy proxy from land cover until a real canopy layer is ingested;
+    # forested classes retain surface moisture and damp the drying half.
+    wet_dry_sup["canopy_fraction"] = (
+        wet_dry_sup["nlcd_class"].map(NLCD_CANOPY_FRACTION).fillna(0.2)
+    )
+    wet_dry_sup["ra_mj_m2_day"] = 22.0
+
     return {
         "wind": wind,
         "drought": drought,
@@ -304,6 +338,7 @@ def _mock_support_frames(
         "corrosion": corrosion_sup,
         "flood": flood_sup,
         "frost_heave": frost_sup,
+        "wet_dry": wet_dry_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -333,6 +368,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("corrosion", "corrosion_hazard_index"),
     ("flood", "flood_hazard_index"),
     ("frost_heave", "frost_heave_hazard_index"),
+    ("wet_dry", "wet_dry_hazard_index"),
 ]
 
 
@@ -363,6 +399,8 @@ def _run_hazards(
     golds["frost_heave"] = FrostHeaveHazardPipeline().run(
         met, support["frost_heave"],
     )
+    logger.info("hazard: wet_dry")
+    golds["wet_dry"] = WetDryHazardPipeline().run(met, support["wet_dry"])
     return golds
 
 

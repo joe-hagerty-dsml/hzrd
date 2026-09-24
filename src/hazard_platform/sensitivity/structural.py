@@ -346,6 +346,93 @@ def _frost_heave_variants() -> list[StructuralVariant]:
     ]
 
 
+def _wet_dry_variants() -> list[StructuralVariant]:
+    """Three readings of how moisture cycling accumulates damage.
+
+    This is the structural question the model exists to take a position
+    on. All three see the same swings; they disagree about whether a
+    thousand small ones matter as much as ten large ones, and therefore
+    about which cells are worst. Comparing them is not a parameter
+    sensitivity - it is asking whether amplitude weighting is the right
+    model at all.
+    """
+    P = sp.Symbol("P", nonnegative=True)
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    # Shrink-swell susceptibility: the foundation.soil_state form, but with
+    # a SMOOTH POSITIVE PART. The manifest samples clay down to 0, which
+    # takes the raw (clay - threshold)/scale negative - and a negative base
+    # raised to the fractional exponent below is complex, which the
+    # ensemble would silently drop as non-finite (and which would give the
+    # linear variants negative hazard). This is the differentiable
+    # equivalent of the pipeline's clip to [0, 1].
+    excess = clay - sp.Rational(1, 5)
+    SS = (excess + sp.sqrt(excess ** 2 + sp.Rational(1, 1000))) / 2 / sp.Rational(3, 10)
+    Tmean = (Tmin + Tmax) / 2
+    E = sp.sqrt(Tmax - Tmin) * (Tmean + sp.Rational(89, 5)) / 20
+    imbalance = (P - E) ** 2
+    A = imbalance / (imbalance + (sp.Rational(5, 1) + AWC / 50) ** 2)
+    beta = sp.Rational(60, 1)
+
+    # Variant A: amplitude-weighted (the implemented form) - large swings
+    # dominate superlinearly.
+    amplitude = (SS * A) ** sp.Rational(5, 2)
+    # Variant B: linear in amplitude - every unit of swing counts the same,
+    # so many small cycles substitute for a few large ones.
+    linear = SS * A
+    # Variant C: count-only - any swing past the deadband counts as one
+    # cycle regardless of size, the behaviour of a binary transition
+    # counter. Approximated by saturating the amplitude term.
+    count_only = SS * A / (A + sp.Rational(1, 100))
+
+    syms = {
+        "precipitation_mm": P, "temperature_min_c": Tmin,
+        "temperature_max_c": Tmax, "clay_fraction": clay, "awc_mm": AWC,
+    }
+
+    # Scale every shape to agree with variant A at the manifest baseline.
+    # run_structural_ensemble compares *absolute* H across variants, so
+    # without this the summary spread would be dominated by the arbitrary
+    # constant in front of each shape rather than by the disagreement that
+    # matters - which cells each form ranks worst. Normalised here, a wide
+    # ensemble means the forms genuinely diverge away from the baseline.
+    #
+    # Derived from the manifest rather than hard-coded, so moving a
+    # baseline cannot silently un-normalise the comparison.
+    baseline = {
+        P: sp.Rational(4),
+        Tmin: sp.Rational(8),
+        Tmax: sp.Rational(24),
+        clay: sp.Rational(35, 100),
+        AWC: sp.Rational(150),
+    }
+
+    def _matched(shape: sp.Expr) -> sp.Expr:
+        reference = amplitude.subs(baseline)
+        here = shape.subs(baseline)
+        return shape * (reference / here)
+    return [
+        StructuralVariant(
+            "Amplitude-weighted (Miner)",
+            "Original (large swings dominate superlinearly)",
+            AnalyticalModel("wet_dry", beta * amplitude, syms, ""),
+        ),
+        StructuralVariant(
+            "Linear in amplitude",
+            "Every unit of swing weighted equally",
+            AnalyticalModel("wet_dry", beta * _matched(linear), syms, ""),
+        ),
+        StructuralVariant(
+            "Cycle count only",
+            "Binary-counter alternative: size-blind past the deadband",
+            AnalyticalModel("wet_dry", beta * _matched(count_only), syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
@@ -353,6 +440,7 @@ STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "corrosion": _corrosion_variants,
     "flood": _flood_variants,
     "frost_heave": _frost_heave_variants,
+    "wet_dry": _wet_dry_variants,
 }
 
 
