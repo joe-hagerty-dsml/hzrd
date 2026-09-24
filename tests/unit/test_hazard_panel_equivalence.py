@@ -1,0 +1,285 @@
+"""Panel-execution contracts shared by every panelized hazard pipeline.
+
+These pipelines process cells as ``(n_cells, n_days)`` panels rather than
+one cell at a time. Panels are a batching strategy only, so three things
+must hold for every hazard, and they are asserted here once rather than
+restated per hazard:
+
+1. ``execution.max_cells_per_panel`` never changes a result.
+2. Ragged date coverage, which forces cells into separate panels, never
+   changes a result.
+3. A cell's physics never depends on its panel neighbours - running it
+   alone reproduces it exactly.
+
+The single documented exception is the hazard index, which is min-max
+normalized across the whole result frame by design and is therefore a
+function of the cell set. Each hazard declares that column below, and
+``test_only_declared_columns_depend_on_the_cell_set`` fails if the real
+set ever drifts from the declaration.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+
+# Set per run, expected to differ between any two runs.
+RUN_METADATA_COLUMNS = (
+    "run_id",
+    "processing_timestamp",
+    "forecast_issue_time",
+    "forecast_valid_time",
+    "forecast_horizon_hours",
+)
+
+KEY = ["h3_index_res9", "date"]
+
+
+def _cell(i: int) -> str:
+    return f"8928308{i:04d}ffff"
+
+
+def _met(n_cells: int, n_days: int, *, ragged: bool = False) -> pd.DataFrame:
+    """Seeded daily forcing carrying the column superset these hazards read.
+
+    The seasonal cycle crosses 0 C so the freezing, phase-partition and
+    melt branches all see signal, and precipitation is intermittent so
+    wet and dry spells both occur.
+    """
+    rng = np.random.default_rng(4242)
+    all_dates = pd.date_range("2024-01-01", periods=n_days, freq="D")
+    parts = []
+    for i in range(n_cells):
+        dates = all_dates[: n_days - 17 * (i % 3)] if ragged else all_dates
+        k = len(dates)
+        t_mean = 2.0 - 9.0 * np.cos(2 * np.pi * np.arange(k) / 365.25)
+        t_mean += rng.normal(0.0, 3.0, k)
+        diurnal = rng.uniform(4.0, 9.0, k)
+        parts.append(pd.DataFrame({
+            "h3_index_res9": _cell(i),
+            "date": dates,
+            "temperature_min_c": t_mean - diurnal / 2,
+            "temperature_max_c": t_mean + diurnal / 2,
+            "temperature_mean_c": t_mean,
+            "precipitation_mm": rng.gamma(0.5, 8.0, k) * (rng.random(k) < 0.4),
+            "relative_humidity_mean_pct": np.clip(
+                rng.normal(78.0, 10.0, k), 20.0, 100.0,
+            ),
+            "relative_humidity_max_pct": np.clip(
+                rng.normal(95.0, 4.0, k), 40.0, 100.0,
+            ),
+            "wind_speed_mps": np.maximum(rng.normal(6.0, 2.5, k), 0.5),
+            "radiation_wm2": np.maximum(rng.normal(120.0, 50.0, k), 20.0),
+            "vpd_kpa": np.maximum(rng.normal(0.5, 0.3, k), 0.0),
+        }))
+    return pd.concat(parts, ignore_index=True)
+
+
+def _grid(n_cells: int) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "h3_index_res9": _cell(i),
+        "grid_cell_id": f"cell-{i}",
+        "h3_res7": "res7",
+        "h3_res8": "res8",
+        "centroid_lat": 41.5 + 0.01 * i,
+        "centroid_lon": -71.5 + 0.01 * i,
+    } for i in range(n_cells)])
+
+
+@dataclass(frozen=True)
+class HazardCase:
+    """One panelized hazard and what its panel contract allows to vary."""
+
+    name: str
+    pipeline: type
+    domain_normalized: tuple[str, ...]
+    support: object = field(default=_grid)
+
+    def run(self, met, support, block_size=None):
+        config = self.pipeline().config.__class__()
+        if block_size is not None:
+            config.execution.max_cells_per_panel = block_size
+        gold = self.pipeline(config).run(met, support)
+        return gold.sort_values(KEY).reset_index(drop=True)
+
+
+CASES = [
+    HazardCase("thermal", ThermalHazardPipeline, ("thermal_hazard_index",)),
+    HazardCase("ice", IceHazardPipeline, ("ice_hazard_index",)),
+    HazardCase("snow", SnowHazardPipeline, ("snow_hazard_index",)),
+]
+IDS = [c.name for c in CASES]
+
+
+def _assert_matches(
+    left: pd.DataFrame,
+    right: pd.DataFrame,
+    *,
+    skip: tuple[str, ...] = RUN_METADATA_COLUMNS,
+) -> None:
+    """Assert every column matches bitwise, ignoring ``skip``."""
+    assert list(left.columns) == list(right.columns)
+    assert len(left) == len(right)
+    for column in left.columns:
+        if column in skip:
+            continue
+        a, b = left[column], right[column]
+        if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
+            av = a.to_numpy(np.float64)
+            bv = b.to_numpy(np.float64)
+            assert np.array_equal(np.isnan(av), np.isnan(bv)), (
+                f"column {column!r}: NaN mask differs"
+            )
+            np.testing.assert_array_equal(
+                av[~np.isnan(av)], bv[~np.isnan(bv)],
+                err_msg=f"column {column!r} differs",
+            )
+        else:
+            same = (a.astype(str) == b.astype(str)) | (a.isna() & b.isna())
+            assert same.all(), f"column {column!r} differs"
+
+
+def _differing_columns(left: pd.DataFrame, right: pd.DataFrame) -> set[str]:
+    out = set()
+    for column in left.columns:
+        if column in RUN_METADATA_COLUMNS:
+            continue
+        a, b = left[column], right[column]
+        if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
+            av, bv = a.to_numpy(np.float64), b.to_numpy(np.float64)
+            if not np.array_equal(np.isnan(av), np.isnan(bv)) or not np.array_equal(
+                av[~np.isnan(av)], bv[~np.isnan(bv)],
+            ):
+                out.add(column)
+        elif not ((a.astype(str) == b.astype(str)) | (a.isna() & b.isna())).all():
+            out.add(column)
+    return out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+class TestPanelBatchingIsResultNeutral:
+    @pytest.mark.parametrize("block_size", [1, 2, 3, 5, 6, 50, 4096])
+    def test_panel_size_never_changes_results(
+        self, case: HazardCase, block_size: int,
+    ) -> None:
+        """Every column, including the domain-normalized index."""
+        met, support = _met(6, 120), case.support(6)
+        _assert_matches(
+            case.run(met, support, block_size), case.run(met, support),
+        )
+
+    @pytest.mark.parametrize("block_size", [1, 2, 4, 4096])
+    def test_panel_size_neutral_with_ragged_date_axes(
+        self, case: HazardCase, block_size: int,
+    ) -> None:
+        """Ragged coverage already splits panels; capping must still not matter."""
+        met, support = _met(6, 120, ragged=True), case.support(6)
+        _assert_matches(
+            case.run(met, support, block_size), case.run(met, support),
+        )
+
+    def test_ragged_cells_keep_their_own_record_lengths(
+        self, case: HazardCase,
+    ) -> None:
+        met, support = _met(6, 120, ragged=True), case.support(6)
+        gold = case.run(met, support)
+        assert (
+            gold.groupby("h3_index_res9").size().to_dict()
+            == met.groupby("h3_index_res9").size().to_dict()
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+class TestPanelCellIndependence:
+    def test_cell_physics_matches_running_that_cell_alone(
+        self, case: HazardCase,
+    ) -> None:
+        """A cell's physics must not depend on its panel neighbours.
+
+        This is the core guarantee of the panel rewrite: every cell in a
+        panel advances through the same vectorized calls, so a bug that
+        let one cell's values bleed into another would show up here and
+        nowhere else.
+        """
+        n_cells = 5
+        met, support = _met(n_cells, 150), case.support(n_cells)
+        panel = case.run(met, support)
+        skip = RUN_METADATA_COLUMNS + case.domain_normalized
+        for i in range(n_cells):
+            cell = _cell(i)
+            alone = case.run(
+                met[met["h3_index_res9"] == cell],
+                support[support["h3_index_res9"] == cell],
+            )
+            _assert_matches(
+                panel[panel["h3_index_res9"] == cell].reset_index(drop=True),
+                alone,
+                skip=skip,
+            )
+
+    def test_only_declared_columns_depend_on_the_cell_set(
+        self, case: HazardCase,
+    ) -> None:
+        """Pins the domain-normalization exception.
+
+        If a future change makes another column globally normalized, this
+        fails and ``HazardCase.domain_normalized`` has to be updated
+        deliberately rather than silently widening.
+        """
+        met, support = _met(4, 120), case.support(4)
+        cell = _cell(0)
+        panel = case.run(met, support)
+        alone = case.run(
+            met[met["h3_index_res9"] == cell],
+            support[support["h3_index_res9"] == cell],
+        )
+        mine = panel[panel["h3_index_res9"] == cell].reset_index(drop=True)
+        assert _differing_columns(mine, alone) == set(case.domain_normalized)
+
+    def test_cell_order_in_the_input_does_not_change_results(
+        self, case: HazardCase,
+    ) -> None:
+        n_cells = 5
+        met, support = _met(n_cells, 100), case.support(n_cells)
+        order = {c: i for i, c in enumerate(reversed([_cell(i) for i in range(n_cells)]))}
+        met_rev = (
+            met.assign(_o=met["h3_index_res9"].map(order))
+            .sort_values(["_o", "date"], kind="stable")
+            .drop(columns="_o")
+            .reset_index(drop=True)
+        )
+        _assert_matches(
+            case.run(met_rev, support.iloc[::-1].reset_index(drop=True)),
+            case.run(met, support),
+        )
+
+    def test_cells_without_support_are_dropped_not_misaligned(
+        self, case: HazardCase,
+    ) -> None:
+        """Dropping an unsupported cell must not shift another cell's support."""
+        n_cells = 4
+        met, support = _met(n_cells, 90), case.support(n_cells)
+        dropped = _cell(1)
+        gold = case.run(met, support[support["h3_index_res9"] != dropped])
+        assert dropped not in set(gold["h3_index_res9"])
+        skip = RUN_METADATA_COLUMNS + case.domain_normalized
+        for i in (0, 2, 3):
+            cell = _cell(i)
+            alone = case.run(
+                met[met["h3_index_res9"] == cell],
+                support[support["h3_index_res9"] == cell],
+            )
+            _assert_matches(
+                gold[gold["h3_index_res9"] == cell].reset_index(drop=True),
+                alone,
+                skip=skip,
+            )
