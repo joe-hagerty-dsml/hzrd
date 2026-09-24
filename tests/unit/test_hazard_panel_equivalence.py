@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
@@ -93,6 +94,14 @@ def _grid(n_cells: int) -> pd.DataFrame:
     } for i in range(n_cells)])
 
 
+def _drought_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the soil/radiation support drought reads."""
+    support = _grid(n_cells)
+    support["clay_fraction"] = np.linspace(0.08, 0.45, n_cells)
+    support["ra_mj_m2_day"] = 25.0
+    return support
+
+
 @dataclass(frozen=True)
 class HazardCase:
     """One panelized hazard and what its panel contract allows to vary."""
@@ -114,6 +123,10 @@ CASES = [
     HazardCase("thermal", ThermalHazardPipeline, ("thermal_hazard_index",)),
     HazardCase("ice", IceHazardPipeline, ("ice_hazard_index",)),
     HazardCase("snow", SnowHazardPipeline, ("snow_hazard_index",)),
+    HazardCase(
+        "drought", DroughtHazardPipeline, ("drought_hazard_index",),
+        support=_drought_support,
+    ),
 ]
 IDS = [c.name for c in CASES]
 

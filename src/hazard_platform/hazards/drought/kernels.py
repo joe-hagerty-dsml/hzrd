@@ -427,3 +427,107 @@ def drought_hazard_index(
         + w[4] * safe(shrink_swell_exposure_n)
     )
     return sigmoid(scale * (z - center))
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)
+
+
+def spei_panel(
+    deficit_window: NDArray[np.float64],
+    months: NDArray[np.int32],
+    *,
+    min_obs_for_std: int = 2,
+    clip_min: float = -5.0,
+    clip_max: float = 5.0,
+) -> NDArray[np.float64]:
+    """Panel form of :func:`spei`, row-for-row identical.
+
+    ``monthly_mean`` / ``monthly_std`` are the dict-keyed reductions the
+    series version uses; their panel counterparts in
+    :mod:`foundation.climatology.kernels` reduce per row for bit-exact
+    agreement, and carry the same defaults (mean 0.0 for an empty month,
+    std 1.0 when undersampled). Everything after them is elementwise, so
+    the whole function is exact.
+    """
+    arr = np.atleast_2d(np.asarray(deficit_window, dtype=np.float64))
+    clim_mean = _climatology_kernels.monthly_climatology_panel(arr, months)
+    clim_std = _climatology_kernels.monthly_climatology_std_panel(
+        arr, months, min_obs=min_obs_for_std,
+    )
+    mu = _climatology_kernels.monthly_climatology_series_panel(clim_mean, months)
+    sigma = np.maximum(
+        _climatology_kernels.monthly_climatology_series_panel(clim_std, months),
+        1e-6,
+    )
+    out = -(arr - mu) / sigma
+    return np.clip(out, clip_min, clip_max)
