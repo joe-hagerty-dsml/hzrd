@@ -54,14 +54,38 @@ def validate_wind_direction(theta: NDArray[np.float64]) -> NDArray[np.float64]:
 
 def clip_outliers(
     v: NDArray[np.float64], p_low: float = 1.0, p_high: float = 99.0,
+    axis: int | None = None,
 ) -> NDArray[np.float64]:
-    """Percentile-clip wind speed to remove outliers."""
-    valid = v[~np.isnan(v)]
-    if len(valid) == 0:
-        return v.copy()
-    low = np.percentile(valid, p_low)
-    high = np.percentile(valid, p_high)
-    return np.clip(v, low, high)
+    """Percentile-clip wind speed to remove outliers.
+
+    ``axis=None`` (the default) clips against the whole array's
+    percentiles. ``axis=-1`` clips each series against its own, which is
+    what a ``(n_cells, n_days)`` panel needs - pooling the panel would
+    let one cell's outliers set another cell's clip bounds.
+
+    Bitwise identical per series either way: percentiles are selections
+    plus a linear interpolation between two order statistics, not a
+    summation, so they do not depend on reduction order.
+    """
+    if axis is None:
+        valid = v[~np.isnan(v)]
+        if len(valid) == 0:
+            return v.copy()
+        low = np.percentile(valid, p_low)
+        high = np.percentile(valid, p_high)
+        return np.clip(v, low, high)
+
+    arr = np.asarray(v, dtype=np.float64)
+    all_nan = np.isnan(arr).all(axis=axis, keepdims=True)
+    low = np.nanpercentile(
+        np.where(all_nan, 0.0, arr), p_low, axis=axis, keepdims=True,
+    )
+    high = np.nanpercentile(
+        np.where(all_nan, 0.0, arr), p_high, axis=axis, keepdims=True,
+    )
+    clipped = np.clip(arr, low, high)
+    # An all-NaN series was returned untouched by the series version.
+    return np.where(all_nan, arr, clipped)
 
 
 def direction_to_radians(theta_deg: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -416,3 +440,99 @@ def hazard_index(
     result = sigmoid(z)
     result[all_missing] = np.nan
     return result
+
+
+def directional_persistence_panel(
+    theta_rad: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Panel form of :func:`directional_persistence`, row by row.
+
+    Deliberately *not* vectorized across the time axis. Each output is
+    ``mean(cos(theta(t) - valid_window_values))``, a reduction over the
+    trailing window; computing that as a 2-D axis reduction changes
+    NumPy's pairwise summation order and so perturbs the result by ~1
+    ULP, which is enough to tip the ``round(x, 4)`` this feeds. Looping
+    the rows keeps it bit-exact.
+
+    This kernel is ~17% of the wind pipeline's runtime, so the rest of
+    the pipeline still benefits from panelling; see the module docstring
+    in :mod:`foundation.temporal.panels`.
+    """
+    arr = np.atleast_2d(np.asarray(theta_rad, dtype=np.float64))
+    out = np.empty(arr.shape, dtype=np.float64)
+    for i in range(arr.shape[0]):
+        out[i] = directional_persistence(arr[i], window)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)

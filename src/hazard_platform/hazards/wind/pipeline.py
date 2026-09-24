@@ -19,6 +19,7 @@ import uuid
 
 import numpy as np
 import pandas as pd
+from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
 from hazard_platform.hazards.wind.config import WindHazardModelConfig
@@ -79,34 +80,38 @@ class WindHazardPipeline:
         cfg = self.config
 
         # Build cell-level support lookup
-        support_lookup = self._build_support_lookup(support_df)
-
-        # Get all unique cells in wind data
-        cells = wind_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
-
-        all_results = []
-
-        for cell in cells:
-            cell_wind = wind_df[wind_df["h3_index_res9"] == cell].copy()
-            cell_wind = cell_wind.sort_values("timestamp").reset_index(drop=True)
-
-            if len(cell_wind) == 0:
-                continue
-
-            support = support_lookup.get(cell)
-            if support is None:
-                logger.warning("No support data for cell %s, skipping", cell)
-                continue
-
-            cell_result = self._process_cell(cell, cell_wind, support)
-            all_results.append(cell_result)
-
-        if not all_results:
+        if len(wind_df) == 0:
             logger.warning("No results produced")
             return pd.DataFrame()
+        support_lookup = self._build_support_lookup(support_df)
+        # Wind is keyed on timestamp rather than date.
+        wind = _panels.sort_for_panels(wind_df, date_col="timestamp")
+        blocks = _panels.build_cell_panels(
+            wind,
+            date_col="timestamp",
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            logger.warning("No results produced")
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
 
-        result = pd.concat(all_results, ignore_index=True)
+        all_results = [
+            self._process_panel(block, wind, support_lookup) for block in blocks
+        ]
+        result = (
+            all_results[0]
+            if len(all_results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(all_results, ignore_index=True),
+            )
+        )
+        if len(all_results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
 
         # Section 11 — Spatial smoothing
         if neighbor_weights is not None and len(neighbor_weights) > 0:
@@ -189,67 +194,72 @@ class WindHazardPipeline:
             }
         return lookup
 
-    def _process_cell(
+    def _process_panel(
         self,
-        cell: str,
-        cell_wind: pd.DataFrame,
-        support: dict[str, float],
+        panel: _panels.CellPanel,
+        wind: pd.DataFrame,
+        support_lookup: dict[str, dict[str, float]],
     ) -> pd.DataFrame:
-        """Process a single cell's time series through all physics steps.
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
 
-        Args:
-            cell: H3 cell index.
-            cell_wind: Wind observations for this cell, sorted by timestamp.
-            support: Support data dict for this cell.
-
-        Returns:
-            DataFrame with all computed columns for this cell.
+        Each kernel below is the call the per-cell version made, handed a
+        2-D panel instead of a 1-D series. Two need care:
+        ``clip_outliers`` takes ``axis=-1`` so each cell clips against
+        its own percentiles rather than the panel's, and
+        ``directional_persistence`` stays a per-row loop because
+        vectorizing its windowed mean over the time axis would perturb
+        the result by ~1 ULP - see the kernel's docstring.
         """
         cfg = self.config
-        n = len(cell_wind)
+        n_cells, n_days = panel.n_cells, panel.n_days
+        support = [support_lookup[c] for c in panel.cells]
+
+        def per_cell(key: str, default: float = 0.0) -> np.ndarray:
+            return np.array(
+                [float(s.get(key, default)) for s in support], dtype=np.float64,
+            )
 
         # Extract arrays
-        v_raw = cell_wind["wind_speed_mps"].values.astype(np.float64)
-        theta_deg = cell_wind["wind_direction_deg"].values.astype(np.float64)
-        timestamps = cell_wind["timestamp"].values
+        v_raw = panel.gather(wind["wind_speed_mps"].to_numpy(dtype=np.float64))
+        theta_deg = panel.gather(
+            wind["wind_direction_deg"].to_numpy(dtype=np.float64),
+        )
 
         # --- Section 2: Validation ---
         v_clean, coverage = kernels.validate_wind_speed(v_raw, v_max=100.0)
         theta_clean = kernels.validate_wind_direction(theta_deg)
         v_clipped = kernels.clip_outliers(
             v_clean, cfg.outlier_percentile_low, cfg.outlier_percentile_high,
+            axis=-1,
         )
         theta_rad = kernels.direction_to_radians(theta_clean)
 
         # --- Section 3: Terrain adjustment ---
-        z0 = support["z0_m"]
-        slope_deg = support["slope_deg"]
-        slope_rad = np.radians(slope_deg)
+        z0 = per_cell("z0_m")
+        slope_rad = np.radians(per_cell("slope_deg"))
 
         f_r = kernels.roughness_factor(
-            np.array([z0]), cfg.terrain.z_ref_m, cfg.terrain.beta,
+            z0, cfg.terrain.z_ref_m, cfg.terrain.beta,
             cfg.terrain.z0_min, cfg.terrain.z0_max,
-        )[0]
+        )
         f_s = kernels.slope_factor(
-            np.array([slope_rad]), cfg.terrain.gamma, cfg.terrain.f_s_max,
-        )[0]
+            slope_rad, cfg.terrain.gamma, cfg.terrain.f_s_max,
+        )
         f_e = kernels.exposure_factor(
-            np.array([f_r]), np.array([f_s]),
-            cfg.terrain.f_e_min, cfg.terrain.f_e_max,
-        )[0]
-        v1 = kernels.terrain_adjusted_speed(v_clipped, f_e)
+            f_r, f_s, cfg.terrain.f_e_min, cfg.terrain.f_e_max,
+        )
+        v1 = kernels.terrain_adjusted_speed(v_clipped, f_e[:, None])
 
         # --- Section 4: Coastal amplification ---
-        m_exp = support["marine_exposure"]
         f_c = kernels.coastal_amplification(
-            np.array([m_exp]), cfg.coastal.alpha,
+            per_cell("marine_exposure"), cfg.coastal.alpha,
             cfg.coastal.f_c_min, cfg.coastal.f_c_max,
-        )[0]
-        v2 = kernels.coastal_adjusted_speed(v1, f_c)
+        )
+        v2 = kernels.coastal_adjusted_speed(v1, f_c[:, None])
 
         # --- Section 5: Gust ---
-        g = support["gust_factor"]
-        v_g = kernels.gust_speed(v2, np.array([g]), cfg.gust.g_min, cfg.gust.g_max)
+        g = per_cell("gust_factor")
+        v_g = kernels.gust_speed(v2, g[:, None], cfg.gust.g_min, cfg.gust.g_max)
 
         # --- Section 6: Dynamic pressure ---
         q = kernels.dynamic_pressure(v_g, cfg.pressure.rho_kg_m3)
@@ -272,79 +282,79 @@ class WindHazardPipeline:
 
         # --- Section 10: Variability + persistence ---
         var_7 = q_std_7  # variability = rolling std
-        persist_7 = kernels.directional_persistence(theta_rad, w7)
+        persist_7 = kernels.directional_persistence_panel(theta_rad, w7)
 
-        # --- Section 12: Climatology ---
-        ts_pd = pd.to_datetime(timestamps)
-        months = ts_pd.month.values.astype(np.int32)
-        clim_mean = kernels.monthly_climatology(q, months)
-        clim_std = kernels.monthly_climatology_std(q, months)
-        pct_rank = kernels.empirical_percentile_rank(q)
-
-        # --- Section 13: Anomaly ---
-        anom = kernels.anomaly(q, months, clim_mean)
-        anom_norm = kernels.normalized_anomaly(anom, months, clim_std)
-
-        # Climatology mean per timestep (for output)
-        clim_mean_ts = np.array([clim_mean.get(m, 0.0) for m in months])
+        # --- Section 12/13: Climatology + anomaly ---
+        # Every cell in a panel shares one time axis, so the month vector
+        # is shared too.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        clim_mean = kernels.monthly_climatology_panel(q, months)
+        clim_std = kernels.monthly_climatology_std_panel(q, months)
+        pct_rank = kernels.empirical_percentile_rank_panel(q)
+        anom = kernels.anomaly_panel(q, months, clim_mean)
+        anom_norm = kernels.normalized_anomaly_panel(anom, months, clim_std)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
 
         # --- Section 15: Fatigue ---
         fatigue = kernels.fatigue_damage(q, cfg.fatigue.kappa)
 
-        # --- Build output DataFrame ---
-        dates = ts_pd.strftime("%Y-%m-%d")
+        flat = panel.flatten
 
-        out = pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": dates,
-            "timestamp": timestamps,
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
+
+        return pd.DataFrame({
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
             # Raw + adjusted + gust
-            "wind_speed_raw_mps": np.round(v_clipped, 4),
-            "wind_direction_deg": np.round(theta_clean, 2),
-            "wind_speed_terrain_adj_mps": np.round(v1, 4),
-            "wind_speed_coastal_adj_mps": np.round(v2, 4),
-            "wind_speed_gust_mps": np.round(v_g, 4),
+            "wind_speed_raw_mps": np.round(flat(v_clipped), 4),
+            "wind_direction_deg": np.round(flat(theta_clean), 2),
+            "wind_speed_terrain_adj_mps": np.round(flat(v1), 4),
+            "wind_speed_coastal_adj_mps": np.round(flat(v2), 4),
+            "wind_speed_gust_mps": np.round(flat(v_g), 4),
             # Vector
-            "wind_u_mps": np.round(u, 4),
-            "wind_v_mps": np.round(v, 4),
+            "wind_u_mps": np.round(flat(u), 4),
+            "wind_v_mps": np.round(flat(v), 4),
             # Dynamic pressure
-            "dynamic_pressure_pa": np.round(q, 4),
-            "dynamic_pressure_smoothed_pa": np.round(q, 4),  # pre-smoothing placeholder
+            "dynamic_pressure_pa": np.round(flat(q), 4),
+            "dynamic_pressure_smoothed_pa": np.round(flat(q), 4),
             # Factors
-            "exposure_factor": float(f_e),
-            "coastal_factor": float(f_c),
-            "gust_factor": float(np.clip(g, cfg.gust.g_min, cfg.gust.g_max)),
+            "exposure_factor": flat(f_e),
+            "coastal_factor": flat(f_c),
+            "gust_factor": flat(np.clip(g, cfg.gust.g_min, cfg.gust.g_max)),
             # Temporal
-            "pressure_rolling_mean_7d": np.round(q_mean_7, 4),
-            "pressure_rolling_max_7d": np.round(q_max_7, 4),
-            "pressure_rolling_std_7d": np.round(q_std_7, 4),
+            "pressure_rolling_mean_7d": np.round(flat(q_mean_7), 4),
+            "pressure_rolling_max_7d": np.round(flat(q_max_7), 4),
+            "pressure_rolling_std_7d": np.round(flat(q_std_7), 4),
             # Cumulative
-            "cumulative_exposure": np.round(w_cum, 4),
-            "windowed_cumulative_7d": np.round(w_k7, 4),
+            "cumulative_exposure": np.round(flat(w_cum), 4),
+            "windowed_cumulative_7d": np.round(flat(w_k7), 4),
             # Variability + persistence
-            "variability_7d": np.round(var_7, 4),
-            "directional_persistence_7d": np.round(persist_7, 4),
+            "variability_7d": np.round(flat(var_7), 4),
+            "directional_persistence_7d": np.round(flat(persist_7), 4),
             # Extreme
-            "extreme_t1_indicator": i1,
-            "extreme_t2_indicator": i2,
-            "exceedance_count_7d": np.round(e_k7, 1),
+            "extreme_t1_indicator": flat(i1),
+            "extreme_t2_indicator": flat(i2),
+            "exceedance_count_7d": np.round(flat(e_k7), 1),
             # Climatology + anomaly
-            "climatology_mean_pa": np.round(clim_mean_ts, 4),
-            "anomaly_pa": np.round(anom, 4),
-            "anomaly_normalized": np.round(anom_norm, 4),
-            "percentile_rank": np.round(pct_rank, 2),
+            "climatology_mean_pa": np.round(flat(clim_mean_ts), 4),
+            "anomaly_pa": np.round(flat(anom), 4),
+            "anomaly_normalized": np.round(flat(anom_norm), 4),
+            "percentile_rank": np.round(flat(pct_rank), 2),
             # Fatigue
-            "fatigue_damage": np.round(fatigue, 4),
+            "fatigue_damage": np.round(flat(fatigue), 4),
             # Coverage
-            "coverage_flag": coverage,
+            "coverage_flag": flat(coverage).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
-
-        return out
 
     def _apply_smoothing(
         self,

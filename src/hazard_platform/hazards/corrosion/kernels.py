@@ -486,16 +486,32 @@ def corrosion_baseline(
 
 
 def _safe_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Min-max normalize, handling edge cases."""
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, 0.0)
-    x_min = np.min(valid)
-    x_max = np.max(valid)
+    """Min-max normalize along the time (last) axis, handling edge cases.
+
+    A 1-D series normalizes over itself, exactly as before. A 2-D
+    ``(n_cells, n_days)`` panel normalizes **each cell against its own
+    range** - this kernel is called from inside
+    :func:`corrosion_baseline`, so pooling the panel would let one
+    cell's chloride extremes move another cell's baseline.
+
+    Edge cases match the original per row: an all-NaN row returns all
+    zeros, a constant row returns 0.5 where valid and NaN where not.
+    Bitwise identical to the series version, since min/max are exact
+    selections and the subtract/divide/clip that follow are single IEEE
+    operations.
+    """
+    arr = np.asarray(x, dtype=np.float64)
+    nan_mask = np.isnan(arr)
+    # min/max over infinities rather than nanmin/nanmax, which warn on
+    # all-NaN slices.
+    x_min = np.where(nan_mask, np.inf, arr).min(axis=-1, keepdims=True)
+    x_max = np.where(nan_mask, -np.inf, arr).max(axis=-1, keepdims=True)
     denom = x_max - x_min
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return np.clip((x - x_min) / denom, 0.0, 1.0)
+    degenerate = denom < 1e-10
+    scaled = np.clip((arr - x_min) / np.where(degenerate, 1.0, denom), 0.0, 1.0)
+    out = np.where(degenerate, np.where(nan_mask, np.nan, 0.5), scaled)
+    all_nan = nan_mask.all(axis=-1, keepdims=True)
+    return np.where(all_nan, 0.0, out)
 
 
 # ===========================================================================
@@ -742,3 +758,76 @@ def rolling_mean(
     return _temporal_rolling.rolling_mean(
         np.asarray(x, dtype=np.float64), window=window,
     )
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)
