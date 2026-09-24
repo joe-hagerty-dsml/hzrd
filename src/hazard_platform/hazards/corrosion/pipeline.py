@@ -12,10 +12,11 @@ import uuid
 
 import numpy as np
 import pandas as pd
-from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
-from hazard_platform.hazards.corrosion.config import CorrosionHazardModelConfig
+from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.corrosion import kernels
+from hazard_platform.hazards.corrosion.config import CorrosionHazardModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -75,35 +76,38 @@ class CorrosionHazardPipeline:
         logger.info("Starting corrosion hazard pipeline (run_id=%s)", self.run_id)
         cfg = self.config
 
-        support_lookup = self._build_support_lookup(support_df)
-        cells = met_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
-
-        all_results = []
-
-        for cell in cells:
-            cell_met = met_df[met_df["h3_index_res9"] == cell].copy()
-            cell_met = cell_met.sort_values("date").reset_index(drop=True)
-
-            cell_chem = chem_df[chem_df["h3_index_res9"] == cell].copy()
-            cell_chem = cell_chem.sort_values("date").reset_index(drop=True)
-
-            if len(cell_met) == 0:
-                continue
-
-            support = support_lookup.get(cell)
-            if support is None:
-                logger.warning("No support data for cell %s, skipping", cell)
-                continue
-
-            cell_result = self._process_cell(cell, cell_met, cell_chem, support)
-            all_results.append(cell_result)
-
-        if not all_results:
+        if len(met_df) == 0:
             logger.warning("No results produced")
             return pd.DataFrame()
+        support_lookup = self._build_support_lookup(support_df)
+        met = _panels.sort_for_panels(met_df)
+        blocks = _panels.build_cell_panels(
+            met,
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            logger.warning("No results produced")
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
+        chem = self._align_chemistry(met, chem_df)
 
-        result = pd.concat(all_results, ignore_index=True)
+        all_results = [
+            self._process_panel(block, met, chem, support_lookup)
+            for block in blocks
+        ]
+        result = (
+            all_results[0]
+            if len(all_results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(all_results, ignore_index=True),
+            )
+        )
+        if len(all_results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
 
         # Global normalization + hazard index
         result = self._apply_global_normalization(result)
@@ -143,68 +147,96 @@ class CorrosionHazardPipeline:
             }
         return lookup
 
-    def _process_cell(
-        self,
-        cell: str,
-        cell_met: pd.DataFrame,
-        cell_chem: pd.DataFrame,
-        support: dict,
-    ) -> pd.DataFrame:
-        """Process a single cell through all physics steps."""
-        cfg = self.config
-        n = len(cell_met)
+    def _align_chemistry(
+        self, met: pd.DataFrame, chem_df: pd.DataFrame | None,
+    ) -> dict[str, np.ndarray]:
+        """Join the chemistry frame onto the panel-sorted met frame once.
 
-        # ── Extract met arrays ──────────────────────────────────────
-        rh_mean = cell_met.get(
-            "relative_humidity_mean_pct",
-            pd.Series(np.full(n, 70.0)),
-        ).values.astype(np.float64)
-        rh_max = cell_met.get(
-            "relative_humidity_max_pct",
-            pd.Series(rh_mean + 10.0),
-        ).values.astype(np.float64)
-        precip = cell_met.get(
-            "precipitation_mm",
-            pd.Series(np.zeros(n)),
-        ).values.astype(np.float64)
-        temp_mean = cell_met.get(
-            "temperature_mean_c",
-            pd.Series(np.full(n, 15.0)),
-        ).values.astype(np.float64)
-        dates = pd.to_datetime(cell_met["date"])
-
-        # ── Extract chemistry arrays (join on date if needed) ───────
-        if len(cell_chem) > 0 and "date" in cell_chem.columns:
-            merged = cell_met[["date"]].merge(cell_chem, on="date", how="left")
-        else:
-            merged = pd.DataFrame(index=cell_met.index)
-
-        cl_dry = merged.get(
+        The per-cell version merged each cell's chemistry on ``date``
+        alone, inside that cell. Joining on ``(cell, date)`` across the
+        whole frame is the same thing done in one pass, and keeps met's
+        row order so the result indexes 1:1 with the panels built from
+        it. Unmatched rows become 0.0, as the per-cell ``fillna(0.0)``
+        did.
+        """
+        n = len(met)
+        zeros = np.zeros(n, dtype=np.float64)
+        columns = (
             "chloride_dry_mg_m2_day",
-            pd.Series(np.zeros(n)),
-        ).fillna(0.0).values.astype(np.float64)
-        cl_wet = merged.get(
             "chloride_wet_mg_m2_day",
-            pd.Series(np.zeros(n)),
-        ).fillna(0.0).values.astype(np.float64)
-        cl_total = merged.get(
             "chloride_total_mg_m2_day",
-            pd.Series(cl_dry + cl_wet),
-        ).fillna(0.0).values.astype(np.float64)
-        cl_conc = merged.get(
             "chloride_concentration_mg_l",
-            pd.Series(np.zeros(n)),
-        ).fillna(0.0).values.astype(np.float64)
-        s_dry = merged.get(
             "sulfur_dry_mg_m2_day",
-            pd.Series(np.zeros(n)),
-        ).fillna(0.0).values.astype(np.float64)
-        sn_wet = merged.get(
             "sulfur_nitrogen_wet_mg_m2_day",
-            pd.Series(np.zeros(n)),
-        ).fillna(0.0).values.astype(np.float64)
+        )
+        if chem_df is None or len(chem_df) == 0 or "date" not in chem_df.columns:
+            return {c: zeros.copy() for c in columns} | {"has_total": False}
 
-        # ── Section 2: Validation ───────────────────────────────────
+        chem = chem_df.copy()
+        chem["date"] = pd.to_datetime(chem["date"])
+        keys = ["h3_index_res9", "date"]
+        joined = met[keys].merge(
+            chem.drop_duplicates(subset=keys), on=keys, how="left",
+        )
+        out = {
+            c: (
+                np.nan_to_num(joined[c].to_numpy(dtype=np.float64), nan=0.0)
+                if c in joined.columns
+                else zeros.copy()
+            )
+            for c in columns
+        }
+        # The per-cell version only substituted dry+wet for total when
+        # the column was absent entirely; a present-but-NaN total became
+        # 0.0 via fillna.
+        out["has_total"] = "chloride_total_mg_m2_day" in joined.columns
+        return out
+
+    def _process_panel(
+        self,
+        panel: _panels.CellPanel,
+        met: pd.DataFrame,
+        chem: dict,
+        support_lookup: dict[str, dict],
+    ) -> pd.DataFrame:
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
+
+        Each kernel below is the call the per-cell version made, handed a
+        2-D panel instead of a 1-D series: elementwise kernels broadcast,
+        the rolling and wet-dry-cycle kernels reduce along the time (last)
+        axis, and the climatology kernels have ``*_panel`` counterparts.
+        """
+        cfg = self.config
+        n_cells, n_days = panel.n_cells, panel.n_days
+        shape = (n_cells, n_days)
+        support = [support_lookup[c] for c in panel.cells]
+
+        def _met(name: str, default: float | np.ndarray) -> np.ndarray:
+            if name in met.columns:
+                return panel.gather(met[name].to_numpy(dtype=np.float64))
+            if isinstance(default, np.ndarray):
+                return default
+            return np.full(shape, default, dtype=np.float64)
+
+        # Extract met arrays
+        rh_mean = _met("relative_humidity_mean_pct", 70.0)
+        rh_max = _met("relative_humidity_max_pct", rh_mean + 10.0)
+        precip = _met("precipitation_mm", 0.0)
+        temp_mean = _met("temperature_mean_c", 15.0)
+
+        # Extract chemistry arrays
+        cl_dry = panel.gather(chem["chloride_dry_mg_m2_day"])
+        cl_wet = panel.gather(chem["chloride_wet_mg_m2_day"])
+        cl_total = (
+            panel.gather(chem["chloride_total_mg_m2_day"])
+            if chem["has_total"]
+            else cl_dry + cl_wet
+        )
+        cl_conc = panel.gather(chem["chloride_concentration_mg_l"])
+        s_dry = panel.gather(chem["sulfur_dry_mg_m2_day"])
+        sn_wet = panel.gather(chem["sulfur_nitrogen_wet_mg_m2_day"])
+
+        # Section 2: Validation
         cl_dry, cov_cl = kernels.validate_deposition(
             cl_dry, cfg.validation.deposition_max_mg_m2_day,
         )
@@ -229,7 +261,7 @@ class CorrosionHazardPipeline:
             precip, cfg.validation.precip_max_mm,
         )
 
-        # ── Section 3: Time-of-wetness ──────────────────────────────
+        # Section 3: Time-of-wetness
         tow_cfg = cfg.tow
         tow = kernels.time_of_wetness_daily(
             rh_clean, rh_max_clean, precip_clean, temp_clean,
@@ -243,7 +275,7 @@ class CorrosionHazardPipeline:
         )
         tow_mean_30d = kernels.tow_rolling_norm(tow, 30)
 
-        # ── Section 4: Chloride loading ─────────────────────────────
+        # Section 4: Chloride loading
         cl_cfg = cfg.chloride
         cl_load = kernels.chloride_loading(
             cl_dry, cl_wet, cl_total, cl_conc,
@@ -251,19 +283,22 @@ class CorrosionHazardPipeline:
             w_total=cl_cfg.w_total, w_conc=cl_cfg.w_conc,
         )
 
-        # ── Section 5: Sulfur loading ───────────────────────────────
+        # Section 5: Sulfur loading
         s_cfg = cfg.sulfur
         s_load = kernels.sulfur_loading(
             s_dry, sn_wet, w_dry=s_cfg.w_dry, w_wet=s_cfg.w_wet,
         )
 
-        # ── Section 6: Marine enhancement ───────────────────────────
-        marine_exp = support["marine_exposure_index"]
+        # Section 6: Marine enhancement
+        marine_exp = np.array(
+            [float(s.get("marine_exposure_index", 0.0)) for s in support],
+            dtype=np.float64,
+        )
         cl_marine = kernels.marine_enhanced_chloride(
-            cl_load, marine_exp, alpha=cfg.marine.alpha,
+            cl_load, marine_exp[:, None], alpha=cfg.marine.alpha,
         )
 
-        # ── Section 7: Wet-dry cycling ──────────────────────────────
+        # Section 7: Wet-dry cycling
         wetness_ind = kernels.wetness_indicator(
             rh_clean, precip_clean, temp_clean,
             rh_wet=tow_cfg.rh_wet_threshold_pct,
@@ -273,7 +308,7 @@ class CorrosionHazardPipeline:
             wetness_ind, window=cfg.wet_dry.cycle_window_days,
         )
 
-        # ── Section 8: Temperature modulation ───────────────────────
+        # Section 8: Temperature modulation
         t_cfg = cfg.temperature
         f_temp = kernels.temperature_factor(
             temp_clean,
@@ -281,66 +316,72 @@ class CorrosionHazardPipeline:
             t_floor=t_cfg.t_floor_c, t_ceiling=t_cfg.t_ceiling_c,
         )
 
-        # ── Section 9: Corrosion baseline ───────────────────────────
+        # Section 9: Corrosion baseline
         c_base = kernels.corrosion_baseline(tow, cl_marine, s_load, f_temp)
 
-        # ── Section 10: Cumulative exposure ─────────────────────────
+        # Section 10: Cumulative exposure
         cum_30 = kernels.rolling_cumulative_exposure(c_base, 30)
         cum_90 = kernels.rolling_cumulative_exposure(c_base, 90)
         cum_365 = kernels.rolling_cumulative_exposure(c_base, 365)
 
-        # ── Section 11: Climatology + anomaly ───────────────────────
-        months = dates.dt.month.values.astype(np.int32)
-        clim_mean = kernels.monthly_climatology(c_base, months)
-        clim_std = kernels.monthly_climatology_std(c_base, months)
-        clim_mean_ts = np.array([clim_mean.get(m, 0.0) for m in months])
-        corr_anom = kernels.anomaly(c_base, months, clim_mean)
-        corr_anom_norm = kernels.normalized_anomaly(corr_anom, months, clim_std)
-        pct_rank = kernels.empirical_percentile_rank(c_base)
+        # Section 11: Climatology + anomaly. Every cell in a panel shares
+        # one date axis, so the month vector is shared too.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        clim_mean = kernels.monthly_climatology_panel(c_base, months)
+        clim_std = kernels.monthly_climatology_std_panel(c_base, months)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
+        corr_anom = kernels.anomaly_panel(c_base, months, clim_mean)
+        corr_anom_norm = kernels.normalized_anomaly_panel(
+            corr_anom, months, clim_std,
+        )
+        pct_rank = kernels.empirical_percentile_rank_panel(c_base)
 
-        # ── Section 13: Chronic functional ──────────────────────────
+        # Section 13: Chronic functional
         d_corr = kernels.chronic_corrosion_functional(
             c_base, kappa=cfg.chronic.kappa,
         )
 
-        # ── Build output ────────────────────────────────────────────
-        date_strs = dates.dt.strftime("%Y-%m-%d")
+        flat = panel.flatten
 
-        out = pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": date_strs,
-            "timestamp": dates,
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
+
+        return pd.DataFrame({
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
             # Core chemistry / wetness
-            "chloride_loading": np.round(cl_load, 4),
-            "sulfur_loading": np.round(s_load, 4),
-            "marine_chloride_loading": np.round(cl_marine, 4),
-            "time_of_wetness": np.round(tow, 4),
-            "wet_dry_cycles": np.round(wd_cycles, 1),
-            "temperature_factor": np.round(f_temp, 4),
-            "corrosion_baseline": np.round(c_base, 6),
+            "chloride_loading": np.round(flat(cl_load), 4),
+            "sulfur_loading": np.round(flat(s_load), 4),
+            "marine_chloride_loading": np.round(flat(cl_marine), 4),
+            "time_of_wetness": np.round(flat(tow), 4),
+            "wet_dry_cycles": np.round(flat(wd_cycles), 1),
+            "temperature_factor": np.round(flat(f_temp), 4),
+            "corrosion_baseline": np.round(flat(c_base), 6),
             # Temporal
-            "tow_rolling_mean_30d": np.round(tow_mean_30d, 4),
-            "cumulative_corrosion_exposure_30d": np.round(cum_30, 4),
-            "cumulative_corrosion_exposure_90d": np.round(cum_90, 4),
-            "cumulative_corrosion_exposure_365d": np.round(cum_365, 4),
-            "chronic_corrosion_functional": np.round(d_corr, 4),
+            "tow_rolling_mean_30d": np.round(flat(tow_mean_30d), 4),
+            "cumulative_corrosion_exposure_30d": np.round(flat(cum_30), 4),
+            "cumulative_corrosion_exposure_90d": np.round(flat(cum_90), 4),
+            "cumulative_corrosion_exposure_365d": np.round(flat(cum_365), 4),
+            "chronic_corrosion_functional": np.round(flat(d_corr), 4),
             # Climatology
-            "corrosion_climatology_mean": np.round(clim_mean_ts, 6),
-            "corrosion_anomaly": np.round(corr_anom, 6),
-            "corrosion_anomaly_normalized": np.round(corr_anom_norm, 4),
-            "corrosion_percentile": np.round(pct_rank, 2),
+            "corrosion_climatology_mean": np.round(flat(clim_mean_ts), 6),
+            "corrosion_anomaly": np.round(flat(corr_anom), 6),
+            "corrosion_anomaly_normalized": np.round(flat(corr_anom_norm), 4),
+            "corrosion_percentile": np.round(flat(pct_rank), 2),
             # Support
-            "marine_exposure_index": float(marine_exp),
+            "marine_exposure_index": flat(marine_exp),
             # Coverage
-            "coverage_flag": cov_cl,
+            "coverage_flag": flat(cov_cl).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
-
-        return out
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
         """Apply min-max normalization across all cells/times."""

@@ -26,10 +26,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 
 # Set per run, expected to differ between any two runs.
 RUN_METADATA_COLUMNS = (
@@ -66,6 +69,7 @@ def _met(n_cells: int, n_days: int, *, ragged: bool = False) -> pd.DataFrame:
         parts.append(pd.DataFrame({
             "h3_index_res9": _cell(i),
             "date": dates,
+            "timestamp": dates,
             "temperature_min_c": t_mean - diurnal / 2,
             "temperature_max_c": t_mean + diurnal / 2,
             "temperature_mean_c": t_mean,
@@ -77,6 +81,7 @@ def _met(n_cells: int, n_days: int, *, ragged: bool = False) -> pd.DataFrame:
                 rng.normal(95.0, 4.0, k), 40.0, 100.0,
             ),
             "wind_speed_mps": np.maximum(rng.normal(6.0, 2.5, k), 0.5),
+            "wind_direction_deg": rng.uniform(0.0, 360.0, k),
             "radiation_wm2": np.maximum(rng.normal(120.0, 50.0, k), 20.0),
             "vpd_kpa": np.maximum(rng.normal(0.5, 0.3, k), 0.0),
         }))
@@ -102,6 +107,60 @@ def _drought_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _soil_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the soil-hydraulics support the soil hazard reads."""
+    support = _grid(n_cells)
+    support["runoff_coefficient"] = np.linspace(0.2, 0.6, n_cells)
+    support["infiltration_capacity_mm_hr"] = np.linspace(4.0, 16.0, n_cells)
+    support["drainage_factor"] = 0.5
+    support["storage_capacity_mm"] = np.linspace(80.0, 180.0, n_cells)
+    support["surface_wetness_index"] = 0.4
+    support["lateral_redistribution_factor"] = np.linspace(0.05, 0.4, n_cells)
+    return support
+
+
+def _corrosion_support(n_cells: int) -> pd.DataFrame:
+    support = _grid(n_cells)
+    support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
+    return support
+
+
+def _wind_support(n_cells: int) -> pd.DataFrame:
+    support = _grid(n_cells)
+    support["z0_m"] = np.linspace(0.05, 1.2, n_cells)
+    support["slope_deg"] = np.linspace(0.5, 20.0, n_cells)
+    support["marine_exposure"] = np.linspace(0.05, 0.95, n_cells)
+    support["gust_factor"] = np.linspace(1.3, 2.0, n_cells)
+    return support
+
+
+def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
+    """Chemistry deposition keyed to the met frame's (cell, date) pairs.
+
+    Values are a deterministic function of the cell id and the date, not
+    of row position. A sequentially-seeded RNG would give a single-cell
+    subset different numbers from the same cell's rows in the full frame,
+    which would make the cell-independence tests fail on the fixture
+    rather than on the pipeline.
+    """
+    chem = met[["h3_index_res9", "date"]].copy()
+    cell_seed = chem["h3_index_res9"].str.extract(r"8928308(\d{4})")[0].astype(int)
+    day = pd.to_datetime(chem["date"]).dt.dayofyear
+    phase = (cell_seed * 7 + day * 13) % 97 / 97.0
+    chem["chloride_dry_mg_m2_day"] = 0.5 + 3.5 * phase
+    chem["chloride_wet_mg_m2_day"] = 0.2 + 1.8 * ((phase * 3) % 1.0)
+    chem["chloride_total_mg_m2_day"] = 1.0 + 5.0 * ((phase * 5) % 1.0)
+    chem["chloride_concentration_mg_l"] = 1.0 + 8.0 * ((phase * 7) % 1.0)
+    chem["sulfur_dry_mg_m2_day"] = 0.1 + 0.9 * ((phase * 11) % 1.0)
+    chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.1 + 0.5 * ((phase * 13) % 1.0)
+    return chem
+
+
+def _run_corrosion(pipeline, met, support):
+    """Corrosion takes the chemistry frame between met and support."""
+    return pipeline.run(met, _chem_frame(met), support)
+
+
 @dataclass(frozen=True)
 class HazardCase:
     """One panelized hazard and what its panel contract allows to vary."""
@@ -110,12 +169,18 @@ class HazardCase:
     pipeline: type
     domain_normalized: tuple[str, ...]
     support: object = field(default=_grid)
+    runner: object = None
 
     def run(self, met, support, block_size=None):
         config = self.pipeline().config.__class__()
         if block_size is not None:
             config.execution.max_cells_per_panel = block_size
-        gold = self.pipeline(config).run(met, support)
+        pipeline = self.pipeline(config)
+        gold = (
+            self.runner(pipeline, met, support)
+            if self.runner is not None
+            else pipeline.run(met, support)
+        )
         return gold.sort_values(KEY).reset_index(drop=True)
 
 
@@ -127,6 +192,12 @@ CASES = [
         "drought", DroughtHazardPipeline, ("drought_hazard_index",),
         support=_drought_support,
     ),
+    HazardCase("soil", SoilHazardPipeline, ("hazard_index",), support=_soil_support),
+    HazardCase(
+        "corrosion", CorrosionHazardPipeline, ("corrosion_hazard_index",),
+        support=_corrosion_support, runner=_run_corrosion,
+    ),
+    HazardCase("wind", WindHazardPipeline, ("hazard_index",), support=_wind_support),
 ]
 IDS = [c.name for c in CASES]
 
