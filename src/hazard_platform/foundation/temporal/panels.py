@@ -88,15 +88,25 @@ class CellPanel:
     def flatten(self, panel: np.ndarray) -> np.ndarray:
         """Inverse of :meth:`gather`: ravel a panel back to cell-major row order.
 
-        Scalars and per-cell 1-D arrays are broadcast to the panel shape
-        first, so a column that is constant per cell can be emitted the
-        same way as a full panel.
+        Scalars, per-cell 1-D arrays and per-cell ``(n_cells, 1)`` column
+        vectors are all broadcast to the panel shape first, so a quantity
+        that is constant per cell can be emitted the same way as a full
+        panel.
+
+        The column-vector case matters in practice: pipelines routinely
+        build per-cell values as ``(n_cells, 1)`` so they broadcast against
+        panels in arithmetic, and handing one of those straight to a
+        reshape would silently emit ``n_cells`` values where ``n_cells *
+        n_days`` were expected.
         """
         arr = np.asarray(panel)
+        target = (self.n_cells, self.n_days)
         if arr.ndim == 0:
-            arr = np.broadcast_to(arr, (self.n_cells, self.n_days))
+            arr = np.broadcast_to(arr, target)
         elif arr.ndim == 1 and arr.shape[0] == self.n_cells:
-            arr = np.broadcast_to(arr[:, None], (self.n_cells, self.n_days))
+            arr = np.broadcast_to(arr[:, None], target)
+        elif arr.shape == (self.n_cells, 1):
+            arr = np.broadcast_to(arr, target)
         return np.asarray(arr).reshape(-1)
 
     def __repr__(self) -> str:

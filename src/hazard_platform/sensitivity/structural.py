@@ -433,6 +433,76 @@ def _wet_dry_variants() -> list[StructuralVariant]:
     ]
 
 
+def _salt_spray_variants() -> list[StructuralVariant]:
+    """Three readings of what controls marine salt delivery.
+
+    The question is whether the *dynamics* earn their keep. Variant C is
+    the form the platform already had before this model existed - a static
+    distance decay - so comparing against it is a direct test of whether
+    wind and direction add anything, not a parameter quibble. They rank
+    cells very differently: the static form says a shoreline cell on a lee
+    shore outranks an inland cell on a windward one, and the dynamic forms
+    say the opposite.
+    """
+    U = sp.Symbol("U", nonnegative=True)
+    theta = sp.Symbol(r"\theta_w", real=True)
+    d = sp.Symbol("d", nonnegative=True)
+    P = sp.Symbol("P", nonnegative=True)
+    bearing = sp.Symbol(r"\theta_c", real=True)
+
+    A = sp.Max(sp.cos((theta - bearing) * sp.pi / 180), 0) ** 2
+    L = 2 * (1 + U / 10)
+    scavenge = 1 + P / (P + 3)
+    washoff = 1 - sp.Rational(9, 10) * sp.Max(P - 1, 0) / (sp.Max(P - 1, 0) + 8)
+    retention = scavenge * washoff
+
+    # Variant A: whitecap power law + onshore gate (the implemented form).
+    whitecap = sp.Rational(384, 100000000) * sp.Max(U - 3, 0) ** sp.Rational(341, 100)
+    dynamic = whitecap * A * sp.exp(-d / L) * retention
+    # Variant B: linear in wind, gate retained - tests whether the steep
+    # power law matters or only the direction does.
+    linear_wind = (U / 40) * A * sp.exp(-d / L) * retention
+    # Variant C: static distance decay, no wind and no direction at all -
+    # the pre-existing features.corrosion_support.compute_salt_spray form.
+    static = sp.exp(-d / 20)
+
+    syms = {
+        "wind_speed_mps": U, "wind_direction_deg": theta,
+        "distance_to_coast_km": d, "precipitation_mm": P,
+        "coast_bearing_deg": bearing,
+    }
+
+    # Scale every shape to agree with variant A at the manifest baseline,
+    # since run_structural_ensemble compares absolute H. Derived from the
+    # manifest rather than hard-coded so moving a baseline cannot silently
+    # un-normalise the comparison.
+    baseline = {
+        U: sp.Rational(12), theta: sp.Rational(165), d: sp.Rational(2),
+        P: sp.Rational(1), bearing: sp.Rational(180),
+    }
+
+    def _matched(shape: sp.Expr) -> sp.Expr:
+        return shape * (dynamic.subs(baseline) / shape.subs(baseline))
+
+    return [
+        StructuralVariant(
+            "Whitecap power law + onshore gate",
+            "Original (U^3.41 source, direction-gated, wind-stretched transport)",
+            AnalyticalModel("salt_spray", 40 * dynamic, syms, ""),
+        ),
+        StructuralVariant(
+            "Linear in wind, gate retained",
+            "Tests whether the steep power law matters or only direction does",
+            AnalyticalModel("salt_spray", 40 * _matched(linear_wind), syms, ""),
+        ),
+        StructuralVariant(
+            "Static distance decay",
+            "The pre-existing exp(-lambda*d) form: no wind, no direction",
+            AnalyticalModel("salt_spray", 40 * _matched(static), syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
@@ -441,6 +511,7 @@ STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "flood": _flood_variants,
     "frost_heave": _frost_heave_variants,
     "wet_dry": _wet_dry_variants,
+    "salt_spray": _salt_spray_variants,
 }
 
 

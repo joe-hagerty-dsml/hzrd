@@ -188,3 +188,26 @@ class TestRestorePanelOrder:
             restored[["h3_index_res9", "v"]],
             sorted_df[["h3_index_res9", "v"]].reset_index(drop=True),
         )
+
+    def test_broadcasts_a_per_cell_column_vector(self) -> None:
+        """``(n_cells, 1)`` is per-cell, not a short panel.
+
+        Pipelines build per-cell values in this shape so they broadcast
+        against panels in arithmetic. Reshaping one instead of broadcasting
+        it silently emits ``n_cells`` values where ``n_cells * n_days``
+        were expected, which surfaces far downstream as a DataFrame
+        length mismatch.
+        """
+        sorted_df = panels.sort_for_panels(_frame())
+        panel = panels.build_cell_panels(sorted_df)[0]
+        out = panel.flatten(np.array([[1.0], [2.0], [3.0]]))
+        assert out.shape == (panel.n_cells * panel.n_days,)
+        assert out.tolist() == [1.0] * 6 + [2.0] * 6 + [3.0] * 6
+
+    def test_column_vector_and_1d_agree(self) -> None:
+        sorted_df = panels.sort_for_panels(_frame())
+        panel = panels.build_cell_panels(sorted_df)[0]
+        values = np.array([4.0, 5.0, 6.0])
+        np.testing.assert_array_equal(
+            panel.flatten(values), panel.flatten(values[:, None]),
+        )

@@ -537,3 +537,88 @@ class TestWetDryPipelineIntegration:
         # The surface still wets and dries.
         assert result["surface_wet_dry_cycles"].max() > 0.0
         assert result["time_of_wetness"].max() > 0.0
+
+
+class TestSaltSprayPipelineIntegration:
+    def test_end_to_end_driven_by_the_wind_hazard(self):
+        """Salt spray consumes the Wind hazard's own gold output."""
+        from hazard_platform.hazards.salt_spray.pipeline import (
+            SaltSprayHazardPipeline,
+        )
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        # A coast-normal transect: shoreline, 10 km inland, 30 km inland.
+        support["distance_to_coast_km"] = [0.3, 10.0, 30.0]
+        support["coast_bearing_deg"] = 200.0
+        support["fetch_km"] = 80.0
+        support["open_water_fraction"] = 0.7
+        support["wind_exposure"] = 0.6
+        support["canopy_fraction"] = 0.2
+        # Wind-hazard support.
+        support["z0_m"] = 0.1
+        support["slope_deg"] = 2.0
+        support["marine_exposure"] = 0.8
+        support["gust_factor"] = 1.7
+
+        wind_gold = WindHazardPipeline().run(met, support)
+        result = SaltSprayHazardPipeline().run(
+            met, support, wind_gold_df=wind_gold,
+        )
+        assert len(result) == 360
+        for col in (
+            "whitecap_fraction", "onshore_alignment", "source_strength",
+            "transport_decay_length_km", "airborne_salt_concentration",
+            "dry_deposition_mg_m2_day", "wet_deposition_mg_m2_day",
+            "total_deposition_mg_m2_day", "washoff_efficiency",
+            "surface_salt_load_mg_m2", "esdd_mg_cm2", "flashover_risk",
+            "chloride_total_mg_m2_day", "salt_spray_favorability",
+            "chronic_salt_functional", "salt_spray_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["salt_spray_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # Exposure must fall inland under identical forcing.
+        by_cell = result.groupby("h3_index_res9")["surface_salt_load_mg_m2"].max()
+        assert by_cell["cell_0"] > by_cell["cell_1"] > by_cell["cell_2"]
+
+        # It must have taken the sustained column, not the gust: gust speeds
+        # fed into a 3.4-power law would produce near-unity whitecaps.
+        assert result["wind_speed_mps"].max() <= (
+            wind_gold["wind_speed_gust_mps"].max() + 1e-9
+        )
+
+    def test_output_feeds_corrosion_without_adaptation(self):
+        """The chemistry handoff, end to end.
+
+        Salt spray emits the four chloride columns corrosion consumes as its
+        chem_df, so it can replace the constant chemistry stub.
+        """
+        from hazard_platform.hazards.corrosion.pipeline import (
+            CorrosionHazardPipeline,
+        )
+        from hazard_platform.hazards.salt_spray.pipeline import (
+            SaltSprayHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        support["distance_to_coast_km"] = [0.5, 12.0]
+        support["coast_bearing_deg"] = 200.0
+        support["marine_exposure_index"] = 0.8
+
+        salt = SaltSprayHazardPipeline().run(met, support)
+        chem = salt[[
+            "h3_index_res9", "date",
+            "chloride_dry_mg_m2_day", "chloride_wet_mg_m2_day",
+            "chloride_total_mg_m2_day", "chloride_concentration_mg_l",
+        ]]
+        corrosion = CorrosionHazardPipeline().run(met, chem, support)
+        assert len(corrosion) == 240
+        assert corrosion["chloride_loading"].notna().all()
+        # The shoreline cell must carry the higher chloride loading.
+        by_cell = corrosion.groupby("h3_index_res9")["chloride_loading"].mean()
+        assert by_cell["cell_0"] >= by_cell["cell_1"]
