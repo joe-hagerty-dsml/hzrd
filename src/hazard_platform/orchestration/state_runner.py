@@ -46,10 +46,12 @@ from hazard_platform.config.loader import load_domain_config
 from hazard_platform.config.models import BoundingBox, DomainConfig
 from hazard_platform.foundation.resolution import build_resolution_crosswalk
 from hazard_platform.foundation.terrain import kernels as _terrain_kernels
+from hazard_platform.foundation.terrain.config import TerrainFoundationConfig
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
@@ -389,6 +391,38 @@ def _mock_support_frames(
     # degrees apart on this alone.
     thermal_sag_sup["line_bearing_deg"] = 90.0
 
+    # Galloping support — the only hazard needing BOTH conductor geometry
+    # and line orientation, because amplitude scales with span while the
+    # phase spacing it has to close does not, and only the crosswind
+    # component excites the motion. Asset attributes again, so constants
+    # until a registry exists; span/sag/spacing are set as a coherent set
+    # for a typical distribution line.
+    galloping_sup = sup.copy()
+    galloping_sup["span_m"] = 250.0
+    galloping_sup["sag_fraction"] = 0.025
+    galloping_sup["phase_spacing_m"] = 4.0
+    galloping_sup["line_bearing_deg"] = 90.0
+    # Shelter comes from the FOUNDATION exposure kernel with the terrain
+    # engine's own config, rather than a hand-rolled roughness proxy, so
+    # galloping shelter and the terrain gold agree by construction.
+    _terr_cfg = TerrainFoundationConfig()
+    galloping_sup["wind_exposure"] = _terrain_kernels.wind_exposure(
+        sup["slope_deg"].to_numpy(dtype=float),
+        sup["aspect_deg"].to_numpy(dtype=float),
+        sup["nlcd_class"].to_numpy(),
+        _terrain_kernels.coastal_exposure(
+            sup["distance_to_coast_km"].to_numpy(dtype=float),
+            _terr_cfg.coastal_decay_lambda_km_inv,
+        ),
+        nlcd_cover_exposure=_terr_cfg.wind_exposure_by_nlcd,
+        default_cover_exposure=_terr_cfg.wind_exposure_default,
+        prevailing_wind_direction_deg=_terr_cfg.prevailing_wind_direction_deg,
+        w_slope=_terr_cfg.wind_exposure_weight_slope,
+        w_aspect=_terr_cfg.wind_exposure_weight_aspect,
+        w_cover=_terr_cfg.wind_exposure_weight_cover,
+        w_coastal=_terr_cfg.wind_exposure_weight_coastal,
+    )
+
     return {
         "wind": wind,
         "drought": drought,
@@ -400,6 +434,7 @@ def _mock_support_frames(
         "salt_spray": salt_sup,
         "wind_fatigue": wind_fatigue_sup,
         "thermal_sag": thermal_sag_sup,
+        "galloping": galloping_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -454,6 +489,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("salt_spray", "salt_spray_hazard_index"),
     ("wind_fatigue", "wind_fatigue_hazard_index"),
     ("thermal_sag", "thermal_sag_hazard_index"),
+    ("galloping", "galloping_hazard_index"),
 ]
 
 
@@ -506,6 +542,16 @@ def _run_hazards(
     logger.info("hazard: thermal_sag")
     golds["thermal_sag"] = ThermalSagHazardPipeline().run(
         met, support["thermal_sag"], wind_gold_df=golds["wind"],
+    )
+    # Galloping is the only hazard consuming TWO parent golds, because it is
+    # a coincidence hazard: it needs the wind gold for the site-adjusted
+    # sustained speed and the ice gold for the deposit that makes the
+    # section aerodynamically unstable. With no ice there is no galloping
+    # however hard the wind blows, so it must run after both.
+    logger.info("hazard: galloping")
+    golds["galloping"] = GallopingHazardPipeline().run(
+        met, support["galloping"],
+        wind_gold_df=golds["wind"], ice_gold_df=golds["ice"],
     )
     return golds
 

@@ -43,6 +43,7 @@ flowchart TD
     SALT[Salt Spray]
     FATIGUE[Wind-Induced Fatigue]
     TSAG[Thermal Sag]
+    GALLOP[Galloping Support]
 
     %% Dependencies
     T --> WIND
@@ -110,6 +111,22 @@ flowchart TD
     T --> SALT
     WIND --> SALT
     M --> SALT
+
+    T --> FATIGUE
+    E --> FATIGUE
+    WIND --> FATIGUE
+
+    E --> TSAG
+    T --> TSAG
+    WIND --> TSAG
+
+    %% Galloping is the only hazard with TWO upstream hazards: it is a
+    %% coincidence of ice on the conductor and wind in the excitation band.
+    E --> GALLOP
+    P --> GALLOP
+    T --> GALLOP
+    WIND --> GALLOP
+    ICE --> GALLOP
 ```
 
 `*` = future hazards.
@@ -133,6 +150,7 @@ flowchart TD
 | Salt Spray         | Terrain, Moisture, Energy, Temporal               | Wind (gold) -> feeds Corrosion chem |
 | Wind-Induced Fatigue | Terrain, Energy, Temporal, Climatology           | Wind (gold); aeolian band, rough terrain protects |
 | Thermal Sag        | Energy, Terrain, Temporal, Climatology            | Wind (gold); wind is protective, geometry decides |
+| Galloping Support  | Energy, Phase, Terrain, Temporal, Climatology      | Wind **and** Ice (golds); coincidence hazard, non-monotonic in ice load |
 
 ## Foundation inter-engine deps
 

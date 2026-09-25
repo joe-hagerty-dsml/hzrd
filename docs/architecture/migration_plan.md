@@ -121,7 +121,16 @@ Only after Phase D passes:
   hazard gold. Computes an IEEE-738-shaped conductor heat balance, so
   wind is PROTECTIVE here - the third distinct sign on wind across the
   three wind-consuming hazards.
-- Galloping Support
+- Galloping Support — **DONE** (`hazards/galloping/`,
+  `gold.grid_daily_galloping`). A *support* model and the only hazard
+  consuming TWO parent golds: it needs the Wind gold for sustained site
+  speed and the Ice gold for the deposit that makes the conductor section
+  unstable. Without ice, onset is identically zero. Its central claim is
+  that galloping is an ice SHAPE problem, not an ice MASS one: the Den
+  Hartog margin is non-monotonic in ice load, so a heavy rime deposit is
+  safer than a light glaze one and the Ice hazard index ranks these cells
+  the wrong way round. It also carries a *fourth* distinct sign on wind -
+  an excitation BAND, so a gale is safer than a moderate breeze.
 
 These consume foundations from the start — no retrofit needed.
 

@@ -69,6 +69,12 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     # model already computes an endurance-limited S-N damage sum on
     # bending strain internally.
     "wind_fatigue":  "miner",
+    # Galloping is deliberately NOT Miner. It is tempting - the motion is
+    # cyclic at 0.1-1 Hz - but the damage that matters is a phase-contact
+    # flashover during a single episode, an EVENT, and the conductor is
+    # undamaged once the ice melts. The shock loading on hardware that would
+    # justify a fatigue sum is not what the index scores. So
+    # cumulative-only, like thermal_sag and flood.
     # Thermal sag is an event/threshold hazard, not an accumulation: a
     # clearance violation on a hot calm afternoon is a discrete
     # exposure, and the span recovers completely when it cools. So

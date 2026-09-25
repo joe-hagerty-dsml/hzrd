@@ -40,7 +40,7 @@ reuse the same topology; mode is selected per run via config.
    ├── Salt Spray                 (Terrain, Moisture; needs Wind gold)
    ├── Wind-Induced Fatigue       (Terrain, Energy; needs Wind gold)
    ├── Thermal Sag                (Energy, Terrain; needs Wind gold)
-   └── Galloping                  (Wind + Ice + Wet Snow)
+   └── Galloping Support          (needs Wind gold AND Ice gold)
 
 7. Future asset-level physical models
    └── consume hazards + foundation outputs

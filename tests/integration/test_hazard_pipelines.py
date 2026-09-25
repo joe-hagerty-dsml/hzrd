@@ -854,3 +854,144 @@ class TestThermalSagPipelineIntegration:
             sag.groupby("h3_index_res9")["sag_m"].max()[calm]
             > sag.groupby("h3_index_res9")["sag_m"].max()[breezy]
         )
+
+
+class TestGallopingPipelineIntegration:
+    def test_end_to_end_driven_by_the_wind_and_ice_hazards(self):
+        """The only hazard fed by TWO real parent golds."""
+        from hazard_platform.hazards.galloping.pipeline import (
+            GallopingHazardPipeline,
+        )
+        from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        grid = _make_grid(3)
+        # Identical weather across cells, so the only thing varying is
+        # geometry - which is precisely the claim under test.
+        met = _uniform_met(grid, 120)
+        support = grid.copy()
+        # Span/spacing transect: amplitude grows while the gap it has to
+        # close shrinks.
+        support["span_m"] = [140.0, 280.0, 420.0]
+        support["sag_fraction"] = [0.018, 0.030, 0.042]
+        support["phase_spacing_m"] = [6.5, 4.0, 2.8]
+        support["line_bearing_deg"] = 90.0
+        support["wind_exposure"] = 0.7
+        # Wind-hazard support.
+        support["z0_m"] = 0.1
+        support["slope_deg"] = 2.0
+        support["marine_exposure"] = 0.3
+        support["gust_factor"] = 1.7
+
+        wind_gold = WindHazardPipeline().run(met, support)
+        ice_gold = IceHazardPipeline().run(met, support)
+        result = GallopingHazardPipeline().run(
+            met, support, wind_gold_df=wind_gold, ice_gold_df=ice_gold,
+        )
+        assert len(result) == 360
+        for col in (
+            "ice_load_proxy", "ice_eccentricity", "den_hartog_margin",
+            "aerodynamic_instability", "ice_presence", "crosswind_mps",
+            "galloping_wind_window", "wind_shelter", "galloping_onset",
+            "galloping_amplitude_m", "phase_contact_risk",
+            "galloping_episode_days_30d", "galloping_favorability",
+            "chronic_galloping_functional", "galloping_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["galloping_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # Instability is a weather property, so it is identical across the
+        # three spans...
+        instab = result.groupby("h3_index_res9")[
+            "aerodynamic_instability"
+        ].max()
+        assert instab["cell_0"] == pytest.approx(instab["cell_2"], rel=1e-9)
+        # ...while whether the motion closes on another phase is decided
+        # entirely by geometry.
+        contact = result.groupby("h3_index_res9")["phase_contact_risk"].max()
+        assert contact["cell_0"] < contact["cell_1"] < contact["cell_2"]
+
+    def test_no_ice_gold_means_no_galloping_however_hard_the_wind_blows(self):
+        """A bare conductor is round, and round sections do not gallop."""
+        from hazard_platform.hazards.galloping.pipeline import (
+            GallopingHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _uniform_met(grid, 90)
+        # Squarely inside the excitation band and squarely in the glaze
+        # temperature range: every leg but the ice is present.
+        met["wind_speed_mps"] = 10.0
+        met["wind_direction_deg"] = 0.0
+        support = grid.copy()
+        support["line_bearing_deg"] = 90.0
+
+        result = GallopingHazardPipeline().run(met, support)
+        assert (result["galloping_onset"] == 0.0).all()
+        assert (result["galloping_amplitude_m"] == 0.0).all()
+        # The near-miss diagnostic still records that the wind was right.
+        assert result["galloping_favorability"].max() > 0.0
+
+    def test_inverts_the_ice_hazard_ranking_on_deposit_load(self):
+        """Ice Accretion ranks by mass; this model inverts that ranking.
+
+        The ice gold is synthesized here rather than run, because the real
+        Ice pipeline's load is a function of weather and varying the weather
+        would confound the thing under test. What is being checked is the
+        mapping from load to instability, not how load arises.
+        """
+        from hazard_platform.hazards.galloping.pipeline import (
+            GallopingHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _uniform_met(grid, 90)
+        met["wind_speed_mps"] = 10.0
+        met["wind_direction_deg"] = 0.0
+        light, heavy = grid["h3_index_res9"].tolist()
+        support = grid.copy()
+        support["span_m"] = 300.0
+        support["sag_fraction"] = 0.03
+        support["phase_spacing_m"] = 4.0
+        support["line_bearing_deg"] = 90.0
+        support["wind_exposure"] = 0.7
+
+        ice_gold = met[["h3_index_res9", "date"]].copy()
+        ice_gold["cumulative_icing_exposure_3d"] = np.where(
+            ice_gold["h3_index_res9"] == light, 2.0, 9.0,
+        )
+        result = GallopingHazardPipeline().run(
+            met, support, ice_gold_df=ice_gold,
+        )
+        onset = result.groupby("h3_index_res9")["galloping_onset"].mean()
+        load = result.groupby("h3_index_res9")["ice_load_proxy"].mean()
+        # The heavy cell carries 4.5x the ice...
+        assert load[heavy] > 4.0 * load[light]
+        # ...and is the SAFER of the two, because a thick deposit tends back
+        # toward a symmetric, stable section. Ranking on the Ice hazard
+        # index would put these two the other way round.
+        assert onset[heavy] < onset[light]
+
+    def test_orientation_alone_changes_the_answer(self):
+        from hazard_platform.hazards.galloping.pipeline import (
+            GallopingHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _uniform_met(grid, 90)
+        met["wind_speed_mps"] = 10.0
+        met["wind_direction_deg"] = 0.0
+        crossed, aligned = grid["h3_index_res9"].tolist()
+        support = grid.copy()
+        support["line_bearing_deg"] = np.where(
+            support["h3_index_res9"] == crossed, 90.0, 0.0,
+        )
+        ice_gold = met[["h3_index_res9", "date"]].copy()
+        ice_gold["cumulative_icing_exposure_3d"] = 2.0
+
+        result = GallopingHazardPipeline().run(
+            met, support, ice_gold_df=ice_gold,
+        )
+        onset = result.groupby("h3_index_res9")["galloping_onset"].max()
+        # Identical weather, identical ice, identical geometry. The line is
+        # simply turned into the wind, and the hazard disappears.
+        assert onset[crossed] > 0.3
+        assert onset[aligned] == 0.0
