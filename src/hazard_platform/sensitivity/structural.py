@@ -573,6 +573,79 @@ def _wind_fatigue_variants() -> list[StructuralVariant]:
     ]
 
 
+def _thermal_sag_variants() -> list[StructuralVariant]:
+    """Three readings of what sets conductor temperature.
+
+    Variant C is the reading ``hazards.thermal`` embodies - air temperature
+    is the temperature - so comparing against it asks directly whether the
+    heat balance earns its keep. It does not merely shift magnitudes: C is
+    blind to wind entirely, so it cannot tell a dangerous calm afternoon
+    from a safe breezy one and ranks cells by climate rather than by
+    exposure.
+    """
+    Ta = sp.Symbol("T_a", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Q = sp.Symbol("Q", nonnegative=True)
+    I = sp.Symbol("I", nonnegative=True)  # noqa: E741 - matches the physics
+    L = sp.Symbol("L", positive=True)
+    Hh = sp.Symbol("H_h", positive=True)
+
+    d = sp.Rational(28, 1000)
+    q_in = I ** 2 * sp.Rational(7, 100000) + sp.Rational(1, 2) * Q * d
+
+    def _sag(t_cond: sp.Expr) -> sp.Expr:
+        elong = sp.Rational(23, 1000000) * (t_cond - 20)
+        s0 = sp.Rational(25, 1000)
+        return L * sp.sqrt(
+            sp.Rational(3, 8) * (sp.Rational(8, 3) * s0 ** 2 + elong),
+        )
+
+    def _risk(t_cond: sp.Expr) -> sp.Expr:
+        return 1 / (1 + sp.exp((Hh - _sag(t_cond) - 7) / sp.Rational(1, 2)))
+
+    # Variant A: IEEE-738-shaped balance (the implemented form). The U^0.6
+    # term makes cooling steepest near calm.
+    t_ieee = Ta + q_in / (
+        d * (sp.Rational(36, 10) + sp.Rational(21, 10) * (U / d) ** sp.Rational(6, 10))
+    )
+    # Variant B: LINEAR wind cooling - isolates whether the sub-unity
+    # exponent matters or only the presence of wind does.
+    t_linear = Ta + q_in / (d * (sp.Rational(36, 10) + sp.Rational(21, 10) * U / d))
+    # Variant C: air temperature IS the conductor temperature - the
+    # hazards.thermal reading, blind to wind, sun and loading alike.
+    t_air = Ta
+
+    syms = {
+        "temperature_max_c": Ta, "wind_speed_mps": U, "radiation_wm2": Q,
+        "current_a": I, "span_m": L, "attachment_height_m": Hh,
+    }
+
+    # Variant C has no free constant to scale (it is just T_a), so the three
+    # are NOT baseline-matched here - unlike the other hazards' variant
+    # sets. That is deliberate: the disagreement being probed is precisely
+    # that C predicts a different conductor temperature, and normalising it
+    # away would erase the thing under test. The ensemble spread for this
+    # hazard should therefore be read as "how differently do these forms
+    # answer", not as a calibration band.
+    return [
+        StructuralVariant(
+            "IEEE 738 heat balance",
+            "Original (U^0.6 convection; cooling steepest near calm)",
+            AnalyticalModel("thermal_sag", _risk(t_ieee), syms, ""),
+        ),
+        StructuralVariant(
+            "Linear wind cooling",
+            "Isolates whether the sub-unity exponent matters",
+            AnalyticalModel("thermal_sag", _risk(t_linear), syms, ""),
+        ),
+        StructuralVariant(
+            "Air temperature only",
+            "The hazards.thermal reading: blind to wind, sun and loading",
+            AnalyticalModel("thermal_sag", _risk(t_air), syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
@@ -583,6 +656,7 @@ STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "wet_dry": _wet_dry_variants,
     "salt_spray": _salt_spray_variants,
     "wind_fatigue": _wind_fatigue_variants,
+    "thermal_sag": _thermal_sag_variants,
 }
 
 

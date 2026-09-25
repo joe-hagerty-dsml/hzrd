@@ -39,7 +39,7 @@ reuse the same topology; mode is selected per run via config.
    ├── Wet-Dry Cycling            (Moisture, Hydrology, Soil, Energy)
    ├── Salt Spray                 (Terrain, Moisture; needs Wind gold)
    ├── Wind-Induced Fatigue       (Terrain, Energy; needs Wind gold)
-   ├── Thermal Sag                (Thermal + Wind + Forecast)
+   ├── Thermal Sag                (Energy, Terrain; needs Wind gold)
    └── Galloping                  (Wind + Ice + Wet Snow)
 
 7. Future asset-level physical models

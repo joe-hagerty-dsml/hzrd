@@ -1,0 +1,120 @@
+thermal_sag_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — the structure is trustworthy, the absolute
+  # temperatures are not.
+  #
+  # REAL physical constants: Stefan-Boltzmann, the aluminium thermal
+  # expansion coefficient (2.3e-5 /C) and resistance temperature
+  # coefficient (0.004 /C), and the catenary geometry.
+  #
+  # NOT calibrated:
+  #   - heat_balance.natural_coefficient / forced_coefficient. These set the
+  #     absolute conductor temperature, and sag follows it directly. The
+  #     SHAPE (forced_exponent 0.6, max() not sum) is IEEE 738; the
+  #     coefficients are representative, not derived for a specific
+  #     conductor.
+  #   - conductor.default_current_a is a fleet-typical PLACEHOLDER. Loading
+  #     is the input this model is most sensitive to after wind, so a real
+  #     per-circuit loading profile is the single biggest improvement
+  #     available here.
+  #   - geometry defaults are typical distribution values. Where a real
+  #     asset registry exists, span / attachment height / design clearance
+  #     should come from it: they decide whether a given conductor
+  #     temperature is harmless or a violation.
+  #
+  # So read conductor_temperature_c and sag_m as physically-shaped
+  # estimates, NOT as a substitute for a thermal rating study, and
+  # clearance_violation_risk as a relative ranking.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    wind_max_mps: 90.0
+    radiation_max_wm2: 1400.0
+
+  # IEEE-738-shaped heat balance. TWO structural points that matter more
+  # than the coefficients:
+  #
+  #   1. forced_exponent < 1. Because U^0.6 rises fastest near zero, the
+  #      FIRST metre per second of wind removes far more heat than the
+  #      sixth. The dangerous regime is near-calm, and the hottest air
+  #      temperature of a year is routinely NOT the worst sag day.
+  #   2. Convection and radiation combine by MAXIMUM, not sum (IEEE 738):
+  #      the two mechanisms do not superpose, the stronger governs. That is
+  #      also why radiation cannot be dropped — it floors the cooling in
+  #      dead calm, which is exactly this model's critical regime.
+  heat_balance:
+    natural_coefficient: 3.6
+    forced_coefficient: 2.1
+    forced_exponent: 0.6
+    emissivity: 0.5
+    absorptivity: 0.5
+    # A parallel wind still cools, just far less than a crosswind — which is
+    # why two identical circuits in the same weather can run tens of degrees
+    # apart on orientation alone.
+    parallel_wind_floor: 0.35
+    # Fixed iteration count rather than a convergence test, so cost is
+    # deterministic and identical for every cell. heat_balance_residual_w_m
+    # is emitted so convergence can be VERIFIED rather than assumed.
+    solve_iterations: 30
+    solve_relaxation: 0.5
+    max_rise_c: 120.0
+    default_radiation_wm2: 600.0
+    default_line_bearing_deg: 90.0
+
+  conductor:
+    default_diameter_m: 0.028
+    default_current_a: 500.0
+    resistance_ohm_per_m_at_20c: 7.0e-5
+    resistance_temperature_coefficient: 0.004
+    expansion_coefficient_per_c: 2.3e-5
+    reference_temp_c: 20.0
+
+  # Span geometry is what turns a temperature into a violation. Sag scales
+  # with span LENGTH while the clearance budget does not, so the same
+  # conductor temperature is harmless on a short high span and a violation
+  # on a long low one. Two cells in identical weather rank differently on
+  # geometry alone.
+  geometry:
+    default_span_m: 250.0
+    default_attachment_height_m: 12.0
+    default_design_clearance_m: 7.0
+    reference_sag_fraction: 0.025
+    violation_scale_m: 0.5
+    sag_exceedance_threshold_m: 0.5
+    exceedance_window_days: 30
+
+  favorability:
+    w_rise: 0.45
+    w_calm: 0.35
+    w_solar: 0.20
+    calm_reference_mps: 2.0
+    rise_reference_c: 60.0
+    solar_reference_wm2: 1000.0
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    c1_violation: 0.32
+    c2_favorability: 0.18
+    c3_sag: 0.18
+    c4_exceedance: 0.14
+    c5_chronic: 0.10
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.40
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only. NOTE no day loop: the heat balance is iterated, but
+  # that is an INNER solve at each timestep, not a recursion through time.
+  execution:
+    max_cells_per_panel: 1024

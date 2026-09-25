@@ -116,7 +116,11 @@ Only after Phase D passes:
   hazard gold. Scores aeolian vibration, which is worst at LOW steady
   winds, so it is close to uncorrelated with Wind Loading and inverts
   that model's roughness sign.
-- Thermal Sag Support
+- Thermal Sag Support — **DONE** (`hazards/thermal_sag/`,
+  `gold.grid_daily_thermal_sag`). A *support* model consuming the Wind
+  hazard gold. Computes an IEEE-738-shaped conductor heat balance, so
+  wind is PROTECTIVE here - the third distinct sign on wind across the
+  three wind-consuming hazards.
 - Galloping Support
 
 These consume foundations from the start — no retrofit needed.

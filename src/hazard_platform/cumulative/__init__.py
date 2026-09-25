@@ -69,6 +69,10 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     # model already computes an endurance-limited S-N damage sum on
     # bending strain internally.
     "wind_fatigue":  "miner",
+    # Thermal sag is an event/threshold hazard, not an accumulation: a
+    # clearance violation on a hot calm afternoon is a discrete
+    # exposure, and the span recovers completely when it cools. So
+    # cumulative-only, no damage kind - like flood.
     # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
     # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
     # nor for flood, where damage is event-driven inundation rather than

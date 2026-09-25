@@ -595,11 +595,61 @@ def _wind_fatigue() -> AnalyticalModel:
     )
 
 
+def _thermal_sag() -> AnalyticalModel:
+    Ta = sp.Symbol("T_a", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Q = sp.Symbol("Q", nonnegative=True)
+    I = sp.Symbol("I", nonnegative=True)  # noqa: E741 - matches the physics
+    L = sp.Symbol("L", positive=True)
+    Hh = sp.Symbol("H_h", positive=True)
+
+    d = sp.Rational(28, 1000)
+    # Heat in: Joule plus absorbed sunlight, per unit length.
+    q_in = I ** 2 * sp.Rational(7, 100000) + sp.Rational(1, 2) * Q * d
+    # Cooling conductance per degree. The U^0.6 term is the whole point:
+    # it rises fastest near zero, so dH/dU is LARGE and NEGATIVE at low
+    # wind and nearly flat at high wind. Wind is protective here, which
+    # inverts the sign the Wind Loading model carries.
+    conductance = d * (
+        sp.Rational(36, 10) + sp.Rational(21, 10) * (U / d) ** sp.Rational(6, 10)
+    )
+    t_cond = Ta + q_in / conductance
+    # Thermal elongation and the parabolic catenary sag.
+    elong = sp.Rational(23, 1000000) * (t_cond - 20)
+    s0 = sp.Rational(25, 1000)
+    sag = L * sp.sqrt(sp.Rational(3, 8) * ((sp.Rational(8, 3)) * s0 ** 2 + elong))
+    # Clearance against a 7 m design minimum, through a logistic.
+    margin = Hh - sag - 7
+    H = 1 / (1 + sp.exp(margin / sp.Rational(1, 2)))
+    return AnalyticalModel(
+        hazard_key="thermal_sag",
+        formula=H,
+        symbols={
+            "temperature_max_c": Ta,
+            "wind_speed_mps": U,
+            "radiation_wm2": Q,
+            "current_a": I,
+            "span_m": L,
+            "attachment_height_m": Hh,
+        },
+        description=(
+            "Conductor heat balance -> thermal elongation -> catenary sag "
+            "-> clearance violation. sigmoid(-(H_h - S - 7)/0.5) with "
+            "S = L*sqrt(3/8*(8/3*s0^2 + alpha*(T_c-20))) and "
+            "T_c = T_a + (I^2*R + 0.5*Q*d)/(d*(3.6 + 2.1*(U/d)^0.6)). "
+            "Two things no air-temperature model has: dH/dU is NEGATIVE "
+            "(wind is protective, inverting the Wind Loading sign) and "
+            "steepest near calm because of the 0.6 exponent; and dH/dL is "
+            "large, so geometry not temperature decides violations."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
         _flood(), _frost_heave(), _wet_dry(), _salt_spray(),
-        _wind_fatigue(),
+        _wind_fatigue(), _thermal_sag(),
     )
 }
 
