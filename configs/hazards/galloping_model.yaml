@@ -1,0 +1,127 @@
+galloping_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — the structure is literature-anchored, the numbers
+  # are not fitted.
+  #
+  # STRUCTURE that is real physics:
+  #   - the Den Hartog criterion (instability when dC_L/dalpha + C_D < 0)
+  #   - the glaze-vs-rime dependence on temperature: wet growth near 0 C
+  #     makes a thin eccentric crescent, cold dry growth makes a thick
+  #     near-symmetric sleeve
+  #   - only the CROSSWIND component changes the angle of attack
+  #   - amplitude scaling with span and sag; contact risk against spacing
+  #
+  # NOT calibrated:
+  #   - ice_shape.lift_slope_gain and thickness_symmetry_scale together set
+  #     WHERE on the ice-load axis the instability peaks. That position is
+  #     the single most consequential uncalibrated choice in the model.
+  #   - amplitude.amplitude_coefficient converts a dimensionless onset into
+  #     metres. Absolute amplitudes are indicative only.
+  #   - wind.low_mps / high_mps bound the excitation band. Real bands are
+  #     conductor- and deposit-specific.
+  #
+  # And one input dominates: the ice-load proxy is the Ice hazard's
+  # accumulated icing EXPOSURE, an index rather than a measured radial
+  # thickness. A cell's position on the non-monotonic load curve is
+  # therefore the least certain quantity here.
+  #
+  # Read the outputs as a relative ranking of galloping-prone cells and
+  # days, NOT as predicted amplitude or event probability.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 40.0
+    wind_max_mps: 90.0
+
+  # The model's central claim: galloping is an ice SHAPE problem, not an ice
+  # MASS problem. A bare conductor is circular and stable however hard the
+  # wind blows; a lightly glazed one is an aerofoil.
+  #
+  # thickness_symmetry_scale is what makes instability NON-MONOTONIC in ice
+  # load — enough ice is needed to deform the section, but a very thick
+  # deposit tends back toward symmetry and loses the lift slope. So the
+  # stability margin is most negative at MODERATE ice, and a heavy rime load
+  # can be safer than a light glaze one. This is why ranking cells by the
+  # Ice hazard index gets the galloping order wrong.
+  ice_shape:
+    glaze_temp_c: -1.0
+    glaze_sigma_c: 3.0
+    eccentricity_wind_reference_mps: 5.0
+    lift_slope_gain: 6.0
+    drag_coefficient: 1.0
+    load_reference: 1.0
+    thickness_symmetry_scale: 2.0
+    instability_scale: 0.4
+    # Below this accumulated icing there is effectively no deposit to
+    # deform the section, so onset is gated off entirely.
+    ice_presence_reference: 0.5
+
+  # Sits deliberately HIGHER than the aeolian band in hazards.wind_fatigue:
+  # galloping needs real wind, vortex-induced fatigue needs a steady breeze.
+  # The two wind-driven conductor-motion hazards therefore do not co-locate.
+  wind:
+    low_mps: 5.0
+    high_mps: 20.0
+    edge_sigma_mps: 4.0
+    shelter_weight: 0.4
+    default_wind_exposure: 0.5
+    default_line_bearing_deg: 90.0
+
+  # Amplitude is a SPAN property; contact is a SPACING property. The same
+  # instability is centimetres on a short taut span and metres on a long
+  # slack one.
+  #
+  # amplitude_coefficient is anchored so full onset gives a peak-to-peak
+  # amplitude of ~0.5-0.7x the static sag (the observed single-loop range).
+  # Below roughly 0.05 the amplitude never approaches a 4 m phase spacing,
+  # phase_contact_risk pins near zero everywhere and the c1_contact weight
+  # becomes dead weight. At 0.1 contact separates on geometry: ~0.04 on a
+  # short taut span against ~0.99 on a long slack one.
+  amplitude:
+    amplitude_coefficient: 0.1
+    max_amplitude_m: 8.0
+    contact_scale_m: 0.8
+    default_span_m: 250.0
+    default_sag_fraction: 0.025
+    default_phase_spacing_m: 4.0
+    episode_threshold: 0.2
+    episode_window_days: 30
+
+  # Additive, while kernels.galloping_onset stays MULTIPLICATIVE — so the
+  # output carries both a near-miss diagnostic and a probability that
+  # correctly reads zero when any one leg is missing.
+  favorability:
+    w_instability: 0.4
+    w_wind: 0.3
+    w_ice: 0.3
+
+  chronic:
+    kappa: 1.5
+
+  # Contact risk carries the most weight — it is the outage mechanism — with
+  # onset kept separate because a span can gallop hard without closing on
+  # another phase, and that still shock-loads hardware and structures.
+  hazard_index:
+    c1_contact: 0.30
+    c2_onset: 0.22
+    c3_amplitude: 0.18
+    c4_episode: 0.12
+    c5_chronic: 0.10
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.35
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only. NOTE no day loop: galloping onset is a same-day
+  # coincidence of ice, wind and geometry, so the whole pipeline is one
+  # vectorized pass with no sequential-in-time recursion.
+  execution:
+    max_cells_per_panel: 1024

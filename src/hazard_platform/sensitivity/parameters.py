@@ -424,10 +424,65 @@ THERMAL_SAG = HazardParameterManifest(
 )
 
 
+GALLOPING = HazardParameterManifest(
+    hazard_key="galloping",
+    output_col="galloping_hazard_index",
+    # Baselines anchored on the regime that actually produces galloping: a
+    # wet-glaze event near -2 C, a MODERATE ice load, and a crosswind inside
+    # the excitation band on a long slack span.
+    #
+    # Two baseline choices carry the model's claims and must not be
+    # "improved" toward more extreme weather:
+    #
+    #   1. ice_load_index sits at 2.0, near the PEAK of the non-monotonic
+    #      Den Hartog response. Raising it to a severe icing load moves the
+    #      baseline DOWN the curve (a thick deposit tends back toward a
+    #      symmetric, stable section), and the elasticity on ice load would
+    #      then read negative - correct for the model, but it hides that the
+    #      response is non-monotonic rather than protective.
+    #   2. temperature_c sits at -2 C, in the wet-growth band. A colder
+    #      baseline rimes the deposit, drives eccentricity to ~0 and flattens
+    #      every other elasticity to noise.
+    parameters=(
+        _met("temperature_c", -2.0, -30.0, 5.0, "deg C",
+             "Mean air temp. Sets deposit SHAPE, not amount: wet glaze near "
+             "-1 C is eccentric and unstable, cold rime is symmetric and "
+             "stable"),
+        _met("wind_speed_mps", 10.0, 0.0, 40.0, "m/s",
+             "Sustained site wind. NON-MONOTONIC - an excitation band, so a "
+             "gale is safer than a moderate breeze"),
+        _met("wind_direction_deg", 30.0, 0.0, 360.0, "deg",
+             "Wind direction. Only the component NORMAL to the conductor "
+             "changes the angle of attack, so orientation alone can remove "
+             "the hazard"),
+        _support("ice_load_index", 2.0, 0.0, 15.0, "index",
+                 "Accumulated icing exposure from the Ice hazard gold. The "
+                 "dominant input and the least certain: it is an index, not a "
+                 "measured radial thickness, so a cell's POSITION on the "
+                 "non-monotonic load curve is uncertain"),
+        _support("span_m", 300.0, 80.0, 500.0, "m",
+                 "Span length. Amplitude scales with it while phase spacing "
+                 "does not, so geometry decides whether instability becomes "
+                 "contact"),
+        _support("sag_fraction", 0.03, 0.01, 0.06, "fraction",
+                 "Static sag as a fraction of span. A slacker conductor is "
+                 "freer to swing"),
+        _support("phase_spacing_m", 4.0, 2.0, 10.0, "m",
+                 "Phase-to-phase conductor spacing - the distance the "
+                 "amplitude has to close for a flashover"),
+        _support("line_bearing_deg", 90.0, 0.0, 180.0, "deg",
+                 "Line orientation, which with wind direction sets the "
+                 "crosswind component"),
+        _support("wind_exposure", 0.7, 0.0, 1.0, "fraction",
+                 "Terrain wind exposure; its complement shelters the span"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
         SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE, WET_DRY,
-        SALT_SPRAY, WIND_FATIGUE, THERMAL_SAG,
+        SALT_SPRAY, WIND_FATIGUE, THERMAL_SAG, GALLOPING,
     )
 }

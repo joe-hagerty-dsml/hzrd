@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 15 hazard models.
+"""Generate interactive visualizations for all 16 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,16 +6,19 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 15 models:
+The 16 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
     Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
-    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue, Thermal Sag.
+    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue, Thermal Sag,
+    Galloping Support.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
 their precursor builder pipelines, which synthesize their own precursors over
-the same date range from the grid.
+the same date range from the grid. Salt Spray, Wind-Induced Fatigue and
+Thermal Sag each consume the Wind hazard's gold; Galloping consumes both the
+Wind and the Ice golds.
 
 Usage::
 
@@ -42,6 +45,7 @@ from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
@@ -326,6 +330,43 @@ def run_wind_fatigue(ctx: RunContext) -> pd.DataFrame:
     )
 
 
+def _galloping_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Span/spacing transect from short-taut-wide to long-slack-tight.
+
+    This sweep is the model's claim made visible: onset is nearly uniform
+    along it because the weather is shared, yet contact risk runs from
+    negligible to near-certain. Amplitude grows with span and sag while the
+    phase spacing it has to close SHRINKS, so geometry alone moves the
+    hazard across its whole range.
+
+    Line bearing is also swept, so the crosswind component - and with it the
+    excitation - varies independently of speed.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["span_m"] = np.linspace(120.0, 450.0, n)
+    s["sag_fraction"] = np.linspace(0.015, 0.045, n)
+    s["phase_spacing_m"] = np.linspace(7.0, 2.5, n)
+    s["line_bearing_deg"] = np.linspace(0.0, 180.0, n)
+    s["wind_exposure"] = np.linspace(0.8, 0.3, n)
+    return s
+
+
+def run_galloping(ctx: RunContext) -> pd.DataFrame:
+    """Galloping, the only hazard driven by TWO parent golds.
+
+    It needs the Wind gold for site-adjusted sustained speed and the Ice
+    gold for the deposit that makes the section unstable - with no ice there
+    is no galloping however hard the wind blows.
+    """
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    ice_gold = IceHazardPipeline().run(ctx.met, ctx.grid)
+    return GallopingHazardPipeline().run(
+        ctx.met, _galloping_support(ctx.grid),
+        wind_gold_df=wind_gold, ice_gold_df=ice_gold,
+    )
+
+
 def run_thermal_sag(ctx: RunContext) -> pd.DataFrame:
     """Thermal Sag, driven by the Wind hazard's own gold output."""
     wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
@@ -428,6 +469,8 @@ HAZARDS: list[HazardSpec] = [
                "wind_fatigue_hazard_index", "Magma"),
     HazardSpec("thermal_sag", "Thermal Sag", run_thermal_sag,
                "thermal_sag_hazard_index", "Hot"),
+    HazardSpec("galloping", "Galloping Support", run_galloping,
+               "galloping_hazard_index", "Purp"),
 ]
 
 
