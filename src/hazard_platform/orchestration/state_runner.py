@@ -45,11 +45,13 @@ import pandas as pd
 from hazard_platform.config.loader import load_domain_config
 from hazard_platform.config.models import BoundingBox, DomainConfig
 from hazard_platform.foundation.resolution import build_resolution_crosswalk
+from hazard_platform.foundation.terrain import kernels as _terrain_kernels
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
@@ -331,6 +333,26 @@ def _mock_support_frames(
     )
     wet_dry_sup["ra_mj_m2_day"] = 22.0
 
+    # Salt spray support — the onshore gate needs a coastline BEARING, not
+    # just a distance, and the bearing is the more consequential of the two.
+    salt_sup = sup.copy()
+    salt_sup["distance_to_coast_km"] = sup["distance_to_coast_km"].clip(lower=0.0)
+    # Bearing proxy: no coastline geometry is wired yet, so this points at
+    # the domain's seaward side (the mean bearing from each cell toward the
+    # lowest-elevation, nearest-coast quadrant). Replace once
+    # foundation.spatial emits a real nearest-coast bearing — a wrong
+    # bearing is worse than a wrong distance here, because it gates
+    # everything rather than scaling it.
+    salt_sup["coast_bearing_deg"] = _coast_bearing_proxy(sup)
+    salt_sup["fetch_km"] = 50.0
+    salt_sup["open_water_fraction"] = (
+        _terrain_kernels.open_water_fraction_from_nlcd(
+            sup["nlcd_class"].to_numpy(),
+        )
+    )
+    salt_sup["wind_exposure"] = wind["marine_exposure"]
+    salt_sup["canopy_fraction"] = wet_dry_sup["canopy_fraction"]
+
     return {
         "wind": wind,
         "drought": drought,
@@ -339,8 +361,30 @@ def _mock_support_frames(
         "flood": flood_sup,
         "frost_heave": frost_sup,
         "wet_dry": wet_dry_sup,
+        "salt_spray": salt_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
+
+
+def _coast_bearing_proxy(sup: pd.DataFrame) -> pd.Series:
+    """Bearing from each cell toward the nearest coast, in degrees.
+
+    Placeholder geometry: points each cell at the centroid of the domain's
+    most coastal decile (nearest to the sea by the ingested
+    distance-to-coast field). That is a crude single-direction assumption
+    and is the dominant uncertainty in the salt-spray onshore gate — a real
+    nearest-coast bearing from foundation.spatial should replace it.
+    """
+    coastal = sup.nsmallest(max(len(sup) // 10, 1), "distance_to_coast_km")
+    target_lat = float(coastal["centroid_lat"].mean())
+    target_lon = float(coastal["centroid_lon"].mean())
+    d_lat = target_lat - sup["centroid_lat"]
+    # Longitude degrees shrink with latitude; use the mean for the proxy.
+    d_lon = (target_lon - sup["centroid_lon"]) * np.cos(
+        np.deg2rad(float(sup["centroid_lat"].mean())),
+    )
+    bearing = np.degrees(np.arctan2(d_lon, d_lat)) % 360.0
+    return bearing
 
 
 def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
@@ -369,6 +413,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("flood", "flood_hazard_index"),
     ("frost_heave", "frost_heave_hazard_index"),
     ("wet_dry", "wet_dry_hazard_index"),
+    ("salt_spray", "salt_spray_hazard_index"),
 ]
 
 
@@ -401,6 +446,13 @@ def _run_hazards(
     )
     logger.info("hazard: wet_dry")
     golds["wet_dry"] = WetDryHazardPipeline().run(met, support["wet_dry"])
+    # Salt spray consumes the wind gold computed above: generation goes as
+    # ~U^3.41, so it wants the site-adjusted sustained speed rather than
+    # raw met wind.
+    logger.info("hazard: salt_spray")
+    golds["salt_spray"] = SaltSprayHazardPipeline().run(
+        met, support["salt_spray"], wind_gold_df=golds["wind"],
+    )
     return golds
 
 

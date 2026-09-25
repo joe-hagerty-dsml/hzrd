@@ -30,6 +30,7 @@ from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
@@ -146,6 +147,18 @@ def _wet_dry_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _salt_spray_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the coastal geometry salt spray reads."""
+    support = _grid(n_cells)
+    support["distance_to_coast_km"] = np.linspace(0.2, 30.0, n_cells)
+    support["coast_bearing_deg"] = 200.0
+    support["fetch_km"] = 80.0
+    support["open_water_fraction"] = 0.7
+    support["wind_exposure"] = np.linspace(0.8, 0.3, n_cells)
+    support["canopy_fraction"] = 0.2
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -181,6 +194,16 @@ def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
     chem["sulfur_dry_mg_m2_day"] = 0.1 + 0.9 * ((phase * 11) % 1.0)
     chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.1 + 0.5 * ((phase * 13) % 1.0)
     return chem
+
+
+def _run_salt_spray(pipeline, met, support):
+    """Salt spray takes the wind gold as a third argument.
+
+    Passed as None here on purpose: the panel contracts are about batching,
+    and the met fallback exercises the same code path with one less moving
+    part. The wind-gold branch is covered in the pipeline tests.
+    """
+    return pipeline.run(met, support, None)
 
 
 def _run_corrosion(pipeline, met, support):
@@ -232,6 +255,10 @@ CASES = [
     HazardCase(
         "wet_dry", WetDryHazardPipeline, ("wet_dry_hazard_index",),
         support=_wet_dry_support,
+    ),
+    HazardCase(
+        "salt_spray", SaltSprayHazardPipeline, ("salt_spray_hazard_index",),
+        support=_salt_spray_support, runner=_run_salt_spray,
     ),
 ]
 IDS = [c.name for c in CASES]

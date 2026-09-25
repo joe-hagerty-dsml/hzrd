@@ -322,9 +322,45 @@ WET_DRY = HazardParameterManifest(
 )
 
 
+SALT_SPRAY = HazardParameterManifest(
+    hazard_key="salt_spray",
+    output_col="salt_spray_hazard_index",
+    # Baselines anchored on a near-shore cell during a moderate onshore
+    # blow with light rain - the regime the model is about. An offshore
+    # bearing zeroes the gate and makes every other elasticity degenerate,
+    # and a calm baseline sits below the whitecap threshold entirely.
+    parameters=(
+        _met("wind_speed_mps", 12.0, 0.0, 40.0, "m/s",
+             "Sustained site wind (whitecap source ~ U^3.41; NOT the gust)"),
+        # Deliberately 15 deg off the coast bearing below: sitting exactly
+        # on the cosine peak makes dH/dtheta_w identically zero and the
+        # direction elasticity degenerate, which would read as "direction
+        # does not matter" for the term that matters most.
+        _met("wind_direction_deg", 165.0, 0.0, 360.0, "deg",
+             "Wind bearing it blows FROM (onshore gate against coast bearing)"),
+        _met("precipitation_mm", 1.0, 0.0, 80.0, "mm/day",
+             "Daily precip (scavenges salt down AND washes it off - the "
+             "response is non-monotonic)"),
+        _met("relative_humidity_pct", 85.0, 20.0, 100.0, "%",
+             "RH (foundation.moisture surface wetness -> does the salt conduct)"),
+        _support("distance_to_coast_km", 2.0, 0.0, 40.0, "km",
+                 "Distance inland (foundation.terrain.coastal_exposure; "
+                 "transport decay)"),
+        _support("coast_bearing_deg", 180.0, 0.0, 360.0, "deg",
+                 "Bearing from the cell TO the coast - the other half of "
+                 "the onshore gate, and the most consequential support value"),
+        _support("fetch_km", 50.0, 1.0, 200.0, "km",
+                 "Open-water fetch upwind (limits how much the wind can raise)"),
+        _support("wind_exposure", 0.5, 0.0, 1.0, "index",
+                 "Terrain wind exposure (foundation.terrain.wind_shelter)"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
         SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE, WET_DRY,
+        SALT_SPRAY,
     )
 }

@@ -489,10 +489,61 @@ def _wet_dry() -> AnalyticalModel:
     )
 
 
+def _salt_spray() -> AnalyticalModel:
+    U = sp.Symbol("U", nonnegative=True)
+    theta = sp.Symbol(r"\theta_w", real=True)
+    d = sp.Symbol("d", nonnegative=True)
+    P = sp.Symbol("P", nonnegative=True)
+    bearing = sp.Symbol(r"\theta_c", real=True)
+
+    # Whitecap source, Monahan & O'Muircheartaigh. The exponent is the one
+    # literature-anchored number in the model and the reason dH/dU is so
+    # steep: a handful of windy days dominates the annual salt budget.
+    W = sp.Rational(384, 100000000) * sp.Max(U - 3, 0) ** sp.Rational(341, 100)
+    # Onshore gate: squared cosine of the angle between the wind bearing and
+    # the bearing to the coast. This is what makes salt delivery an
+    # INTERSECTION of strong wind and onshore flow rather than a property of
+    # location, so dH/dtheta_w is large near the lobe edge and zero once the
+    # wind has swung offshore.
+    A = sp.Max(sp.cos((theta - bearing) * sp.pi / 180), 0) ** 2
+    # Inland transport, with the decay length stretching with wind speed.
+    L = 2 * (1 + U / 10)
+    C = W * A * sp.exp(-d / L)
+    # Net surface retention: rain scavenges salt down but also washes it
+    # off, so the response is NON-MONOTONIC in P with a maximum at light
+    # rain. dH/dP therefore changes sign - no other hazard here does that
+    # for precipitation.
+    scavenge = 1 + P / (P + 3)
+    washoff = 1 - sp.Rational(9, 10) * sp.Max(P - 1, 0) / (sp.Max(P - 1, 0) + 8)
+    H = 40 * C * scavenge * washoff
+    return AnalyticalModel(
+        hazard_key="salt_spray",
+        formula=H,
+        symbols={
+            "wind_speed_mps": U,
+            "wind_direction_deg": theta,
+            "distance_to_coast_km": d,
+            "precipitation_mm": P,
+            "coast_bearing_deg": bearing,
+        },
+        description=(
+            "Marine aerosol generation, transport and retention. "
+            "40*W*A*exp(-d/L)*scavenge*washoff, where "
+            "W ~ max(U-3,0)^3.41 is the Monahan whitecap source, "
+            "A = max(cos(theta_w - theta_c),0)^2 is the onshore gate, "
+            "L = 2*(1+U/10) is the wind-stretched decay length, and the "
+            "scavenge/washoff pair makes H non-monotonic in P with a "
+            "maximum at light rain. Two sign changes no other hazard has: "
+            "dH/dP flips, and dH/dtheta_w vanishes once the wind is "
+            "offshore however hard it blows."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
-        _flood(), _frost_heave(), _wet_dry(),
+        _flood(), _frost_heave(), _wet_dry(), _salt_spray(),
     )
 }
 

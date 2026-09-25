@@ -15,7 +15,7 @@ from hazard_platform.sensitivity.parameters import ALL_MANIFESTS
 def test_every_analytical_model_covers_its_hazard() -> None:
     expected_hazards = {
         "wind", "drought", "ice", "snow", "soil", "thermal", "corrosion",
-        "flood", "frost_heave", "wet_dry",
+        "flood", "frost_heave", "wet_dry", "salt_spray",
     }
     assert set(ANALYTICAL_MODELS) == expected_hazards
 

@@ -61,6 +61,10 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     # the model already accumulates amplitude-weighted damage per
     # half-cycle internally, so Miner is the consistent choice here.
     "wet_dry":       "miner",
+    # Salt spray drives corrosion, not cyclic fatigue: accumulated
+    # chloride loading degrades a surface monotonically rather than
+    # through load reversals, so it shares the corrosion kind.
+    "salt_spray":    "corrosion",
     # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
     # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
     # nor for flood, where damage is event-driven inundation rather than
