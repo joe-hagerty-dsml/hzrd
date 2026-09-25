@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 14 hazard models.
+"""Generate interactive visualizations for all 15 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,11 +6,11 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 14 models:
+The 15 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
     Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
-    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue.
+    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue, Thermal Sag.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
@@ -47,6 +47,7 @@ from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import ThermalSagHazardPipeline
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
@@ -226,6 +227,27 @@ def _wind_fatigue_support(grid: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+def _thermal_sag_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Span transect from short/high to long/low, kept buildable.
+
+    Attachment height rises with span - a long span on a low structure is
+    not a real configuration and would read as violating before any
+    heating. The sweep still crosses the clearance threshold, because
+    clearance margin shrinks even as both grow.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["span_m"] = np.linspace(120.0, 400.0, n)
+    # Height grows with span but slightly slower, so margin tightens along
+    # the transect rather than staying flat.
+    s["attachment_height_m"] = 11.0 + 0.030 * s["span_m"]
+    s["design_clearance_m"] = 7.0
+    s["conductor_diameter_m"] = 0.028
+    s["line_bearing_deg"] = 90.0
+    s["current_a"] = 600.0
+    return s
+
+
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
@@ -301,6 +323,14 @@ def run_wind_fatigue(ctx: RunContext) -> pd.DataFrame:
     wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
     return WindFatigueHazardPipeline().run(
         ctx.met, _wind_fatigue_support(ctx.grid), wind_gold_df=wind_gold,
+    )
+
+
+def run_thermal_sag(ctx: RunContext) -> pd.DataFrame:
+    """Thermal Sag, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return ThermalSagHazardPipeline().run(
+        ctx.met, _thermal_sag_support(ctx.grid), wind_gold_df=wind_gold,
     )
 
 
@@ -396,6 +426,8 @@ HAZARDS: list[HazardSpec] = [
                "salt_spray_hazard_index", "Teal"),
     HazardSpec("wind_fatigue", "Wind-Induced Fatigue", run_wind_fatigue,
                "wind_fatigue_hazard_index", "Magma"),
+    HazardSpec("thermal_sag", "Thermal Sag", run_thermal_sag,
+               "thermal_sag_hazard_index", "Hot"),
 ]
 
 
