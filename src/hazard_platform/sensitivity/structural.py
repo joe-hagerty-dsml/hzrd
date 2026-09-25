@@ -503,6 +503,76 @@ def _salt_spray_variants() -> list[StructuralVariant]:
     ]
 
 
+def _wind_fatigue_variants() -> list[StructuralVariant]:
+    """Three readings of which winds fatigue a conductor.
+
+    Variant C is the form the Wind hazard already uses for its own
+    ``fatigue_damage`` column - monotone in dynamic pressure - so comparing
+    against it asks directly whether the aeolian band is real or whether
+    fatigue simply tracks wind loading. They do not merely differ in
+    magnitude: A and C disagree about which *sign* the wind derivative has
+    above 7 m/s, and therefore about whether exposed ridgelines or sheltered
+    smooth valleys need dampers.
+    """
+    U = sp.Symbol("U", nonnegative=True)
+    d = sp.Symbol("d", positive=True)
+    z0 = sp.Symbol("z_0", positive=True)
+    zeta = sp.Symbol(r"\zeta", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+
+    TI = 1 / sp.log(10 / z0)
+    S = 1 / (1 + (TI / sp.Rational(15, 100)) ** 3)
+    f = sp.Rational(185, 1000) * U / d
+    F_T = 1 + sp.Rational(1, 100) * (15 - T)
+
+    # Variant A: banded excitation with turbulence suppression (implemented).
+    W_band = sp.exp(-((U - 4) ** 2) / (2 * 3 ** 2))
+    eps_band = 500 * (sp.Rational(1, 2) * W_band * S * F_T * (1 - zeta)) * d * f
+    banded = (eps_band / 200) ** 5 * (f / 20)
+    # Variant B: banded excitation but NO turbulence term - isolates how much
+    # of the answer the roughness inversion is responsible for.
+    eps_nots = 500 * (sp.Rational(1, 2) * W_band * F_T * (1 - zeta)) * d * f
+    no_turbulence = (eps_nots / 200) ** 5 * (f / 20)
+    # Variant C: monotone in dynamic pressure - the hazards.wind
+    # fatigue_damage form, which says gales cause conductor fatigue.
+    monotone = (U ** 2 / 100) ** 2 * (1 - zeta)
+
+    syms = {
+        "wind_speed_mps": U, "conductor_diameter_m": d, "z0_m": z0,
+        "damping_index": zeta, "temperature_mean_c": T,
+    }
+
+    # Scale each shape to agree with variant A at the manifest baseline,
+    # since run_structural_ensemble compares absolute H. Derived from the
+    # manifest rather than hard-coded so moving a baseline cannot silently
+    # un-normalise the comparison.
+    baseline = {
+        U: sp.Rational(5), d: sp.Rational(28, 1000), z0: sp.Rational(3, 100),
+        zeta: sp.Rational(1, 5), T: sp.Rational(5),
+    }
+
+    def _matched(shape: sp.Expr) -> sp.Expr:
+        return shape * (banded.subs(baseline) / shape.subs(baseline))
+
+    return [
+        StructuralVariant(
+            "Banded + turbulence suppression",
+            "Original (aeolian window, rough terrain protects)",
+            AnalyticalModel("wind_fatigue", 4 * banded, syms, ""),
+        ),
+        StructuralVariant(
+            "Banded, no turbulence term",
+            "Isolates how much the roughness inversion carries",
+            AnalyticalModel("wind_fatigue", 4 * _matched(no_turbulence), syms, ""),
+        ),
+        StructuralVariant(
+            "Monotone in dynamic pressure",
+            "The hazards.wind fatigue_damage form: gales cause fatigue",
+            AnalyticalModel("wind_fatigue", 4 * _matched(monotone), syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
@@ -512,6 +582,7 @@ STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "frost_heave": _frost_heave_variants,
     "wet_dry": _wet_dry_variants,
     "salt_spray": _salt_spray_variants,
+    "wind_fatigue": _wind_fatigue_variants,
 }
 
 

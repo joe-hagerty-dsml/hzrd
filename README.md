@@ -26,7 +26,7 @@ computed **once**, in one place, and every hazard model consumes it.
 - **All 8 Level 2 foundation engines** producing canonical `foundation.*`
   tables (terrain, climatology, forecast, hydrology, energy balance,
   moisture, phase, soil state).
-- **13 Level 3 hazard models** consuming the foundation — no duplicated
+- **14 Level 3 hazard models** consuming the foundation — no duplicated
   physics, every model stamps a `confidence_score` from
   `foundation.uncertainty`.
 - **Visualization surface** (`hazard_platform.viz.interactive`) — Plotly
@@ -71,7 +71,7 @@ For depth, see the architecture docs:
 
 ---
 
-## The 13 hazard models
+## The 14 hazard models
 
 | # | Hazard | Pipeline | Output index | What it captures |
 |---|---|---|---|---|
@@ -88,6 +88,7 @@ For depth, see the architecture docs:
 | 11 | **Frost Heave Support** | `FrostHeaveHazardPipeline` | `frost_heave_hazard_index` | Freezing front, ice lensing at moderate freezing rates, snow insulation, spring thaw weakening |
 | 12 | **Wet-Dry Cycling** | `WetDryHazardPipeline` | `wet_dry_hazard_index` | Amplitude-weighted moisture-swing fatigue, shrink-swell strain, desiccation cracking with infiltration feedback |
 | 13 | **Salt Spray** | `SaltSprayHazardPipeline` | `salt_spray_hazard_index` | Whitecap aerosol source (~U^3.4), onshore-direction gate, wind-stretched transport, ESDD + flashover; emits the chloride field Corrosion consumes |
+| 14 | **Wind-Induced Fatigue** | `WindFatigueHazardPipeline` | `wind_fatigue_hazard_index` | Aeolian vibration: Strouhal shedding in a 1-7 m/s band, turbulence suppression (rough terrain *protects*), endurance-limited Miner damage. Gales are harmless |
 
 Every hazard stamps `confidence_score` from the foundation uncertainty
 framework and carries the full canonical envelope (run id, model version,
@@ -115,7 +116,7 @@ pip install -e ".[dev]"
 Writes a small Wind + Drought demo (10 standalone Plotly HTML files +
 index) to `examples/demo_outputs/`. Open `index.html` in a browser.
 
-### Run **all 13 hazards** end-to-end and render the full viz suite
+### Run **all 14 hazards** end-to-end and render the full viz suite
 
 ```bash
 .venv/bin/python examples/generate_all_hazards.py --n-cells 60 --n-days 60
@@ -199,7 +200,7 @@ hzrd/
 │   │   ├── moisture/              # L2: TOW, wet-dry cycles, retention
 │   │   ├── phase/                 # L2: rain vs snow vs freezing rain
 │   │   └── soil_state/            # L2: drainage, restrictive layer, shrink-swell
-│   ├── hazards/                   # L3: 13 hazard models
+│   ├── hazards/                   # L3: 14 hazard models
 │   │   ├── wind/  drought/  ice/  snow/  soil/
 │   │   ├── thermal/  corrosion/
 │   │   ├── snow_shedding/  line_slap_support/
@@ -217,7 +218,7 @@ hzrd/
 ├── docs/architecture/             # spec, dependency DAG, table contracts, …
 ├── examples/
 │   ├── render_demo.py             # wind + drought demo
-│   ├── generate_all_hazards.py    # *** all 13 hazards + multi-hazard compare
+│   ├── generate_all_hazards.py    # *** all 14 hazards + multi-hazard compare
 │   ├── demo_outputs/              # generated HTML (open index.html)
 │   ├── notebooks/                 # exploratory + presentation notebooks
 │   ├── apps/reflex_starter/       # minimal Reflex web app
