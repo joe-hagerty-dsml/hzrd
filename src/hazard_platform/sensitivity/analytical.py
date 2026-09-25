@@ -645,11 +645,85 @@ def _thermal_sag() -> AnalyticalModel:
     )
 
 
+def _galloping() -> AnalyticalModel:
+    T = sp.Symbol("T", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Phi = sp.Symbol("phi", real=True)      # wind direction
+    Beta = sp.Symbol("beta", real=True)    # line bearing
+    W = sp.Symbol("W", nonnegative=True)   # ice load index
+    L = sp.Symbol("L", positive=True)
+    Sg = sp.Symbol("s", positive=True)     # sag fraction
+    P = sp.Symbol("P", positive=True)      # phase spacing
+    E = sp.Symbol("E", nonnegative=True)   # wind exposure
+
+    # Deposit SHAPE. Gaussian on temperature about the wet-growth optimum,
+    # times a wind bias (stronger wind drives a more eccentric windward
+    # crescent). dH/dT is therefore NON-MONOTONIC and changes sign at -1 C:
+    # no other cold-weather hazard in the platform does that.
+    ecc = sp.exp(-(T + 1) ** 2 / 18) * U / (U + 5)
+    # Den Hartog. The (W/1)*exp(-W/2) factor is the crux: it peaks at W = 2
+    # and decays, so the stability margin is most negative at MODERATE ice
+    # and positive at both trace and heavy loads. dH/dW changes sign - a
+    # heavier deposit can be safer, which is why ranking on the Ice hazard
+    # index gets the galloping order wrong.
+    margin = 1 - 6 * ecc * (W * sp.exp(-W / 2))
+    instab = 1 / (1 + sp.exp(margin / sp.Rational(2, 5)))
+    # Only the crosswind component changes the angle of attack.
+    cross = U * sp.Abs(sp.sin((Phi - Beta) * sp.pi / 180))
+    # Smooth analogue of the plateau excitation window in
+    # kernels.galloping_wind_window. The plateau's interior derivative is
+    # exactly zero, so the product of logistics is used here to keep the
+    # BAND EDGES - where the sensitivity actually lives - differentiable.
+    # Smooth band, times a ramp that vanishes at zero crosswind - without
+    # the ramp a logistic edge still returns ~0.22 with the wind blowing
+    # straight along the line, understating exactly the orientation effect
+    # this hazard is here to capture. Matches the shifted lower tail in
+    # kernels.galloping_wind_window.
+    window = (1 - sp.exp(-cross / 2)) * (
+        1 / (1 + sp.exp(-(cross - 5) / 4))
+    ) * (1 / (1 + sp.exp(-(20 - cross) / 4)))
+    # Smooth analogue of the clipped presence ratio min(W/0.5, 1).
+    presence = 1 - sp.exp(-2 * W)
+    onset = instab * window * presence * (1 - sp.Rational(2, 5) * (1 - E))
+    # Amplitude is a SPAN property (the cap in the kernel is dropped here to
+    # stay differentiable); contact is a SPACING property.
+    amp = sp.Rational(1, 10) * onset * L * sp.sqrt(Sg)
+    H = 1 / (1 + sp.exp(-(amp - P) / sp.Rational(4, 5)))
+    return AnalyticalModel(
+        hazard_key="galloping",
+        formula=H,
+        symbols={
+            "temperature_c": T,
+            "wind_speed_mps": U,
+            "wind_direction_deg": Phi,
+            "line_bearing_deg": Beta,
+            "ice_load_index": W,
+            "span_m": L,
+            "sag_fraction": Sg,
+            "phase_spacing_m": P,
+            "wind_exposure": E,
+        },
+        description=(
+            "Ice deposit shape -> Den Hartog stability margin -> crosswind "
+            "excitation -> amplitude -> phase contact. "
+            "sigmoid((0.1*onset*L*sqrt(s) - P)/0.8) with "
+            "onset = sigmoid(-margin/0.4)*window(U*|sin(phi-beta)|)"
+            "*(1-exp(-2W))*(1-0.4*(1-E)) and "
+            "margin = 1 - 6*e(T,U)*W*exp(-W/2). "
+            "Two sign changes no other hazard has: dH/dW flips sign because "
+            "W*exp(-W/2) peaks at W=2, so a HEAVIER ice load can be safer; "
+            "and dH/dU flips because the crosswind window is a band, so a "
+            "gale is safer than a moderate breeze. dH/dbeta is nonzero at "
+            "fixed weather - orientation alone removes the hazard."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
         _flood(), _frost_heave(), _wet_dry(), _salt_spray(),
-        _wind_fatigue(), _thermal_sag(),
+        _wind_fatigue(), _thermal_sag(), _galloping(),
     )
 }
 

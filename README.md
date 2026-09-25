@@ -26,7 +26,7 @@ computed **once**, in one place, and every hazard model consumes it.
 - **All 8 Level 2 foundation engines** producing canonical `foundation.*`
   tables (terrain, climatology, forecast, hydrology, energy balance,
   moisture, phase, soil state).
-- **15 Level 3 hazard models** consuming the foundation — no duplicated
+- **16 Level 3 hazard models** consuming the foundation — no duplicated
   physics, every model stamps a `confidence_score` from
   `foundation.uncertainty`.
 - **Visualization surface** (`hazard_platform.viz.interactive`) — Plotly
@@ -71,7 +71,7 @@ For depth, see the architecture docs:
 
 ---
 
-## The 15 hazard models
+## The 16 hazard models
 
 | # | Hazard | Pipeline | Output index | What it captures |
 |---|---|---|---|---|
@@ -90,6 +90,7 @@ For depth, see the architecture docs:
 | 13 | **Salt Spray** | `SaltSprayHazardPipeline` | `salt_spray_hazard_index` | Whitecap aerosol source (~U^3.4), onshore-direction gate, wind-stretched transport, ESDD + flashover; emits the chloride field Corrosion consumes |
 | 14 | **Wind-Induced Fatigue** | `WindFatigueHazardPipeline` | `wind_fatigue_hazard_index` | Aeolian vibration: Strouhal shedding in a 1-7 m/s band, turbulence suppression (rough terrain *protects*), endurance-limited Miner damage. Gales are harmless |
 | 15 | **Thermal Sag** | `ThermalSagHazardPipeline` | `thermal_sag_hazard_index` | IEEE-738 conductor heat balance -> thermal elongation -> catenary sag -> ground-clearance violation. Wind is *protective*; geometry decides violations |
+| 16 | **Galloping Support** | `GallopingHazardPipeline` | `galloping_hazard_index` | Ice-shape-driven aerodynamic instability: glaze eccentricity, Den Hartog margin (*non-monotonic* in ice load - heavy rime is safer than light glaze), crosswind excitation band, span-scaled amplitude, phase contact. Consumes **both** the Wind and Ice golds |
 
 Every hazard stamps `confidence_score` from the foundation uncertainty
 framework and carries the full canonical envelope (run id, model version,
@@ -117,7 +118,7 @@ pip install -e ".[dev]"
 Writes a small Wind + Drought demo (10 standalone Plotly HTML files +
 index) to `examples/demo_outputs/`. Open `index.html` in a browser.
 
-### Run **all 15 hazards** end-to-end and render the full viz suite
+### Run **all 16 hazards** end-to-end and render the full viz suite
 
 ```bash
 .venv/bin/python examples/generate_all_hazards.py --n-cells 60 --n-days 60
@@ -201,7 +202,7 @@ hzrd/
 │   │   ├── moisture/              # L2: TOW, wet-dry cycles, retention
 │   │   ├── phase/                 # L2: rain vs snow vs freezing rain
 │   │   └── soil_state/            # L2: drainage, restrictive layer, shrink-swell
-│   ├── hazards/                   # L3: 15 hazard models
+│   ├── hazards/                   # L3: 16 hazard models
 │   │   ├── wind/  drought/  ice/  snow/  soil/
 │   │   ├── thermal/  corrosion/
 │   │   ├── snow_shedding/  line_slap_support/
@@ -219,7 +220,7 @@ hzrd/
 ├── docs/architecture/             # spec, dependency DAG, table contracts, …
 ├── examples/
 │   ├── render_demo.py             # wind + drought demo
-│   ├── generate_all_hazards.py    # *** all 15 hazards + multi-hazard compare
+│   ├── generate_all_hazards.py    # *** all 16 hazards + multi-hazard compare
 │   ├── demo_outputs/              # generated HTML (open index.html)
 │   ├── notebooks/                 # exploratory + presentation notebooks
 │   ├── apps/reflex_starter/       # minimal Reflex web app

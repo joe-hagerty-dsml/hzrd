@@ -646,6 +646,98 @@ def _thermal_sag_variants() -> list[StructuralVariant]:
     ]
 
 
+def _galloping_variants() -> list[StructuralVariant]:
+    """Three readings of how ice load maps to aerodynamic instability.
+
+    The question under test is the model's whole reason to exist: does the
+    ice *shape* treatment earn its keep, or would "more ice is worse" do?
+
+    Variant C is the ``hazards.ice`` reading - instability rises with ice
+    load and temperature does not enter at all. Comparing against it asks
+    directly whether the glaze/rime distinction changes the answer. It does
+    more than shift magnitudes: C cannot tell a wet glaze event from a cold
+    rime one, so it ranks by ice amount, which is the ranking this model
+    claims is wrong.
+
+    Variant B keeps the temperature-dependent eccentricity but makes the
+    load response monotone and saturating, isolating the DECAY specifically
+    - whether a thick deposit tending back toward symmetry matters, or only
+    whether ice is present at all.
+    """
+    from hazard_platform.sensitivity.parameters import ALL_MANIFESTS
+
+    T = sp.Symbol("T", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Phi = sp.Symbol("phi", real=True)
+    Beta = sp.Symbol("beta", real=True)
+    W = sp.Symbol("W", nonnegative=True)
+    L = sp.Symbol("L", positive=True)
+    Sg = sp.Symbol("s", positive=True)
+    P = sp.Symbol("P", positive=True)
+    E = sp.Symbol("E", nonnegative=True)
+
+    base = {p.name: p.baseline for p in ALL_MANIFESTS["galloping"].parameters}
+    w0 = sp.nsimplify(base["ice_load_index"], rational=True)
+    t0 = sp.nsimplify(base["temperature_c"], rational=True)
+    u0 = sp.nsimplify(base["wind_speed_mps"], rational=True)
+
+    ecc = sp.exp(-(T + 1) ** 2 / 18) * U / (U + 5)
+    ecc0 = ecc.subs({T: t0, U: u0})
+
+    # Load-response shapes. A decays past its peak; B saturates; C is B
+    # without the eccentricity factor.
+    shape_a = W * sp.exp(-W / 2)
+    shape_b = W / (W + 2)
+
+    # Match all three at the manifest baseline so the ensemble compares
+    # SHAPE rather than calibration - the gains are derived from the
+    # baseline above, not written in.
+    lift_a = sp.Integer(6)
+    target = (lift_a * ecc0 * shape_a.subs(W, w0)).simplify()
+    lift_b = (target / (ecc0 * shape_b.subs(W, w0))).simplify()
+    lift_c = (target / shape_b.subs(W, w0)).simplify()
+
+    cross = U * sp.Abs(sp.sin((Phi - Beta) * sp.pi / 180))
+    # Smooth band, times a ramp that vanishes at zero crosswind - without
+    # the ramp a logistic edge still returns ~0.22 with the wind blowing
+    # straight along the line, understating exactly the orientation effect
+    # this hazard is here to capture. Matches the shifted lower tail in
+    # kernels.galloping_wind_window.
+    window = (1 - sp.exp(-cross / 2)) * (
+        1 / (1 + sp.exp(-(cross - 5) / 4))
+    ) * (1 / (1 + sp.exp(-(20 - cross) / 4)))
+    presence = 1 - sp.exp(-2 * W)
+
+    def _risk(margin: sp.Expr) -> sp.Expr:
+        instab = 1 / (1 + sp.exp(margin / sp.Rational(2, 5)))
+        onset = instab * window * presence * (1 - sp.Rational(2, 5) * (1 - E))
+        amp = sp.Rational(1, 10) * onset * L * sp.sqrt(Sg)
+        return 1 / (1 + sp.exp(-(amp - P) / sp.Rational(4, 5)))
+
+    syms = {
+        "temperature_c": T, "wind_speed_mps": U, "wind_direction_deg": Phi,
+        "line_bearing_deg": Beta, "ice_load_index": W, "span_m": L,
+        "sag_fraction": Sg, "phase_spacing_m": P, "wind_exposure": E,
+    }
+    return [
+        StructuralVariant(
+            "Den Hartog, shape decay",
+            "Original (non-monotonic in ice load; peak at moderate glaze)",
+            AnalyticalModel("galloping", _risk(1 - lift_a * ecc * shape_a), syms, ""),
+        ),
+        StructuralVariant(
+            "Monotone saturating load",
+            "Keeps glaze/rime eccentricity, drops the thick-deposit decay",
+            AnalyticalModel("galloping", _risk(1 - lift_b * ecc * shape_b), syms, ""),
+        ),
+        StructuralVariant(
+            "Ice mass only",
+            "The hazards.ice reading: more ice is worse, temperature-blind",
+            AnalyticalModel("galloping", _risk(1 - lift_c * shape_b), syms, ""),
+        ),
+    ]
+
+
 STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "drought": _drought_variants,
     "ice": _ice_variants,
@@ -657,6 +749,7 @@ STRUCTURAL_VARIANTS: dict[str, Callable[[], list[StructuralVariant]]] = {
     "salt_spray": _salt_spray_variants,
     "wind_fatigue": _wind_fatigue_variants,
     "thermal_sag": _thermal_sag_variants,
+    "galloping": _galloping_variants,
 }
 
 

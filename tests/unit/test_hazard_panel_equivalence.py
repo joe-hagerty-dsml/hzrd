@@ -29,6 +29,7 @@ import pytest
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
 from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
@@ -190,6 +191,17 @@ def _thermal_sag_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _galloping_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the span / spacing / orientation support galloping reads."""
+    support = _grid(n_cells)
+    support["span_m"] = np.linspace(150.0, 420.0, n_cells)
+    support["sag_fraction"] = np.linspace(0.018, 0.042, n_cells)
+    support["phase_spacing_m"] = np.linspace(6.5, 2.8, n_cells)
+    support["line_bearing_deg"] = np.linspace(0.0, 170.0, n_cells)
+    support["wind_exposure"] = np.linspace(0.85, 0.25, n_cells)
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -257,6 +269,35 @@ def _run_salt_spray(pipeline, met, support):
     return pipeline.run(met, support, None)
 
 
+def _ice_gold_frame(met: pd.DataFrame) -> pd.DataFrame:
+    """Ice-load proxy keyed to the met frame's (cell, date) pairs.
+
+    Deterministic in the cell id and the day, never in row position - a
+    sequentially-seeded RNG would hand a single-cell subset different
+    numbers from the same cell's rows in the full frame, and the
+    cell-independence test would then fail on the fixture rather than on
+    the pipeline. Values straddle the Den Hartog peak so the non-monotonic
+    branch is exercised rather than a flat zero.
+    """
+    ice = met[["h3_index_res9", "date"]].copy()
+    cell_seed = ice["h3_index_res9"].str.extract(r"8928308(\d{4})")[0].astype(int)
+    day = pd.to_datetime(ice["date"]).dt.dayofyear
+    phase = (cell_seed * 11 + day * 17) % 89 / 89.0
+    ice["cumulative_icing_exposure_3d"] = 6.0 * phase
+    return ice
+
+
+def _run_galloping(pipeline, met, support):
+    """Galloping takes the wind gold AND the ice gold.
+
+    The wind gold is None so the met fallback is exercised, but the ice
+    gold must be real: with no ice, onset is identically zero and every
+    panel contract would pass on a frame of zeros rather than on the
+    physics.
+    """
+    return pipeline.run(met, support, None, _ice_gold_frame(met))
+
+
 def _run_corrosion(pipeline, met, support):
     """Corrosion takes the chemistry frame between met and support."""
     return pipeline.run(met, _chem_frame(met), support)
@@ -320,6 +361,11 @@ CASES = [
         "thermal_sag", ThermalSagHazardPipeline,
         ("thermal_sag_hazard_index",),
         support=_thermal_sag_support, runner=_run_thermal_sag,
+    ),
+    HazardCase(
+        "galloping", GallopingHazardPipeline,
+        ("galloping_hazard_index",),
+        support=_galloping_support, runner=_run_galloping,
     ),
 ]
 IDS = [c.name for c in CASES]
