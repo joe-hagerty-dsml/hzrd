@@ -622,3 +622,111 @@ class TestSaltSprayPipelineIntegration:
         # The shoreline cell must carry the higher chloride loading.
         by_cell = corrosion.groupby("h3_index_res9")["chloride_loading"].mean()
         assert by_cell["cell_0"] >= by_cell["cell_1"]
+
+
+class TestWindFatiguePipelineIntegration:
+    def test_end_to_end_driven_by_the_wind_hazard(self):
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        from hazard_platform.hazards.wind_fatigue.pipeline import (
+            WindFatigueHazardPipeline,
+        )
+        grid = _make_grid(3)
+        met = _make_met(grid, 120)
+        support = grid.copy()
+        # Roughness transect: open water, farmland, forest.
+        support["z0_m"] = [0.0002, 0.03, 1.0]
+        support["conductor_diameter_m"] = 0.028
+        support["damping_index"] = 0.2
+        # Wind-hazard support.
+        support["slope_deg"] = 2.0
+        support["marine_exposure"] = 0.5
+        support["gust_factor"] = 1.7
+
+        wind_gold = WindHazardPipeline().run(met, support)
+        result = WindFatigueHazardPipeline().run(
+            met, support, wind_gold_df=wind_gold,
+        )
+        assert len(result) == 360
+        for col in (
+            "turbulence_intensity", "turbulence_suppression",
+            "aeolian_wind_window", "steadiness",
+            "vortex_shedding_frequency_hz", "tension_factor",
+            "vibration_amplitude_ratio", "bending_strain_ue",
+            "cycles_per_day", "above_endurance_limit",
+            "daily_damage_increment", "cumulative_fatigue_damage",
+            "remaining_life_fraction", "wind_fatigue_favorability",
+            "chronic_fatigue_functional", "wind_fatigue_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["wind_fatigue_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # Rough terrain must be PROTECTIVE - the inversion versus Wind
+        # Loading, where roughness only reduces speed.
+        by_cell = result.groupby("h3_index_res9")["turbulence_suppression"].mean()
+        assert by_cell["cell_0"] > by_cell["cell_1"] > by_cell["cell_2"]
+        damage = result.groupby("h3_index_res9")["cumulative_fatigue_damage"].max()
+        assert damage["cell_0"] >= damage["cell_1"] >= damage["cell_2"]
+
+        # Accumulation is monotone - fatigue does not recover.
+        for _, group in result.groupby("h3_index_res9"):
+            series = group.sort_values("date")["cumulative_fatigue_damage"]
+            assert (series.diff().dropna() >= 0.0).all()
+
+    def test_inverts_the_wind_loading_ranking_on_speed(self):
+        """The two wind hazards rank cells OPPOSITELY on wind speed.
+
+        Wind Loading scores extremes; this scores the benign steady band. A
+        gale-swept cell is the worst case for loading and the *best* case
+        for aeolian fatigue, which is the whole reason this model exists
+        separately from the Wind hazard's own monotone fatigue proxy.
+
+        Note the inversion is in speed, not roughness: roughness reduces
+        wind speed in the loading model *and* raises turbulence here, so on
+        a pure roughness contrast the two agree.
+
+        The met speeds below are low because the Wind hazard applies a large
+        roughness factor over a very smooth fetch - roughly 3x at
+        z0 = 0.0002 - so a 2 m/s met wind is what actually lands inside the
+        1-7 m/s aeolian band at the site. That coupling is real and worth
+        knowing: smooth terrain both lowers turbulence (raising fatigue) and
+        raises site speed (which can push a cell out of the band), so the
+        two effects of roughness on this hazard pull in opposite directions
+        once the wind gold is in the loop.
+        """
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        from hazard_platform.hazards.wind_fatigue.pipeline import (
+            WindFatigueHazardPipeline,
+        )
+        grid = _make_grid(2)
+        met = _make_met(grid, 120)
+        breezy, gale = grid["h3_index_res9"].tolist()
+        # Identical terrain; one cell sits in the aeolian band, the other is
+        # swept by a gale.
+        met = met.copy()
+        met["wind_speed_mps"] = np.where(
+            met["h3_index_res9"] == breezy, 2.0, 10.0,
+        )
+        support = grid.copy()
+        support["z0_m"] = 0.0002
+        support["conductor_diameter_m"] = 0.028
+        support["damping_index"] = 0.2
+        support["slope_deg"] = 2.0
+        support["marine_exposure"] = 0.5
+        support["gust_factor"] = 1.7
+
+        wind_gold = WindHazardPipeline().run(met, support)
+        fatigue = WindFatigueHazardPipeline().run(
+            met, support, wind_gold_df=wind_gold,
+        )
+        loading = wind_gold.groupby("h3_index_res9")["dynamic_pressure_pa"].mean()
+        aeolian = fatigue.groupby("h3_index_res9")[
+            "cumulative_fatigue_damage"
+        ].max()
+
+        # Wind Loading: the gale is far worse.
+        assert loading[gale] > 10.0 * loading[breezy]
+        # Aeolian fatigue: exactly the other way, and the gale is zero.
+        assert aeolian[breezy] > 0.0
+        assert aeolian[gale] == pytest.approx(0.0)

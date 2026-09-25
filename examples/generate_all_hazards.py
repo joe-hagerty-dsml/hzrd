@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 13 hazard models.
+"""Generate interactive visualizations for all 14 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,11 +6,11 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 13 models:
+The 14 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
     Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
-    Wet-Dry Cycling, Salt Spray.
+    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
@@ -49,6 +49,7 @@ from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
 from hazard_platform.viz import interactive as viz
 
 START_DATE = datetime.date(2020, 1, 1)
@@ -211,6 +212,20 @@ def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+def _wind_fatigue_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Roughness transect from open water to forest.
+
+    Sweeping z0 is what makes this hazard's choropleth interesting: high
+    roughness *protects* here, so the map runs opposite to Wind Loading's.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["z0_m"] = np.geomspace(0.0002, 1.5, n)
+    s["conductor_diameter_m"] = 0.028
+    s["damping_index"] = np.linspace(0.05, 0.6, n)
+    return s
+
+
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
@@ -278,6 +293,14 @@ def run_salt_spray(ctx: RunContext) -> pd.DataFrame:
     wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
     return SaltSprayHazardPipeline().run(
         ctx.met, _salt_spray_support(ctx.grid), wind_gold_df=wind_gold,
+    )
+
+
+def run_wind_fatigue(ctx: RunContext) -> pd.DataFrame:
+    """Wind-Induced Fatigue, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return WindFatigueHazardPipeline().run(
+        ctx.met, _wind_fatigue_support(ctx.grid), wind_gold_df=wind_gold,
     )
 
 
@@ -371,6 +394,8 @@ HAZARDS: list[HazardSpec] = [
                "wet_dry_hazard_index", "BrBG"),
     HazardSpec("salt_spray", "Salt Spray", run_salt_spray,
                "salt_spray_hazard_index", "Teal"),
+    HazardSpec("wind_fatigue", "Wind-Induced Fatigue", run_wind_fatigue,
+               "wind_fatigue_hazard_index", "Magma"),
 ]
 
 

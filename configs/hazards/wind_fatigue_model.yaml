@@ -1,0 +1,112 @@
+wind_fatigue_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — the two halves of this model are NOT equally
+  # trustworthy, and the split matters.
+  #
+  # FLOW SIDE — literature-anchored, trust the shape:
+  #   - conductor.strouhal (~0.185) is the standard circular-cylinder value.
+  #   - flow.low_mps / high_mps bracket the accepted aeolian band (~1-7 m/s).
+  #   - flow turbulence is the neutral log-law TI = 1/ln(z/z0).
+  #   - damage.endurance_limit_microstrain = 150 is the customary ACSR
+  #     safe-design figure.
+  #
+  # DAMAGE SIDE — NOT calibrated:
+  #   - bending.scale lumps the Poffenberger-Swart flexural-rigidity and
+  #     wave-number terms into ONE constant. bending_strain_ue is therefore a
+  #     RELATIVE strain, not measured microstrain.
+  #   - damage.cycles_to_failure_at_reference sets the absolute timescale.
+  #     With slope_exponent = 5 it is extremely leveraged: a 2x error here
+  #     moves predicted life by 2x, and a 2x error in bending.scale moves it
+  #     by 32x.
+  #   - Consequently DO NOT read remaining_life_fraction as a maintenance
+  #     forecast. Read cumulative_fatigue_damage as a relative ranking.
+  #
+  # Current defaults put a badly damped span (open-water fetch, damping 0.2)
+  # in a constant 7 m/s wind at roughly 4 years to D = 1, with zero damage
+  # below 5 m/s and above 9 m/s. That shape is the model's claim; the 4 years
+  # is the uncalibrated part.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 55.0
+    wind_max_mps: 90.0
+
+  # Turbulence and the excitation window. THE central claim: the damaging
+  # regime is the benign-looking steady breeze, because sustained resonance
+  # needs coherent shedding and strong winds are too turbulent for it. A
+  # consequence worth stating explicitly — ROUGH TERRAIN IS PROTECTIVE, the
+  # opposite of the usual shelter intuition, because roughness raises
+  # turbulence intensity and breaks the shedding up.
+  flow:
+    measurement_height_m: 10.0
+    ti_floor: 0.05
+    ti_ceiling: 0.45
+    reference_ti: 0.15
+    ti_exponent: 3.0
+    low_mps: 1.0
+    high_mps: 7.0
+    edge_sigma_mps: 1.5
+    steadiness_reference_std_mps: 2.0
+    steadiness_window_days: 3
+    default_z0_m: 0.1
+
+  # Conductor geometry and response. The temperature term is why the classic
+  # aeolian condition is a cold calm night: cooling tightens the conductor,
+  # raising tension and natural frequencies and lowering self-damping.
+  conductor:
+    strouhal: 0.185
+    default_diameter_m: 0.028
+    default_damping_index: 0.3
+    max_amplitude_ratio: 0.5
+    tension_reference_temp_c: 15.0
+    tension_per_degree: 0.01
+    tension_max_factor: 1.4
+    active_fraction: 0.5
+
+  bending:
+    scale: 500.0
+
+  # S-N curve with an ENDURANCE LIMIT. The limit is not optional: aeolian
+  # vibration runs at 5-150 Hz, so an ordinary day is ~10^6 bending cycles,
+  # and a power law with no cut-off drives every cell past D = 1 within a
+  # season — the output becomes a map of wherever the wind blows rather than
+  # a ranking.
+  damage:
+    endurance_limit_microstrain: 150.0
+    reference_strain_microstrain: 200.0
+    cycles_to_failure_at_reference: 5.0e9
+    slope_exponent: 5.0
+    exceedance_window_days: 30
+
+  favorability:
+    w_window: 0.45
+    w_suppression: 0.35
+    w_steadiness: 0.20
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    c1_damage: 0.30
+    c2_favorability: 0.18
+    c3_strain: 0.22
+    c4_exceedance: 0.12
+    c5_chronic: 0.10
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.40
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only. NOTE this hazard has no sequential day loop at all —
+  # fatigue accumulation is irreversible, so it is a plain cumulative sum and
+  # the whole pipeline is one vectorized pass.
+  execution:
+    max_cells_per_panel: 1024

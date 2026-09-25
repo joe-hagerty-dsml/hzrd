@@ -41,6 +41,7 @@ flowchart TD
     FROST[Frost Heave]
     WDC[Wet-Dry Cycling]
     SALT[Salt Spray]
+    FATIGUE[Wind-Induced Fatigue]
 
     %% Dependencies
     T --> WIND
@@ -129,6 +130,7 @@ flowchart TD
 | Frost Heave        | Hydrology, Energy, Soil, Phase, Terrain, Temporal | Freezing front, ice lensing, thaw weakening |
 | Wet-Dry Cycling    | Moisture, Hydrology, Soil, Energy, Temporal       | Amplitude-weighted cycle fatigue, desiccation cracking |
 | Salt Spray         | Terrain, Moisture, Energy, Temporal               | Wind (gold) -> feeds Corrosion chem |
+| Wind-Induced Fatigue | Terrain, Energy, Temporal, Climatology           | Wind (gold); aeolian band, rough terrain protects |
 
 ## Foundation inter-engine deps
 

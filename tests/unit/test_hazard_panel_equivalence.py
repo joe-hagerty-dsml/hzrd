@@ -36,6 +36,9 @@ from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import (
+    WindFatigueHazardPipeline,
+)
 
 # Set per run, expected to differ between any two runs.
 RUN_METADATA_COLUMNS = (
@@ -159,6 +162,15 @@ def _salt_spray_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _wind_fatigue_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the roughness / conductor support wind fatigue reads."""
+    support = _grid(n_cells)
+    support["z0_m"] = np.geomspace(0.0002, 1.5, n_cells)
+    support["conductor_diameter_m"] = 0.028
+    support["damping_index"] = np.linspace(0.05, 0.6, n_cells)
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -194,6 +206,16 @@ def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
     chem["sulfur_dry_mg_m2_day"] = 0.1 + 0.9 * ((phase * 11) % 1.0)
     chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.1 + 0.5 * ((phase * 13) % 1.0)
     return chem
+
+
+def _run_wind_fatigue(pipeline, met, support):
+    """Wind fatigue takes the wind gold as a third argument.
+
+    Passed as None here on purpose: the panel contracts are about batching,
+    and the met fallback exercises the same code path with one less moving
+    part. The wind-gold branch is covered in the pipeline tests.
+    """
+    return pipeline.run(met, support, None)
 
 
 def _run_salt_spray(pipeline, met, support):
@@ -259,6 +281,11 @@ CASES = [
     HazardCase(
         "salt_spray", SaltSprayHazardPipeline, ("salt_spray_hazard_index",),
         support=_salt_spray_support, runner=_run_salt_spray,
+    ),
+    HazardCase(
+        "wind_fatigue", WindFatigueHazardPipeline,
+        ("wind_fatigue_hazard_index",),
+        support=_wind_fatigue_support, runner=_run_wind_fatigue,
     ),
 ]
 IDS = [c.name for c in CASES]

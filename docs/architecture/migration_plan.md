@@ -111,7 +111,11 @@ Only after Phase D passes:
   hazard gold and emits the chloride deposition field Corrosion
   consumes, superseding the static `exp(-lambda*d)` salt-spray term in
   `features.corrosion_support.marine_support_builder`.
-- Wind-Induced Fatigue Support
+- Wind-Induced Fatigue Support — **DONE** (`hazards/wind_fatigue/`,
+  `gold.grid_daily_wind_fatigue`). A *support* model consuming the Wind
+  hazard gold. Scores aeolian vibration, which is worst at LOW steady
+  winds, so it is close to uncorrelated with Wind Loading and inverts
+  that model's roughness sign.
 - Thermal Sag Support
 - Galloping Support
 

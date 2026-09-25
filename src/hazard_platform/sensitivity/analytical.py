@@ -540,10 +540,66 @@ def _salt_spray() -> AnalyticalModel:
     )
 
 
+def _wind_fatigue() -> AnalyticalModel:
+    U = sp.Symbol("U", nonnegative=True)
+    d = sp.Symbol("d", positive=True)
+    z0 = sp.Symbol("z_0", positive=True)
+    zeta = sp.Symbol(r"\zeta", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+
+    # Turbulence intensity from roughness (neutral log law), and the
+    # suppression it causes. This is why dH/dz_0 is NEGATIVE - rough terrain
+    # protects, the opposite of the Wind Loading model's sign.
+    TI = 1 / sp.log(10 / z0)
+    S = 1 / (1 + (TI / sp.Rational(15, 100)) ** 3)
+    # Excitation window over speed, centred on the aeolian band. A Gaussian
+    # about 4 m/s stands in for the band, which is what makes dH/dU change
+    # sign: more wind helps up to the band and hurts past it.
+    W = sp.exp(-((U - 4) ** 2) / (2 * 3 ** 2))
+    # Strouhal shedding frequency, and the tension rise on cooling.
+    f = sp.Rational(185, 1000) * U / d
+    F_T = 1 + sp.Rational(1, 100) * (15 - T)
+    # Amplitude and clamp bending strain.
+    amplitude = sp.Rational(1, 2) * W * S * F_T * (1 - zeta)
+    eps = 500 * amplitude * d * f
+    # Cycles scale with frequency, and the S-N curve is steep. No endurance
+    # limit here: a Max() cut-off would make the derivative zero almost
+    # everywhere and the elasticities uninformative, so the analytical twin
+    # is the power law ALONE and the pipeline owns the limit.
+    # The leading constant only puts H on the same order as the other
+    # hazards' baselines so the Key Drivers magnitudes are comparable.
+    H = 4 * (eps / 200) ** 5 * (f / 20)
+    return AnalyticalModel(
+        hazard_key="wind_fatigue",
+        formula=H,
+        symbols={
+            "wind_speed_mps": U,
+            "conductor_diameter_m": d,
+            "z0_m": z0,
+            "damping_index": zeta,
+            "temperature_mean_c": T,
+        },
+        description=(
+            "Aeolian-vibration fatigue. (eps/200)^5 * (f/20) / 1000, where "
+            "eps = 500*A*d*f is the clamp bending strain, "
+            "A = 0.5*W*S*F_T*(1-zeta) the amplitude, "
+            "W = exp(-(U-4)^2/18) the aeolian excitation window, "
+            "S = 1/(1+(TI/0.15)^3) the turbulence suppression with "
+            "TI = 1/ln(10/z_0), and f = 0.185*U/d the Strouhal frequency. "
+            "Two signs that invert the Wind Loading model: dH/dU changes "
+            "sign at the top of the band, and dH/dz_0 is NEGATIVE - rough "
+            "terrain protects. The pipeline's endurance limit is "
+            "deliberately omitted here; a cut-off would zero the "
+            "derivatives almost everywhere."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
         _flood(), _frost_heave(), _wet_dry(), _salt_spray(),
+        _wind_fatigue(),
     )
 }
 

@@ -357,10 +357,36 @@ SALT_SPRAY = HazardParameterManifest(
 )
 
 
+WIND_FATIGUE = HazardParameterManifest(
+    hazard_key="wind_fatigue",
+    output_col="wind_fatigue_hazard_index",
+    # Baselines anchored on the regime that actually damages conductors: a
+    # steady breeze over smooth terrain on a lightly damped span. A storm
+    # baseline sits outside the excitation window and zeroes everything,
+    # which is the whole point of the model but makes elasticities useless.
+    parameters=(
+        _met("wind_speed_mps", 5.0, 0.0, 40.0, "m/s",
+             "Sustained site wind. The excitation window is ~1-7 m/s, so "
+             "dH/dU CHANGES SIGN - gales are harmless"),
+        _met("temperature_mean_c", 5.0, -30.0, 40.0, "deg C",
+             "Conductor temperature (cooling raises tension and lowers "
+             "self-damping - cold calm nights are worst)"),
+        _support("z0_m", 0.03, 0.0002, 1.5, "m",
+                 "Surface roughness. dH/dz_0 is NEGATIVE: rough terrain "
+                 "raises turbulence, which breaks up coherent shedding"),
+        _support("conductor_diameter_m", 0.028, 0.008, 0.05, "m",
+                 "Conductor diameter (Strouhal frequency f = 0.185*U/d)"),
+        _support("damping_index", 0.2, 0.0, 1.0, "index",
+                 "Installed damping (dampers, armour rods) - the main "
+                 "engineering control on this hazard"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
         SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE, WET_DRY,
-        SALT_SPRAY,
+        SALT_SPRAY, WIND_FATIGUE,
     )
 }
