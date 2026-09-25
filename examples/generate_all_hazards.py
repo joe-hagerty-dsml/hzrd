@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 12 hazard models.
+"""Generate interactive visualizations for all 13 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,11 +6,11 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 12 models:
+The 13 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
     Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
-    Wet-Dry Cycling.
+    Wet-Dry Cycling, Salt Spray.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
@@ -43,6 +43,7 @@ from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
 from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
@@ -195,6 +196,21 @@ def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Coast-normal transect: shoreline to 30 km inland, coast to the SSW."""
+    s = grid.copy()
+    n = len(s)
+    s["distance_to_coast_km"] = np.linspace(0.2, 30.0, n)
+    # A single coast bearing across the demo grid, so the onshore gate is
+    # driven by the wind direction rather than by geometry.
+    s["coast_bearing_deg"] = 200.0
+    s["fetch_km"] = 80.0
+    s["open_water_fraction"] = 0.7
+    s["wind_exposure"] = np.linspace(0.8, 0.3, n)
+    s["canopy_fraction"] = 0.2
+    return s
+
+
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["runoff_coefficient"] = np.linspace(0.2, 0.6, len(s))
@@ -255,6 +271,14 @@ def run_frost_heave(ctx: RunContext) -> pd.DataFrame:
 def run_wet_dry(ctx: RunContext) -> pd.DataFrame:
     """Wet-Dry Cycling over the shared met frame."""
     return WetDryHazardPipeline().run(ctx.met, _wet_dry_support(ctx.grid))
+
+
+def run_salt_spray(ctx: RunContext) -> pd.DataFrame:
+    """Salt Spray, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return SaltSprayHazardPipeline().run(
+        ctx.met, _salt_spray_support(ctx.grid), wind_gold_df=wind_gold,
+    )
 
 
 def run_ice(ctx: RunContext) -> pd.DataFrame:
@@ -345,6 +369,8 @@ HAZARDS: list[HazardSpec] = [
                "frost_heave_hazard_index", "Ice"),
     HazardSpec("wet_dry", "Wet-Dry Cycling", run_wet_dry,
                "wet_dry_hazard_index", "BrBG"),
+    HazardSpec("salt_spray", "Salt Spray", run_salt_spray,
+               "salt_spray_hazard_index", "Teal"),
 ]
 
 

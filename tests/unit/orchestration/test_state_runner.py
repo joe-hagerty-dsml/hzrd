@@ -87,12 +87,13 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
         render_viz=False,
     )
 
-    # 10 hazard parquets land under out/RI/<hazard>.parquet
+    # 11 hazard parquets land under out/RI/<hazard>.parquet
     written = sorted(p.name for p in (out / "RI").glob("*.parquet"))
     assert written == [
         "corrosion.parquet", "drought.parquet", "flood.parquet",
-        "frost_heave.parquet", "ice.parquet", "snow.parquet", "soil.parquet",
-        "thermal.parquet", "wet_dry.parquet", "wind.parquet",
+        "frost_heave.parquet", "ice.parquet", "salt_spray.parquet",
+        "snow.parquet", "soil.parquet", "thermal.parquet",
+        "wet_dry.parquet", "wind.parquet",
     ]
     # Each parquet has a real number of rows + the canonical envelope.
     wind = pd.read_parquet(out / "RI" / "wind.parquet")

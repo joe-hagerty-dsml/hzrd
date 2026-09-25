@@ -37,7 +37,7 @@ reuse the same topology; mode is selected per run via config.
    ├── Flood Support              (Hydrology, Terrain, Phase, Forecast)
    ├── Frost Heave                (Hydrology, Energy, Soil, Phase, Terrain)
    ├── Wet-Dry Cycling            (Moisture, Hydrology, Soil, Energy)
-   ├── Salt Spray                 (Terrain, Wind, Moisture)
+   ├── Salt Spray                 (Terrain, Moisture; needs Wind gold)
    ├── Wind-Induced Fatigue       (Wind + Climatology)
    ├── Thermal Sag                (Thermal + Wind + Forecast)
    └── Galloping                  (Wind + Ice + Wet Snow)

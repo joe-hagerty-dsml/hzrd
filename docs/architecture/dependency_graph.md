@@ -40,7 +40,7 @@ flowchart TD
     FLOOD[Flood Support]
     FROST[Frost Heave]
     WDC[Wet-Dry Cycling]
-    SALT[Salt Spray*]
+    SALT[Salt Spray]
 
     %% Dependencies
     T --> WIND
@@ -128,7 +128,7 @@ flowchart TD
 | Flood Support      | Hydrology, Terrain, Phase, Energy Balance          | —                        |
 | Frost Heave        | Hydrology, Energy, Soil, Phase, Terrain, Temporal | Freezing front, ice lensing, thaw weakening |
 | Wet-Dry Cycling    | Moisture, Hydrology, Soil, Energy, Temporal       | Amplitude-weighted cycle fatigue, desiccation cracking |
-| Salt Spray*        | Terrain, Moisture                                 | Wind                     |
+| Salt Spray         | Terrain, Moisture, Energy, Temporal               | Wind (gold) -> feeds Corrosion chem |
 
 ## Foundation inter-engine deps
 

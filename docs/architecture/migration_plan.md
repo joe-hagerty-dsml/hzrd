@@ -106,7 +106,11 @@ Only after Phase D passes:
   `gold.grid_daily_wet_dry`). Amplitude-resolved cyclic fatigue;
   distinct from Corrosion's binary surface counter and from
   Drought's one-directional dryness. Built panelized from the start.
-- Salt Spray / Marine Aerosol
+- Salt Spray / Marine Aerosol — **DONE** (`hazards/salt_spray/`,
+  `gold.grid_daily_salt_spray`). A *support* model: consumes the Wind
+  hazard gold and emits the chloride deposition field Corrosion
+  consumes, superseding the static `exp(-lambda*d)` salt-spray term in
+  `features.corrosion_support.marine_support_builder`.
 - Wind-Induced Fatigue Support
 - Thermal Sag Support
 - Galloping Support
