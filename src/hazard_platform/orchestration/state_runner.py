@@ -55,6 +55,7 @@ from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import ThermalSagHazardPipeline
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
@@ -365,6 +366,29 @@ def _mock_support_frames(
     wind_fatigue_sup["conductor_diameter_m"] = 0.028
     wind_fatigue_sup["damping_index"] = 0.3
 
+    # Thermal sag support — this hazard is driven almost entirely by ASSET
+    # attributes (span, attachment height, design clearance, loading) rather
+    # than by terrain, and no asset registry is wired yet. The values below
+    # are fleet-typical constants, so the spatial pattern here comes only
+    # from weather. That makes span/height/current the DOMINANT uncertainty
+    # for this hazard, more than any met input: geometry decides whether a
+    # given conductor temperature is harmless or a clearance violation.
+    #
+    # Span and attachment height must be set as a coherent PAIR - a long
+    # span on a low structure is not a buildable configuration and would
+    # report every cell as already violating before any heating.
+    thermal_sag_sup = sup.copy()
+    thermal_sag_sup["span_m"] = 250.0
+    thermal_sag_sup["attachment_height_m"] = 18.0
+    thermal_sag_sup["design_clearance_m"] = 7.0
+    thermal_sag_sup["conductor_diameter_m"] = 0.028
+    thermal_sag_sup["current_a"] = 500.0
+    # Line bearing proxy: no circuit geometry is ingested, so assume
+    # east-west. Orientation matters because a crosswind cools far better
+    # than a parallel one, and two identical circuits can run tens of
+    # degrees apart on this alone.
+    thermal_sag_sup["line_bearing_deg"] = 90.0
+
     return {
         "wind": wind,
         "drought": drought,
@@ -375,6 +399,7 @@ def _mock_support_frames(
         "wet_dry": wet_dry_sup,
         "salt_spray": salt_sup,
         "wind_fatigue": wind_fatigue_sup,
+        "thermal_sag": thermal_sag_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -428,6 +453,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("wet_dry", "wet_dry_hazard_index"),
     ("salt_spray", "salt_spray_hazard_index"),
     ("wind_fatigue", "wind_fatigue_hazard_index"),
+    ("thermal_sag", "thermal_sag_hazard_index"),
 ]
 
 
@@ -473,6 +499,13 @@ def _run_hazards(
     logger.info("hazard: wind_fatigue")
     golds["wind_fatigue"] = WindFatigueHazardPipeline().run(
         met, support["wind_fatigue"], wind_gold_df=golds["wind"],
+    )
+    # Thermal sag also consumes the wind gold, and wants the sustained site
+    # speed for a third reason: wind is PROTECTIVE here, so a gust would
+    # under-predict the hazard rather than over-predict it.
+    logger.info("hazard: thermal_sag")
+    golds["thermal_sag"] = ThermalSagHazardPipeline().run(
+        met, support["thermal_sag"], wind_gold_df=golds["wind"],
     )
     return golds
 

@@ -730,3 +730,127 @@ class TestWindFatiguePipelineIntegration:
         # Aeolian fatigue: exactly the other way, and the gale is zero.
         assert aeolian[breezy] > 0.0
         assert aeolian[gale] == pytest.approx(0.0)
+
+
+def _uniform_met(grid, n_days: int):
+    """``_make_met`` with every cell given cell 0's weather.
+
+    ``_make_met`` draws per-cell randomness, so a test that wants to
+    isolate geometry or wind has to remove the weather difference first -
+    otherwise the thing under test is confounded by the fixture.
+    """
+    met = _make_met(grid, n_days)
+    first = grid["h3_index_res9"].iloc[0]
+    template = met[met["h3_index_res9"] == first].sort_values("date")
+    blocks = []
+    for cell in grid["h3_index_res9"]:
+        block = template.copy()
+        block["h3_index_res9"] = cell
+        blocks.append(block)
+    return pd.concat(blocks, ignore_index=True)[met.columns.tolist()]
+
+
+class TestThermalSagPipelineIntegration:
+    def test_end_to_end_driven_by_the_wind_hazard(self):
+        from hazard_platform.hazards.thermal_sag.pipeline import (
+            ThermalSagHazardPipeline,
+        )
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+        grid = _make_grid(3)
+        # Identical weather across cells, so the only thing varying is
+        # geometry - which is precisely the claim under test.
+        met = _uniform_met(grid, 120)
+        support = grid.copy()
+        # Span transect, kept buildable: height rises with span but a little
+        # slower, so the clearance margin tightens along the transect.
+        support["span_m"] = [120.0, 260.0, 400.0]
+        support["attachment_height_m"] = [
+            11.0 + 0.030 * s for s in (120.0, 260.0, 400.0)
+        ]
+        support["design_clearance_m"] = 7.0
+        support["conductor_diameter_m"] = 0.028
+        support["line_bearing_deg"] = 90.0
+        support["current_a"] = 600.0
+        # Wind-hazard support.
+        support["z0_m"] = 0.1
+        support["slope_deg"] = 2.0
+        support["marine_exposure"] = 0.3
+        support["gust_factor"] = 1.7
+
+        wind_gold = WindHazardPipeline().run(met, support)
+        result = ThermalSagHazardPipeline().run(
+            met, support, wind_gold_df=wind_gold,
+        )
+        assert len(result) == 360
+        for col in (
+            "wind_direction_factor", "calm_index", "conductor_temperature_c",
+            "conductor_temperature_rise_c", "heat_balance_residual_w_m",
+            "convective_cooling_w_m", "radiative_cooling_w_m",
+            "solar_heat_gain_w_m", "joule_heating_w_m", "thermal_elongation",
+            "sag_m", "sag_increase_m", "ground_clearance_m",
+            "clearance_margin_m", "clearance_violation_risk",
+            "thermal_sag_favorability", "chronic_sag_functional",
+            "thermal_sag_hazard_index",
+        ):
+            assert col in result.columns, f"missing {col}"
+
+        idx = result["thermal_sag_hazard_index"].dropna()
+        assert ((idx >= 0.0) & (idx <= 1.0)).all()
+
+        # The implicit heat balance must actually have converged.
+        assert result["heat_balance_residual_w_m"].abs().max() < 1e-4
+
+        # Conductor temperature is a weather-and-loading property, so it is
+        # identical across the three spans...
+        by_cell = result.groupby("h3_index_res9")["conductor_temperature_c"].max()
+        assert by_cell["cell_0"] == pytest.approx(by_cell["cell_2"], rel=1e-6)
+        # ...while the clearance verdict is driven entirely by geometry.
+        margin = result.groupby("h3_index_res9")["clearance_margin_m"].min()
+        assert margin["cell_0"] > margin["cell_1"] > margin["cell_2"]
+
+    def test_inverts_the_thermal_stress_ranking_on_wind(self):
+        """Thermal Stress cannot separate these cells; this model can.
+
+        Thermal Stress scores air temperature, so two cells with identical
+        temperature and different wind are identical to it. Here the calm
+        one runs far hotter and sags further - which is the whole reason
+        this model exists separately.
+        """
+        from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+        from hazard_platform.hazards.thermal_sag.pipeline import (
+            ThermalSagHazardPipeline,
+        )
+        grid = _make_grid(2)
+        # Identical weather across cells, then wind alone is varied.
+        met = _uniform_met(grid, 120)
+        calm, breezy = grid["h3_index_res9"].tolist()
+        met["wind_speed_mps"] = np.where(
+            met["h3_index_res9"] == calm, 0.3, 6.0,
+        )
+        support = grid.copy()
+        support["span_m"] = 300.0
+        support["attachment_height_m"] = 11.0 + 0.030 * 300.0
+        support["design_clearance_m"] = 7.0
+        support["conductor_diameter_m"] = 0.028
+        support["line_bearing_deg"] = 90.0
+        support["current_a"] = 600.0
+
+        stress = ThermalHazardPipeline().run(met, grid)
+        sag = ThermalSagHazardPipeline().run(met, support)
+
+        # Identical air temperature, so Thermal Stress sees no difference.
+        stress_by_cell = stress.groupby("h3_index_res9")[
+            "mean_temperature"
+        ].mean()
+        assert stress_by_cell[calm] == pytest.approx(
+            stress_by_cell[breezy], rel=1e-9,
+        )
+        # Thermal Sag separates them by tens of degrees of conductor.
+        sag_by_cell = sag.groupby("h3_index_res9")[
+            "conductor_temperature_c"
+        ].max()
+        assert sag_by_cell[calm] > sag_by_cell[breezy] + 20.0
+        assert (
+            sag.groupby("h3_index_res9")["sag_m"].max()[calm]
+            > sag.groupby("h3_index_res9")["sag_m"].max()[breezy]
+        )

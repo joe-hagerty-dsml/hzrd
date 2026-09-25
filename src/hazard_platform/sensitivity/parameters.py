@@ -383,10 +383,51 @@ WIND_FATIGUE = HazardParameterManifest(
 )
 
 
+THERMAL_SAG = HazardParameterManifest(
+    hazard_key="thermal_sag",
+    output_col="thermal_sag_hazard_index",
+    # Baselines anchored on a hot, sunny, near-calm afternoon on a long span
+    # - the regime that actually produces clearance violations. A breezy
+    # baseline cools the conductor back toward air temperature and flattens
+    # every elasticity, which is itself the model's point.
+    parameters=(
+        _met("temperature_max_c", 34.0, -20.0, 50.0, "deg C",
+             "Daily max air temp. The conductor sits 30-50 C above this "
+             "under load on a calm day"),
+        _met("wind_speed_mps", 1.0, 0.0, 30.0, "m/s",
+             "Sustained site wind. PROTECTIVE here - dH/dU is negative, and "
+             "steepest near calm because cooling goes as U^0.6"),
+        _met("radiation_wm2", 900.0, 0.0, 1200.0, "W/m2",
+             "Solar irradiance (absorbed heat gain)"),
+        _support("current_a", 600.0, 0.0, 1200.0, "A",
+                 "Circuit loading (Joule heating ~ I^2). A placeholder until "
+                 "a per-circuit profile exists, and the most leveraged "
+                 "uncalibrated input"),
+        # Span and height are set TOGETHER to a buildable, near-critical
+        # transmission configuration: 250 m between structures attached at
+        # 16 m gives roughly +0.5 m of clearance margin once the conductor
+        # is hot. Pairing a long span with a low attachment - which is not a
+        # real configuration - puts the baseline deep in violation, saturates
+        # the logistic and flattens every elasticity to ~1e-6.
+        _support("span_m", 250.0, 80.0, 500.0, "m",
+                 "Span length. Sag scales with it while the clearance budget "
+                 "does not, so geometry rather than temperature decides "
+                 "violations"),
+        _support("attachment_height_m", 16.0, 8.0, 40.0, "m",
+                 "Conductor attachment height above ground"),
+        _support("conductor_diameter_m", 0.028, 0.008, 0.05, "m",
+                 "Conductor diameter (projected solar area and convective "
+                 "characteristic length)"),
+        _support("design_clearance_m", 7.0, 4.0, 12.0, "m",
+                 "Regulatory minimum ground clearance"),
+    ),
+)
+
+
 ALL_MANIFESTS: dict[str, HazardParameterManifest] = {
     m.hazard_key: m for m in (
         WIND, DROUGHT, ICE, SNOW, SOIL, THERMAL, CORROSION,
         SNOW_SHEDDING, LINE_SLAP, FLOOD, FROST_HEAVE, WET_DRY,
-        SALT_SPRAY, WIND_FATIGUE,
+        SALT_SPRAY, WIND_FATIGUE, THERMAL_SAG,
     )
 }

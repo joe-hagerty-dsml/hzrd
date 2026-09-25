@@ -34,6 +34,9 @@ from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import (
+    ThermalSagHazardPipeline,
+)
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 from hazard_platform.hazards.wind_fatigue.pipeline import (
@@ -171,6 +174,22 @@ def _wind_fatigue_support(n_cells: int) -> pd.DataFrame:
     return support
 
 
+def _thermal_sag_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the span geometry thermal sag reads.
+
+    Height rises with span so every cell is a buildable configuration - a
+    long span on a low structure would read as violating before any heating.
+    """
+    support = _grid(n_cells)
+    support["span_m"] = np.linspace(120.0, 400.0, n_cells)
+    support["attachment_height_m"] = 11.0 + 0.030 * support["span_m"]
+    support["design_clearance_m"] = 7.0
+    support["conductor_diameter_m"] = 0.028
+    support["line_bearing_deg"] = 90.0
+    support["current_a"] = 600.0
+    return support
+
+
 def _corrosion_support(n_cells: int) -> pd.DataFrame:
     support = _grid(n_cells)
     support["marine_exposure_index"] = np.linspace(0.05, 0.95, n_cells)
@@ -206,6 +225,16 @@ def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
     chem["sulfur_dry_mg_m2_day"] = 0.1 + 0.9 * ((phase * 11) % 1.0)
     chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.1 + 0.5 * ((phase * 13) % 1.0)
     return chem
+
+
+def _run_thermal_sag(pipeline, met, support):
+    """Thermal sag takes the wind gold as a third argument.
+
+    Passed as None here on purpose: the panel contracts are about batching,
+    and the met fallback exercises the same code path with one less moving
+    part. The wind-gold branch is covered in the pipeline tests.
+    """
+    return pipeline.run(met, support, None)
 
 
 def _run_wind_fatigue(pipeline, met, support):
@@ -286,6 +315,11 @@ CASES = [
         "wind_fatigue", WindFatigueHazardPipeline,
         ("wind_fatigue_hazard_index",),
         support=_wind_fatigue_support, runner=_run_wind_fatigue,
+    ),
+    HazardCase(
+        "thermal_sag", ThermalSagHazardPipeline,
+        ("thermal_sag_hazard_index",),
+        support=_thermal_sag_support, runner=_run_thermal_sag,
     ),
 ]
 IDS = [c.name for c in CASES]
