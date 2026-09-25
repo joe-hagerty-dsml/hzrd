@@ -65,6 +65,10 @@ HAZARD_DAMAGE_KIND: dict[str, str] = {
     # chloride loading degrades a surface monotonically rather than
     # through load reversals, so it shares the corrosion kind.
     "salt_spray":    "corrosion",
+    # Wind fatigue is the most literal Miner case in the platform: the
+    # model already computes an endurance-limited S-N damage sum on
+    # bending strain internally.
+    "wind_fatigue":  "miner",
     # drought, soil, thermal, flood accumulate as cumulative-only — Miner's
     # rule isn't a natural fit for slow-onset hydrologic / thermal stress,
     # nor for flood, where damage is event-driven inundation rather than

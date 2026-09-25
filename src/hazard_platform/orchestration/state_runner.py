@@ -57,6 +57,7 @@ from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
 from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
 from hazard_platform.orchestration.state_bbox import (
     StateBBox,
     bbox_for_state,
@@ -353,6 +354,17 @@ def _mock_support_frames(
     salt_sup["wind_exposure"] = wind["marine_exposure"]
     salt_sup["canopy_fraction"] = wet_dry_sup["canopy_fraction"]
 
+    # Wind fatigue support — roughness is the key term, and it works the
+    # OPPOSITE way from the Wind Loading model: high z0 raises turbulence,
+    # which breaks up coherent vortex shedding and protects the conductor.
+    wind_fatigue_sup = sup.copy()
+    wind_fatigue_sup["z0_m"] = wind["z0_m"]
+    # Conductor properties are asset attributes, not terrain. Until an asset
+    # registry is wired these are fleet-typical constants, so the spatial
+    # pattern in this hazard comes entirely from roughness and wind.
+    wind_fatigue_sup["conductor_diameter_m"] = 0.028
+    wind_fatigue_sup["damping_index"] = 0.3
+
     return {
         "wind": wind,
         "drought": drought,
@@ -362,6 +374,7 @@ def _mock_support_frames(
         "frost_heave": frost_sup,
         "wet_dry": wet_dry_sup,
         "salt_spray": salt_sup,
+        "wind_fatigue": wind_fatigue_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
@@ -414,6 +427,7 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("frost_heave", "frost_heave_hazard_index"),
     ("wet_dry", "wet_dry_hazard_index"),
     ("salt_spray", "salt_spray_hazard_index"),
+    ("wind_fatigue", "wind_fatigue_hazard_index"),
 ]
 
 
@@ -452,6 +466,13 @@ def _run_hazards(
     logger.info("hazard: salt_spray")
     golds["salt_spray"] = SaltSprayHazardPipeline().run(
         met, support["salt_spray"], wind_gold_df=golds["wind"],
+    )
+    # Wind fatigue also consumes the wind gold, but wants the SUSTAINED
+    # site speed: its excitation window is a narrow 1-7 m/s band, so a gust
+    # multiplier would push cells out of the band entirely.
+    logger.info("hazard: wind_fatigue")
+    golds["wind_fatigue"] = WindFatigueHazardPipeline().run(
+        met, support["wind_fatigue"], wind_gold_df=golds["wind"],
     )
     return golds
 
