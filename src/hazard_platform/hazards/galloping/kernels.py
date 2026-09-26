@@ -62,6 +62,8 @@ Foundation delegations
 - ``wind_shelter``                  -> ``foundation.terrain.kernels.wind_shelter``
 - ``rolling_max`` / ``rolling_mean`` / ``rolling_sum``
   / ``rolling_exceedance_count``    -> ``foundation.temporal.rolling.*``
+- ``galloping_episode_days``        -> ``foundation.temporal.rolling``
+                                      ``.rolling_exceedance_count_partial``
 - ``chronic_galloping_functional``   -> ``foundation.temporal.rolling``
                                       ``.rolling_cumulative_exposure``
 - monthly climatology / anomaly / percentile
@@ -366,43 +368,6 @@ def phase_contact_risk(
 # ===========================================================================
 
 
-def galloping_episode_days(
-    onset: NDArray[np.float64], window: int, threshold: float,
-) -> NDArray[np.float64]:
-    """Trailing count of galloping-onset days over ``window`` days.
-
-    **Partial windows accumulate** rather than returning NaN, which is why
-    this is not a plain
-    :func:`foundation.temporal.rolling.rolling_exceedance_count`. That
-    kernel yields NaN for the first ``window - 1`` samples, and because the
-    count feeds the composite index through
-    ``HazardIndexConfig.c4_episode``, an undefined count reads as zero
-    episodes and the index STEPS UP the day the window first fills - an
-    artifact of how much record precedes a day, not of its weather. On a
-    30-day window that step is worth several index points.
-
-    The episode count at day 10 of a record is simply the number of those
-    ten days that galloped, which is what this returns. Implemented as a
-    difference of cumulative sums along the time (last) axis, so it accepts
-    panels and matches the foundation kernel exactly once ``t >= window``.
-    """
-    if window < 1:
-        raise ValueError("window must be a positive int")
-    arr = np.asarray(onset, dtype=np.float64)
-    hits = np.where(np.isnan(arr), 0.0, (arr > threshold).astype(np.float64))
-    cumulative = np.cumsum(hits, axis=-1)
-    if arr.shape[-1] <= window:
-        return cumulative
-    lagged = np.concatenate(
-        [
-            np.zeros((*arr.shape[:-1], window), dtype=np.float64),
-            cumulative[..., :-window],
-        ],
-        axis=-1,
-    )
-    return cumulative - lagged
-
-
 def galloping_favorability(
     instability: NDArray[np.float64],
     wind_window: NDArray[np.float64],
@@ -575,6 +540,27 @@ def rolling_exceedance_count(
     """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
     return _temporal_rolling.rolling_exceedance_count(
         x, window=window, threshold=threshold,
+    )
+
+
+def galloping_episode_days(
+    onset: NDArray[np.float64], window: int, threshold: float,
+) -> NDArray[np.float64]:
+    """Trailing count of galloping-onset days, accumulating partial windows.
+
+    Wrapper around
+    :func:`foundation.temporal.rolling.rolling_exceedance_count_partial`.
+
+    The *partial* variant is required rather than preferred. The plain
+    counter is NaN for its first ``window - 1`` samples, and because this
+    count feeds the composite index through ``HazardIndexConfig.c4_episode``
+    an undefined count reads as zero episodes - so the index STEPS UP on the
+    day the 30-day window first fills, which is an artifact of how much
+    record precedes a day rather than of its weather. Measured at ~0.06 of
+    index before the fix, against ~0.006 for an ordinary day.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        onset, window, threshold,
     )
 
 

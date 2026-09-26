@@ -78,6 +78,19 @@ class TestTemporalAndClimatologyDelegation:
             temporal_rolling.rolling_exceedance_count(x, window=30, threshold=2.0),
         )
 
+    def test_episode_days_delegates_to_the_partial_counter(self) -> None:
+        """Must be the PARTIAL variant, not the plain one.
+
+        The plain counter is NaN through spin-up, reads as zero episodes in
+        the composite, and steps the index on the day the window fills.
+        """
+        rng = np.random.default_rng(12)
+        onset = rng.random(120)
+        np.testing.assert_array_equal(
+            kernels.galloping_episode_days(onset, 30, 0.2),
+            temporal_rolling.rolling_exceedance_count_partial(onset, 30, 0.2),
+        )
+
     def test_chronic_functional_matches_cumulative_exposure(self) -> None:
         rng = np.random.default_rng(4)
         fav = rng.random(120)

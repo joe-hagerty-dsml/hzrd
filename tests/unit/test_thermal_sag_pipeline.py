@@ -347,6 +347,55 @@ class TestLoadingAndSolar:
 
 
 @pytest.mark.unit
+class TestExceedanceWindowSpinUp:
+    """No trailing-window blind spot in the exceedance counter.
+
+    A plain 30-day count is NaN for 29 days, reads as zero exceedances in
+    the composite, and makes the index STEP UP the day the window first
+    fills - an artifact of how much record precedes a day rather than of
+    that day's weather.
+    """
+
+    def test_exceedance_days_are_defined_from_the_first_day(self) -> None:
+        out = ThermalSagHazardPipeline().run(
+            _met(150, t_max=36.0, wind=0.8), _support(),
+        ).sort_values("date")
+        assert out["sag_exceedance_days_30d"].notna().all()
+
+    def test_the_count_ramps_over_the_first_window_instead_of_stepping(
+        self,
+    ) -> None:
+        out = ThermalSagHazardPipeline().run(
+            _met(150, t_max=36.0, wind=0.8), _support(),
+        ).sort_values("date")
+        early = out["sag_exceedance_days_30d"].to_numpy()[:31]
+        assert early[0] == 1.0
+        assert np.all(np.diff(early[:30]) == 1.0)
+
+    def test_the_index_has_no_discontinuity_where_the_window_fills(
+        self,
+    ) -> None:
+        out = ThermalSagHazardPipeline().run(
+            _met(150, t_max=36.0, wind=0.8), _support(),
+        ).sort_values("date")
+        jumps = np.abs(np.diff(out["thermal_sag_hazard_index"].to_numpy()))
+        # 0.095 before the fix, at exactly day 29.
+        assert jumps.max() < 0.02
+
+    def test_steady_state_matches_the_plain_counter(self) -> None:
+        """Only the spin-up changed; the full-window behaviour must not."""
+        from hazard_platform.foundation.temporal.rolling import (
+            rolling_exceedance_count,
+        )
+        rng = np.random.default_rng(3)
+        sag = rng.random((3, 90)) * 1.5
+        np.testing.assert_array_equal(
+            kernels.sag_exceedance_days(sag, 30, 0.5)[..., 29:],
+            rolling_exceedance_count(sag, window=30, threshold=0.5)[..., 29:],
+        )
+
+
+@pytest.mark.unit
 class TestWindGoldBranch:
     def test_uses_sustained_speed_not_the_gust(self) -> None:
         """Here a gust would UNDER-predict, because wind is protective."""
