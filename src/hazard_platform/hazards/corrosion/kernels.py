@@ -261,10 +261,15 @@ def tow_rolling_norm(
         tow: Daily TOW fraction time series.
         window: Window size in days.
 
+    Counted over PARTIAL windows during spin-up, so the first month of a
+    record reads as the wet fraction of however much history exists rather
+    than NaN. See
+    :func:`foundation.temporal.rolling.rolling_mean_partial`.
+
     Returns:
         Rolling normalized TOW [0, 1].
     """
-    return rolling_mean(tow, window)
+    return _temporal_rolling.rolling_mean_partial(tow, window=window)
 
 
 # ===========================================================================
@@ -400,17 +405,22 @@ def wet_dry_cycle_count(
     WD_k(x,t) = transitions in [t-k+1, t]
 
     Thin wrapper around
-    :func:`foundation.moisture.kernels.wet_dry_cycle_count`, which counts
-    transition pairs ``(W[t], W[t-1])`` and rolling-sums them via
-    :func:`foundation.temporal.rolling.rolling_sum`. Returns float
-    (foundation contract) — same shape and values as the previous
-    in-package implementation.
+    :func:`foundation.moisture.kernels.wet_dry_cycle_count_partial`, which
+    counts transition pairs ``(W[t], W[t-1])`` and rolling-sums them over
+    PARTIAL windows during spin-up. Returns float (foundation contract).
+
+    The *partial* variant is required rather than preferred: this count
+    feeds the composite index through ``HazardIndexConfig.c4_wet_dry``, and
+    a plain trailing count is NaN for its first 29 samples. The composite
+    reads that as zero cycles, so the index steps up on the day the window
+    fills - an artifact of how much record precedes a day rather than of
+    its weather.
     """
     if window < 2:
         # Preserve the legacy "single-day window" contract: no transitions
         # detectable, return zeros (the moisture kernel rejects window < 2).
         return np.zeros(len(wetness_ind), dtype=np.float64)
-    return _moisture_kernels.wet_dry_cycle_count(
+    return _moisture_kernels.wet_dry_cycle_count_partial(
         np.asarray(wetness_ind, dtype=np.float64), window=window,
     )
 
@@ -543,10 +553,17 @@ def rolling_cumulative_exposure(
     """Rolling cumulative corrosive exposure over a window.
 
     Despite the name, this is a windowed sum (not the open-ended fatigue
-    cumulative). Delegates to :func:`foundation.temporal.rolling.rolling_sum`
-    via the local :func:`rolling_sum` wrapper.
+    cumulative). Delegates to
+    :func:`foundation.temporal.rolling.rolling_sum_partial`.
+
+    The *partial* variant is required rather than preferred: the 30-day
+    form feeds the composite index through ``HazardIndexConfig.c5_cumulative``,
+    and a plain trailing window is NaN for its first 29 samples. The
+    composite reads that as zero exposure, so the index steps up on the day
+    the window fills - an artifact of how much record precedes a day rather
+    than of its weather.
     """
-    return rolling_sum(c_base, window)
+    return _temporal_rolling.rolling_sum_partial(c_base, window=window)
 
 
 # ===========================================================================

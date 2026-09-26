@@ -56,10 +56,25 @@ def test_chronic_corrosion_functional_uses_cumulative_exposure():
     )
 
 
-def test_wet_dry_cycle_count_uses_moisture_kernel():
+def test_wet_dry_cycle_count_uses_the_PARTIAL_moisture_kernel():
+    """Must be the partial variant: the count feeds the composite index.
+
+    A plain trailing count is NaN through spin-up, the composite reads that
+    as zero cycles, and the index steps on the day the window fills. The
+    steady state is unchanged, which the second assertion pins.
+    """
     rng = np.random.default_rng(5)
     wet = rng.random(60) > 0.6
     np.testing.assert_array_equal(
         corr_kernels.wet_dry_cycle_count(wet, window=7),
-        moisture_kernels.wet_dry_cycle_count(wet.astype(np.float64), window=7),
+        moisture_kernels.wet_dry_cycle_count_partial(
+            wet.astype(np.float64), window=7,
+        ),
+    )
+    # Only the spin-up differs from the plain kernel.
+    np.testing.assert_array_equal(
+        corr_kernels.wet_dry_cycle_count(wet, window=7)[6:],
+        moisture_kernels.wet_dry_cycle_count(
+            wet.astype(np.float64), window=7,
+        )[6:],
     )

@@ -8,7 +8,9 @@ canonical implementations:
 - ``diurnal_range``                     -> ``foundation.energy_balance.kernels.diurnal_range`` (post-clipped)
 - ``rolling_sum``                       -> ``foundation.temporal.rolling.rolling_sum``
 - ``rolling_mean``                      -> ``foundation.temporal.rolling.rolling_mean``
-- ``rolling_count_true``                -> ``foundation.temporal.rolling.rolling_sum`` (over float indicator)
+- ``rolling_count_true``                -> ``foundation.temporal.rolling.rolling_sum_partial`` (over float indicator)
+- ``rolling_sum_partial`` / ``rolling_mean_partial``
+                                       -> ``foundation.temporal.rolling.*_partial``
 - ``chronic_cycle_functional``          -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
 - ``chronic_baseline_functional``       -> ``foundation.temporal.rolling.rolling_cumulative_exposure(exponent=kappa)``
 
@@ -241,10 +243,36 @@ def rolling_mean(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:
 def rolling_count_true(
     indicator: NDArray[np.bool_], window: int,
 ) -> NDArray[np.float64]:
-    """Rolling count of True samples, via :func:`temporal.rolling.rolling_sum`."""
-    return _temporal_rolling.rolling_sum(
+    """Rolling count of True samples, over PARTIAL windows during spin-up.
+
+    Delegates to
+    :func:`foundation.temporal.rolling.rolling_sum_partial` rather than
+    ``rolling_sum``. The *partial* variant is required rather than
+    preferred: these counts feed the composite index through
+    ``HazardIndexConfig.c4_hot`` and ``c5_freeze``, and a plain trailing
+    count is NaN for its first ``window - 1`` samples. The composite reads
+    that as zero hot days, so the index STEPS UP on the day the 30-day
+    window first fills - an artifact of how much record precedes a day
+    rather than of its weather. Measured at 0.27 of index before the fix,
+    against ~0.001 for an ordinary day.
+    """
+    return _temporal_rolling.rolling_sum_partial(
         np.asarray(indicator, dtype=np.float64), window=window,
     )
+
+
+def rolling_sum_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum_partial`."""
+    return _temporal_rolling.rolling_sum_partial(x, window=window)
+
+
+def rolling_mean_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean_partial`."""
+    return _temporal_rolling.rolling_mean_partial(x, window=window)
 
 
 # ===========================================================================

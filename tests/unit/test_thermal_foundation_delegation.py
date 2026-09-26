@@ -49,12 +49,26 @@ def test_rolling_mean_sum_match_foundation():
     )
 
 
-def test_rolling_count_true_uses_rolling_sum():
+def test_rolling_count_true_uses_the_PARTIAL_rolling_sum():
+    """Must be the partial variant: these counts feed the composite index.
+
+    A plain trailing count is NaN through spin-up, the composite reads that
+    as zero hot days, and the index steps 0.27 on the day the 30-day window
+    fills. The steady state is unchanged, which the second assertion pins.
+    """
     rng = np.random.default_rng(3)
     indicator = rng.random(120) > 0.5
     np.testing.assert_array_equal(
         thermal_kernels.rolling_count_true(indicator, window=7),
-        temporal_rolling.rolling_sum(indicator.astype(np.float64), window=7),
+        temporal_rolling.rolling_sum_partial(
+            indicator.astype(np.float64), window=7,
+        ),
+    )
+    np.testing.assert_array_equal(
+        thermal_kernels.rolling_count_true(indicator, window=7)[6:],
+        temporal_rolling.rolling_sum(
+            indicator.astype(np.float64), window=7,
+        )[6:],
     )
 
 
