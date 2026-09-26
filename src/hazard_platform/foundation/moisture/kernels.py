@@ -62,6 +62,17 @@ def time_of_wetness(wetness: np.ndarray, window: int) -> np.ndarray:
     return rolling.rolling_mean(wetness, window)
 
 
+def time_of_wetness_partial(wetness: np.ndarray, window: int) -> np.ndarray:
+    """:func:`time_of_wetness` over PARTIAL windows during spin-up.
+
+    Identical from ``t >= window`` onward; before that it is the wet
+    fraction of however much record exists, rather than NaN. Use this when
+    the result feeds a composite score - see
+    :func:`foundation.temporal.rolling.rolling_mean_partial`.
+    """
+    return rolling.rolling_mean_partial(wetness, window)
+
+
 def wet_dry_cycle_count(wetness: np.ndarray, window: int) -> np.ndarray:
     """Count of W-state transitions over the trailing ``window`` samples.
 
@@ -78,6 +89,24 @@ def wet_dry_cycle_count(wetness: np.ndarray, window: int) -> np.ndarray:
     flips = np.zeros(w.shape, dtype=np.float64)
     flips[..., 1:] = (w[..., 1:] != w[..., :-1]).astype(np.float64)
     return rolling.rolling_sum(flips, window=window)
+
+
+def wet_dry_cycle_count_partial(wetness: np.ndarray, window: int) -> np.ndarray:
+    """:func:`wet_dry_cycle_count` over PARTIAL windows during spin-up.
+
+    Identical from ``t >= window`` onward; before that it counts the
+    transitions so far rather than returning NaN. Use this when the count
+    feeds a composite score - see
+    :func:`foundation.temporal.rolling.rolling_sum_partial`.
+    """
+    if window < 2:
+        raise ValueError("window must be >= 2 to detect transitions")
+    w = np.asarray(wetness, dtype=np.float64)
+    if w.size == 0:
+        return np.zeros(w.shape, dtype=np.float64)
+    flips = np.zeros(w.shape, dtype=np.float64)
+    flips[..., 1:] = (w[..., 1:] != w[..., :-1]).astype(np.float64)
+    return rolling.rolling_sum_partial(flips, window=window)
 
 
 def humidity_persistence(rh_pct: np.ndarray, window: int) -> np.ndarray:

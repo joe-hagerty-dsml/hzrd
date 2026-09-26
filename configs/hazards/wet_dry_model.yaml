@@ -50,6 +50,11 @@ wet_dry_model:
   # what makes the model amplitude-resolved rather than a cycle count.
   cycle:
     deadband: 0.05
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills - an artifact of how
+    # much record precedes a day rather than of its weather.
     amplitude_window_days: 90
     cycle_count_window_days: 365
 

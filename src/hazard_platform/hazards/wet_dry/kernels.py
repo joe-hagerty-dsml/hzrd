@@ -599,8 +599,14 @@ def wetness_indicator(
 def time_of_wetness(
     wetness: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.moisture.kernels.time_of_wetness`."""
-    return _moisture_kernels.time_of_wetness(wetness, window)
+    """Wrapper around :func:`foundation.moisture.kernels.time_of_wetness_partial`.
+
+    The *partial* variant, so the first month of a record reads as the wet
+    fraction of however much history exists rather than NaN. Time of
+    wetness feeds the favorability composite, and a NaN there propagates
+    into the index.
+    """
+    return _moisture_kernels.time_of_wetness_partial(wetness, window)
 
 
 def wet_dry_cycle_count(
@@ -611,8 +617,11 @@ def wet_dry_cycle_count(
     The *surface* cycle count, used for the material term and as the
     naive baseline that the amplitude-weighted soil accounting is
     deliberately not.
+
+    Counted over PARTIAL windows during spin-up - see
+    :func:`foundation.moisture.kernels.wet_dry_cycle_count_partial`.
     """
-    return _moisture_kernels.wet_dry_cycle_count(wetness, window)
+    return _moisture_kernels.wet_dry_cycle_count_partial(wetness, window)
 
 
 def drying_rate_proxy(
@@ -679,8 +688,19 @@ def shrink_swell_susceptibility(
 def moisture_cycle_amplitude(
     saturation: NDArray[np.float64], *, window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.soil_state.kernels.moisture_cycle_amplitude`."""
-    return _soil_state_kernels.moisture_cycle_amplitude(saturation, window=window)
+    """Wrapper around ``soil_state.kernels.moisture_cycle_amplitude_partial``.
+
+    The *partial* variant is required rather than preferred: the amplitude
+    feeds the composite index through ``HazardIndexConfig.c4_amplitude``,
+    and the plain form is NaN for its first ``window - 1`` samples - 89 of
+    them on the default 90-day window. The composite reads that as zero
+    amplitude, so the index STEPS UP on the day the window first fills -
+    an artifact of how much record precedes a day rather than of its
+    moisture history. Measured at 0.157 of index before the fix.
+    """
+    return _soil_state_kernels.moisture_cycle_amplitude_partial(
+        saturation, window=window,
+    )
 
 
 def rolling_sum(x: NDArray[np.float64], window: int) -> NDArray[np.float64]:

@@ -221,6 +221,7 @@ hzrd/
 ├── examples/
 │   ├── render_demo.py             # wind + drought demo
 │   ├── generate_all_hazards.py    # *** all 16 hazards + multi-hazard compare
+│   ├── render_spinup_windows.py   # trailing-window spin-up: before/after
 │   ├── demo_outputs/              # generated HTML (open index.html)
 │   ├── notebooks/                 # exploratory + presentation notebooks
 │   ├── apps/reflex_starter/       # minimal Reflex web app

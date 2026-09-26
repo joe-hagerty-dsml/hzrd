@@ -216,10 +216,14 @@ class ThermalHazardPipeline:
         )
 
         # ── S9: Temporal operators ──────────────────────────────────
-        tmean_30d = kernels.rolling_mean(t_mean, 30)
-        cum_30 = kernels.rolling_sum(t_base, 30)
-        cum_90 = kernels.rolling_sum(t_base, 90)
-        cum_365 = kernels.rolling_sum(t_base, 365)
+        # Partial windows during spin-up, so neither the emitted columns nor
+        # the composite index has a blind first month. cumulative_thermal_
+        # exposure_30d feeds the index directly; a plain trailing window
+        # there stepped it up 0.27 on the day the window filled.
+        tmean_30d = kernels.rolling_mean_partial(t_mean, 30)
+        cum_30 = kernels.rolling_sum_partial(t_base, 30)
+        cum_90 = kernels.rolling_sum_partial(t_base, 90)
+        cum_365 = kernels.rolling_sum_partial(t_base, 365)
         hot_30d = kernels.rolling_count_true(i_hot, 30)
         freeze_30d = kernels.rolling_count_true(i_freeze, 30)
 

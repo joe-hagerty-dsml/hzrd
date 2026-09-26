@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from hazard_platform.foundation.temporal import rolling
+
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -50.0, 50.0)))
@@ -146,6 +148,22 @@ def moisture_cycle_amplitude(saturation: np.ndarray, *, window: int) -> np.ndarr
     view = np.lib.stride_tricks.sliding_window_view(arr, window, axis=-1)
     out[..., window - 1:] = np.nanmax(view, axis=-1) - np.nanmin(view, axis=-1)
     return out
+
+
+def moisture_cycle_amplitude_partial(
+    saturation: np.ndarray, *, window: int,
+) -> np.ndarray:
+    """:func:`moisture_cycle_amplitude` over PARTIAL windows during spin-up.
+
+    Identical from ``t >= window`` onward. Before that it is the range of
+    however much record exists - 0 at the very first sample, which is the
+    honest answer since no swing can have been observed yet - rather than
+    NaN. Use this when the amplitude feeds a composite score: NaN there
+    reads as "no amplitude" and steps the score when the window fills.
+    """
+    if window < 2:
+        raise ValueError("window must be >= 2")
+    return rolling.rolling_range_partial(saturation, window)
 
 
 def foundation_instability_support(

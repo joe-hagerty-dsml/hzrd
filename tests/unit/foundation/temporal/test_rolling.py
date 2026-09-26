@@ -166,6 +166,8 @@ _WINDOWED_KERNELS = [
     (rolling.rolling_cumulative_exposure, {"exponent": 2.0}),
     (rolling.rolling_sum_partial, {"window": 3}),
     (rolling.rolling_exceedance_count_partial, {"window": 3, "threshold": 2.5}),
+    (rolling.rolling_mean_partial, {"window": 3}),
+    (rolling.rolling_range_partial, {"window": 3}),
 ]
 
 
@@ -295,6 +297,47 @@ class TestPartialWindows:
         got = rolling.rolling_sum_partial(x, 5)
         # Days 1-4 have no full window; each is the sum of what exists.
         np.testing.assert_array_equal(got[:4], [1.0, 3.0, 6.0, 10.0])
+
+    @pytest.mark.parametrize("window", [2, 3, 5, 7])
+    def test_mean_and_range_steady_state_are_BITWISE_equal_too(
+        self, window,
+    ) -> None:
+        """Same contract as the summing variants.
+
+        The range partner is ``soil_state.moisture_cycle_amplitude``, which
+        is ``nanmax - nanmin`` over the same windowed view; the partial form
+        must reproduce it exactly once the window fills.
+        """
+        from hazard_platform.foundation.soil_state.kernels import (
+            moisture_cycle_amplitude,
+        )
+        panel = np.random.default_rng(1).random((4, 60))
+        np.testing.assert_array_equal(
+            rolling.rolling_mean_partial(panel, window)[..., window - 1:],
+            rolling.rolling_mean(panel, window)[..., window - 1:],
+        )
+        np.testing.assert_array_equal(
+            rolling.rolling_range_partial(panel, window)[..., window - 1:],
+            moisture_cycle_amplitude(panel, window=window)[..., window - 1:],
+        )
+
+    def test_range_is_zero_at_the_first_sample(self) -> None:
+        """No swing can have been observed yet - 0, not NaN and not a guess."""
+        got = rolling.rolling_range_partial(_panel(), window=30)
+        np.testing.assert_array_equal(got[:, 0], np.zeros(4))
+
+    def test_mean_partial_is_the_mean_of_what_exists(self) -> None:
+        x = np.array([2.0, 4.0, 9.0, 1.0])
+        np.testing.assert_allclose(
+            rolling.rolling_mean_partial(x, 3),
+            [2.0, 3.0, 5.0, 14.0 / 3.0],
+        )
+
+    def test_mean_partial_keeps_nan_for_an_all_nan_prefix(self) -> None:
+        x = np.array([np.nan, np.nan, 3.0])
+        got = rolling.rolling_mean_partial(x, 2)
+        assert np.isnan(got[0]) and np.isnan(got[1])
+        assert got[2] == 3.0
 
     @pytest.mark.parametrize("window", [1, 2, 3, 5, 7])
     def test_steady_state_is_BITWISE_equal_to_the_plain_kernel(

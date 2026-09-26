@@ -86,18 +86,32 @@ class TestMoistureDelegation:
         wetness = moisture_kernels.wetness_indicator(
             rh, precip, rh_wet_threshold_pct=80.0, precip_wet_threshold_mm=0.2,
         )
+        # The PARTIAL variant: TOW feeds the favorability composite, so a
+        # NaN spin-up propagates into the index.
         np.testing.assert_array_equal(
             kernels.time_of_wetness(wetness, 30),
-            moisture_kernels.time_of_wetness(wetness, 30),
+            moisture_kernels.time_of_wetness_partial(wetness, 30),
+        )
+        np.testing.assert_array_equal(
+            kernels.time_of_wetness(wetness, 30)[29:],
+            moisture_kernels.time_of_wetness(wetness, 30)[29:],
         )
 
     def test_surface_cycle_count_is_the_foundation_counter(self) -> None:
-        """The naive baseline is consumed, not reimplemented."""
+        """The naive baseline is consumed, not reimplemented.
+
+        In its PARTIAL form: the count feeds the material term, and a NaN
+        spin-up would read as zero cycles for the first 89 days.
+        """
         rng = np.random.default_rng(2)
         wetness = (rng.random(120) < 0.4).astype(np.float64)
         np.testing.assert_array_equal(
             kernels.wet_dry_cycle_count(wetness, 90),
-            moisture_kernels.wet_dry_cycle_count(wetness, 90),
+            moisture_kernels.wet_dry_cycle_count_partial(wetness, 90),
+        )
+        np.testing.assert_array_equal(
+            kernels.wet_dry_cycle_count(wetness, 90)[89:],
+            moisture_kernels.wet_dry_cycle_count(wetness, 90)[89:],
         )
 
     def test_drying_rate_and_retention(self) -> None:
@@ -142,12 +156,24 @@ class TestSoilStateDelegation:
             ),
         )
 
-    def test_moisture_cycle_amplitude(self) -> None:
+    def test_moisture_cycle_amplitude_uses_the_PARTIAL_variant(self) -> None:
+        """The amplitude carries c4_amplitude in the index.
+
+        The plain form is NaN for 89 days on the default window, the
+        composite reads that as zero amplitude, and the index steps 0.157 on
+        the day the window fills. The steady state is unchanged.
+        """
         rng = np.random.default_rng(4)
         sat = rng.random(200)
         np.testing.assert_array_equal(
             kernels.moisture_cycle_amplitude(sat, window=90),
-            soil_state_kernels.moisture_cycle_amplitude(sat, window=90),
+            soil_state_kernels.moisture_cycle_amplitude_partial(
+                sat, window=90,
+            ),
+        )
+        np.testing.assert_array_equal(
+            kernels.moisture_cycle_amplitude(sat, window=90)[89:],
+            soil_state_kernels.moisture_cycle_amplitude(sat, window=90)[89:],
         )
 
 
