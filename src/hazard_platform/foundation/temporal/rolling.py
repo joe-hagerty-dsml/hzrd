@@ -5,6 +5,13 @@ The first ``window - 1`` outputs are NaN to reflect insufficient history.
 NaN inputs are skipped within a window (NaN-aware reductions); a window
 that is entirely NaN returns NaN.
 
+The ``*_partial`` variants are the deliberate exception: they accumulate
+over however much history exists instead of returning NaN, for callers
+whose result feeds a composite score. There, an undefined spin-up reads as
+a zero contribution and the score STEPS UP on the day the window first
+fills - an artifact of how much record precedes a day rather than of that
+day's forcing. See :func:`rolling_sum_partial`.
+
 **Time is the last axis.** A 1-D input is a single series. A 2-D input is
 a *panel* of shape ``(n_series, n_steps)`` — every series is reduced
 independently along axis ``-1``, which lets callers process a whole grid
@@ -114,6 +121,59 @@ def rolling_exceedance_count(
         flags.astype(np.float64), window,
     ).sum(axis=-1)
     return out
+
+
+def rolling_sum_partial(x: np.ndarray, window: int) -> np.ndarray:
+    """Trailing rolling sum that accumulates PARTIAL windows.
+
+    Identical to :func:`rolling_sum` from ``t >= window`` onward. Before
+    that it returns the sum of however many samples exist, rather than NaN.
+
+    Use this when the result feeds a composite index or score. A plain
+    trailing window is undefined for its first ``window - 1`` samples, and
+    a downstream composite that reads NaN as "none" then steps up on the
+    day the window first fills: with a 30-day counter carrying a 0.14
+    weight, that step was worth ~0.09 of index. The count at day 10 of a
+    record is simply the sum of those ten days, which is what this returns.
+
+    The steady state is computed by the SAME windowed reduction as
+    :func:`rolling_sum`, not by differencing cumulative sums, so the two
+    agree **bitwise** rather than merely to floating-point tolerance. A
+    cumsum difference is one operation cheaper but drifts in the last bits
+    for general float input, which would quietly break any parity test
+    written against ``rolling_sum``. Only the ``window - 1`` head entries
+    are computed separately, each as the same ``nansum`` over the prefix it
+    has - a bounded number of small reductions, independent of series
+    length. Panels follow the module convention: time is the last axis.
+    NaN samples contribute 0, as in :func:`rolling_sum`.
+    """
+    _check_window(window)
+    arr = _as_series(x)
+    n = arr.shape[-1]
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
+    if n >= window:
+        out[..., window - 1 :] = np.nansum(
+            _windowed_view(arr, window), axis=-1,
+        )
+    for t in range(min(window - 1, n)):
+        out[..., t] = np.nansum(arr[..., : t + 1], axis=-1)
+    return out
+
+
+def rolling_exceedance_count_partial(
+    x: np.ndarray, window: int, threshold: float,
+) -> np.ndarray:
+    """Trailing exceedance count that accumulates PARTIAL windows.
+
+    The :func:`rolling_exceedance_count` counterpart of
+    :func:`rolling_sum_partial`, with the same rationale: identical from
+    ``t >= window`` onward, and the count so far before that instead of
+    NaN. NaN samples are not counted as exceedances.
+    """
+    _check_window(window)
+    arr = _as_series(x)
+    flags = ((arr > threshold) & ~np.isnan(arr)).astype(np.float64)
+    return rolling_sum_partial(flags, window)
 
 
 def rolling_percentile(x: np.ndarray, window: int, q: float) -> np.ndarray:

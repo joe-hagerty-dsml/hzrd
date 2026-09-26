@@ -391,9 +391,11 @@ class ThermalSagHazardPipeline:
         violation = kernels.clearance_violation_risk(
             margin, scale_m=gm.violation_scale_m,
         )
-        exceedance_days = kernels.rolling_sum(
-            (sag_increase > gm.sag_exceedance_threshold_m).astype(np.float64),
-            gm.exceedance_window_days,
+        # Partial windows accumulate, so the index does not step up on the
+        # day the 30-day window first fills - see the kernel docstring.
+        exceedance_days = kernels.sag_exceedance_days(
+            sag_increase, gm.exceedance_window_days,
+            gm.sag_exceedance_threshold_m,
         )
 
         # --- Section 7: Favorability + chronic -------------------------

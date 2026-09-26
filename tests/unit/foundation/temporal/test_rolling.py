@@ -164,6 +164,8 @@ _WINDOWED_KERNELS = [
     (rolling.rolling_percentile, {"window": 3, "q": 50.0}),
     (rolling.rolling_cumulative_exposure, {}),
     (rolling.rolling_cumulative_exposure, {"exponent": 2.0}),
+    (rolling.rolling_sum_partial, {"window": 3}),
+    (rolling.rolling_exceedance_count_partial, {"window": 3, "threshold": 2.5}),
 ]
 
 
@@ -237,6 +239,21 @@ class TestPanelSemantics:
         assert out.shape == (4, 7)
         assert np.all(np.isnan(out))
 
+    def test_partial_kernels_stay_defined_when_the_window_overruns(self) -> None:
+        """The partial variants have no NaN spin-up, by definition.
+
+        Where ``rolling_mean`` returns all-NaN for a window longer than the
+        series, the partial kernels return the accumulation so far - which
+        is the whole point of them.
+        """
+        panel = _panel()
+        out = rolling.rolling_sum_partial(panel, window=9)
+        assert out.shape == (4, 7)
+        assert not np.isnan(out).any()
+        # Row 0 is 1..7, so the running total with an overrunning window is
+        # just the cumulative sum.
+        np.testing.assert_array_equal(out[0], np.cumsum(panel[0]))
+
     def test_scalar_input_raises(self) -> None:
         with pytest.raises(ValueError, match="at least a 1-D series"):
             rolling.rolling_mean(np.float64(1.0), window=1)
@@ -253,3 +270,82 @@ class TestPanelSemantics:
         np.testing.assert_allclose(
             rolling.rolling_anomaly(panel, clim), panel - 1.0, equal_nan=True,
         )
+
+
+@pytest.mark.unit
+class TestPartialWindows:
+    """The ``*_partial`` variants: no NaN spin-up, identical steady state.
+
+    These exist because a plain trailing window is undefined for its first
+    ``window - 1`` samples, and a composite index downstream reads that as
+    a zero contribution - so the index steps up on the day the window
+    first fills. Measured at 0.095 of index in ``hazards.thermal_sag``
+    before the fix, against ~0.001 for an ordinary day.
+    """
+
+    def test_no_nan_anywhere(self) -> None:
+        panel = _panel()
+        assert not np.isnan(rolling.rolling_sum_partial(panel, 3)).any()
+        assert not np.isnan(
+            rolling.rolling_exceedance_count_partial(panel, 3, 2.5),
+        ).any()
+
+    def test_head_is_the_accumulation_so_far(self) -> None:
+        x = np.arange(1.0, 11.0)
+        got = rolling.rolling_sum_partial(x, 5)
+        # Days 1-4 have no full window; each is the sum of what exists.
+        np.testing.assert_array_equal(got[:4], [1.0, 3.0, 6.0, 10.0])
+
+    @pytest.mark.parametrize("window", [1, 2, 3, 5, 7])
+    def test_steady_state_is_BITWISE_equal_to_the_plain_kernel(
+        self, window,
+    ) -> None:
+        """Not merely close.
+
+        Differencing cumulative sums would be one operation cheaper and
+        drifts in the last bits for float input, which would quietly break
+        any parity test written against ``rolling_sum``. The steady state
+        must come from the same windowed reduction.
+
+        The fixture here is deliberately NOT ``_panel()``: its values are
+        small integers, where a cumsum difference is exact and this test
+        would have no teeth. A seeded float panel separates the two
+        implementations on ~80% of entries (by ~4e-15, so an
+        ``assert_allclose`` would not see it either).
+        """
+        panel = np.random.default_rng(0).random((4, 60))
+        np.testing.assert_array_equal(
+            rolling.rolling_sum_partial(panel, window)[..., window - 1:],
+            rolling.rolling_sum(panel, window)[..., window - 1:],
+        )
+        np.testing.assert_array_equal(
+            rolling.rolling_exceedance_count_partial(
+                panel, window, 0.5,
+            )[..., window - 1:],
+            rolling.rolling_exceedance_count(
+                panel, window, 0.5,
+            )[..., window - 1:],
+        )
+
+    def test_nan_samples_contribute_zero(self) -> None:
+        x = np.array([1.0, np.nan, 3.0, 4.0])
+        np.testing.assert_array_equal(
+            rolling.rolling_sum_partial(x, 2), [1.0, 1.0, 3.0, 7.0],
+        )
+
+    def test_exceedance_counts_strictly_above_and_skips_nan(self) -> None:
+        x = np.array([3.0, 2.5, np.nan, 9.0])
+        np.testing.assert_array_equal(
+            rolling.rolling_exceedance_count_partial(x, 4, 2.5),
+            [1.0, 1.0, 1.0, 2.0],
+        )
+
+    @pytest.mark.parametrize("window", [0, -1, 2.5])
+    def test_invalid_window_raises(self, window) -> None:
+        with pytest.raises(ValueError, match="window"):
+            rolling.rolling_sum_partial(np.arange(5.0), window)
+        with pytest.raises(ValueError, match="window"):
+            rolling.rolling_exceedance_count_partial(
+                np.arange(5.0), window, 1.0,
+            )
+

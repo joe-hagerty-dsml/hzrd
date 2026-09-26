@@ -62,6 +62,8 @@ Foundation delegations
                                       ``.roughness_length``
 - ``rolling_mean`` / ``rolling_max`` / ``rolling_sum``
   / ``rolling_exceedance_count``    -> ``foundation.temporal.rolling.*``
+- ``sag_exceedance_days``           -> ``foundation.temporal.rolling``
+                                      ``.rolling_exceedance_count_partial``
 - ``chronic_sag_functional``        -> ``foundation.temporal.rolling``
                                       ``.rolling_cumulative_exposure``
 - monthly climatology / anomaly / percentile
@@ -649,6 +651,29 @@ def rolling_exceedance_count(
     """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
     return _temporal_rolling.rolling_exceedance_count(
         x, window=window, threshold=threshold,
+    )
+
+
+def sag_exceedance_days(
+    sag_increase_m: NDArray[np.float64], window: int, threshold_m: float,
+) -> NDArray[np.float64]:
+    """Trailing count of sag-exceedance days, accumulating partial windows.
+
+    Wrapper around
+    :func:`foundation.temporal.rolling.rolling_exceedance_count_partial`.
+
+    The *partial* variant is required rather than preferred. A plain
+    trailing count is NaN for its first ``window - 1`` samples, and because
+    this count feeds the composite index through
+    ``GeometryConfig.exceedance_window_days`` /
+    ``HazardIndexConfig.c4_exceedance`` an undefined count reads as zero
+    exceedances - so the index STEPS UP on the day the 30-day window first
+    fills, an artifact of how much record precedes a day rather than of that
+    day's weather. Measured at 0.095 of index before the fix, against
+    ~0.001 for an ordinary day.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        sag_increase_m, window, threshold_m,
     )
 
 

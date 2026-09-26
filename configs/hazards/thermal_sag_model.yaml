@@ -84,6 +84,11 @@ thermal_sag_model:
     reference_sag_fraction: 0.025
     violation_scale_m: 0.5
     sag_exceedance_threshold_m: 0.5
+    # Counted over a PARTIAL window during spin-up (see
+    # kernels.sag_exceedance_days). A plain trailing count is undefined for
+    # 29 days, the composite reads that as zero exceedances, and the index
+    # then steps up 0.095 on the day the window fills - an artifact of how
+    # much record precedes a day, not of its weather.
     exceedance_window_days: 30
 
   favorability:
