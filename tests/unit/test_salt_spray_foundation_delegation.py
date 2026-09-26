@@ -65,9 +65,15 @@ class TestMoistureDelegation:
         wetness = moisture_kernels.wetness_indicator(
             rh, precip, rh_wet_threshold_pct=80.0, precip_wet_threshold_mm=0.2,
         )
+        # The PARTIAL variant: time of wetness gates the flashover term, so
+        # a NaN spin-up blanked it for the first month.
         np.testing.assert_array_equal(
             kernels.time_of_wetness(wetness, 30),
-            moisture_kernels.time_of_wetness(wetness, 30),
+            moisture_kernels.time_of_wetness_partial(wetness, 30),
+        )
+        np.testing.assert_array_equal(
+            kernels.time_of_wetness(wetness, 30)[29:],
+            moisture_kernels.time_of_wetness(wetness, 30)[29:],
         )
 
     def test_surface_retention(self) -> None:

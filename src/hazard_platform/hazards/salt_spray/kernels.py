@@ -603,8 +603,12 @@ def wetness_indicator(
 def time_of_wetness(
     wetness: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.moisture.kernels.time_of_wetness`."""
-    return _moisture_kernels.time_of_wetness(wetness, window)
+    """Wrapper around ``moisture.kernels.time_of_wetness_partial``.
+
+    The *partial* variant: time of wetness gates the flashover term, so a NaN
+    spin-up blanked it for the first month.
+    """
+    return _moisture_kernels.time_of_wetness_partial(wetness, window)
 
 
 def surface_retention(
@@ -647,6 +651,19 @@ def rolling_exceedance_count(
 ) -> NDArray[np.float64]:
     """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
     return _temporal_rolling.rolling_exceedance_count(
+        x, window=window, threshold=threshold,
+    )
+
+
+def rolling_exceedance_count_partial(
+    x: NDArray[np.float64], window: int, threshold: float,
+) -> NDArray[np.float64]:
+    """Wrapper around ``foundation.temporal.rolling``'s partial counter.
+
+    The *partial* variant: NaN through spin-up reads as zero exceedances in
+    the composite index and steps it when the window fills.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
         x, window=window, threshold=threshold,
     )
 

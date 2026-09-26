@@ -237,9 +237,33 @@ def wetness_persistence(saturation: np.ndarray, window: int) -> np.ndarray:
     return rolling.rolling_mean(saturation, window)
 
 
+def wetness_persistence_partial(
+    saturation: np.ndarray, window: int,
+) -> np.ndarray:
+    """:func:`wetness_persistence` over PARTIAL windows during spin-up.
+
+    Identical from ``t >= window`` onward; before that it averages however
+    much record exists rather than returning NaN. Use this when the result
+    feeds a composite score - see
+    :func:`foundation.temporal.rolling.rolling_mean_partial`.
+    """
+    return rolling.rolling_mean_partial(saturation, window)
+
+
 def antecedent_precipitation(precip_mm: np.ndarray, window: int) -> np.ndarray:
     """``AP_k(t) = sum_{i=0}^{k-1} P(t-i)``."""
     return rolling.rolling_sum(precip_mm, window)
+
+
+def antecedent_precipitation_partial(
+    precip_mm: np.ndarray, window: int,
+) -> np.ndarray:
+    """:func:`antecedent_precipitation` over PARTIAL windows during spin-up.
+
+    Identical from ``t >= window`` onward; before that it totals however much
+    record exists rather than returning NaN.
+    """
+    return rolling.rolling_sum_partial(precip_mm, window)
 
 
 def climatic_water_deficit(et0_mm: np.ndarray, p_eff_mm: np.ndarray) -> np.ndarray:

@@ -62,12 +62,26 @@ def test_cumulative_surplus_uses_rolling_cumulative_exposure():
     )
 
 
-def test_precipitation_persistence_uses_rolling_exceedance_count():
+def test_precipitation_persistence_uses_the_PARTIAL_exceedance_count():
+    """Must be the partial variant: the wet-day count feeds the index.
+
+    Only the spin-up differs, which the second assertion pins.
+    """
     rng = np.random.default_rng(5)
     precip = rng.uniform(0.0, 25.0, size=60)
     np.testing.assert_array_equal(
         soil_kernels.precipitation_persistence(precip, threshold_mm=1.0, window=7),
-        temporal_rolling.rolling_exceedance_count(precip, window=7, threshold=1.0),
+        temporal_rolling.rolling_exceedance_count_partial(
+            precip, window=7, threshold=1.0,
+        ),
+    )
+    np.testing.assert_array_equal(
+        soil_kernels.precipitation_persistence(
+            precip, threshold_mm=1.0, window=7,
+        )[6:],
+        temporal_rolling.rolling_exceedance_count(
+            precip, window=7, threshold=1.0,
+        )[6:],
     )
 
 

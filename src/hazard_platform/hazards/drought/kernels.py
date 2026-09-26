@@ -90,8 +90,12 @@ def climatic_water_deficit(
 def antecedent_precipitation(
     precip_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.hydrology.kernels.antecedent_precipitation`."""
-    return _hydro_kernels.antecedent_precipitation(
+    """Wrapper around ``hydrology.kernels.antecedent_precipitation_partial``.
+
+    The *partial* variant, so the 30- and 90-day antecedent totals are
+    defined from day one rather than after one and three months.
+    """
+    return _hydro_kernels.antecedent_precipitation_partial(
         np.asarray(precip_mm, dtype=np.float64), window=window,
     )
 
@@ -99,8 +103,13 @@ def antecedent_precipitation(
 def wetness_persistence(
     saturation: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.hydrology.kernels.wetness_persistence`."""
-    return _hydro_kernels.wetness_persistence(
+    """Wrapper around ``hydrology.kernels.wetness_persistence_partial``.
+
+    The *partial* variant. This one propagates widely: dryness persistence is
+    its complement, and shrink-swell exposure multiplies that, so a NaN here
+    blanked three index terms through the whole spin-up.
+    """
+    return _hydro_kernels.wetness_persistence_partial(
         np.asarray(saturation, dtype=np.float64), window=window,
     )
 
@@ -124,11 +133,18 @@ def soil_dryness_persistence(
 def cumulative_cwd(
     cwd_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Trailing windowed sum of daily CWD (mm).
+    """Trailing windowed sum of daily CWD (mm), over PARTIAL windows.
 
-    Thin wrapper around :func:`foundation.temporal.rolling.rolling_sum`.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_sum_partial`.
+
+    The *partial* variant is required rather than preferred. The 30-day
+    deficit feeds the composite index, and the 90-day one feeds SPEI: a plain
+    trailing window is NaN for its first ``window - 1`` samples, so the
+    long-window drought signals were undefined for the first *six months* of
+    any record and the index stepped as each window filled.
     """
-    return _temporal_rolling.rolling_sum(
+    return _temporal_rolling.rolling_sum_partial(
         np.asarray(cwd_mm, dtype=np.float64), window=window,
     )
 
@@ -153,10 +169,22 @@ def windowed_deficit(
     Negative means surplus; positive means deficit (when sign convention
     is flipped). Implementation keeps the natural ``P - PET`` sign so
     larger values = wetter. SPEI then negates so larger values = drier.
+
+    Accumulated over PARTIAL windows during spin-up, with the head **scaled**
+    to the full window at the observed rate
+    (:func:`foundation.temporal.rolling.rolling_sum_partial_scaled`).
+
+    Both halves of that matter. Partial windows are needed because the plain
+    form left ``spei_90d`` undefined for three months and ``spei_365d`` for a
+    year, and SPEI is the largest single term in the drought index. The
+    scaling is needed because this is the one quantity here that gets
+    **z-scored**: an unscaled partial sum ramps, and a within-month z-score
+    of a ramp is a monthly sawtooth that reset SPEI across its whole range
+    and moved the index 0.20 at a month boundary.
     """
     p = np.asarray(precip_mm, dtype=np.float64)
     pet = np.asarray(et0_mm, dtype=np.float64)
-    return _temporal_rolling.rolling_sum(p - pet, window=window)
+    return _temporal_rolling.rolling_sum_partial_scaled(p - pet, window=window)
 
 
 def monthly_mean(

@@ -228,9 +228,16 @@ class TestWindFoundationDelegation:
             wind_k.rolling_max(q, window=3),
             t_rolling.rolling_max(q, window=3),
         )
+        # windowed_cumulative is the PARTIAL sum: it feeds the composite
+        # index, so a NaN spin-up would read there as zero accumulated
+        # pressure and step the index when the window fills.
         np.testing.assert_array_equal(
             wind_k.windowed_cumulative(q, window=3),
-            t_rolling.rolling_sum(q, window=3),
+            t_rolling.rolling_sum_partial(q, window=3),
+        )
+        np.testing.assert_array_equal(
+            wind_k.windowed_cumulative(q, window=3)[2:],
+            t_rolling.rolling_sum(q, window=3)[2:],
         )
 
     def test_kernels_fatigue_uses_temporal_cumulative_exposure(self):

@@ -296,10 +296,10 @@ class FrostHeaveHazardPipeline:
         # block out of the water-balance recursion (see module docstring).
         wet_day = (precip > 0.2).astype(np.float64)
         time_of_wetness = np.clip(
-            np.nan_to_num(kernels.rolling_mean(wet_day, 7), nan=0.0), 0.0, 1.0,
+            np.nan_to_num(kernels.rolling_mean_partial(wet_day, 7), nan=0.0), 0.0, 1.0,
         )
         wetness_proxy = np.clip(
-            np.nan_to_num(kernels.rolling_mean(precip, 7), nan=0.0) / 5.0, 0.0, 1.0,
+            np.nan_to_num(kernels.rolling_mean_partial(precip, 7), nan=0.0) / 5.0, 0.0, 1.0,
         )
         solar_exposure = kernels.solar_warming_support(
             np.ones(shape, dtype=np.float64), radiation,
@@ -431,7 +431,7 @@ class FrostHeaveHazardPipeline:
 
         # --- Section 12: Cycling ---------------------------------------
         cy = cfg.cycling
-        cycles_30d = kernels.rolling_exceedance_count(
+        cycles_30d = kernels.rolling_exceedance_count_partial(
             ft_support, cy.cycle_window_days, cy.cycle_threshold,
         )
         amplitude = kernels.moisture_cycle_amplitude(

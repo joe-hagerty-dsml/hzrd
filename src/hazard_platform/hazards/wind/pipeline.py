@@ -269,16 +269,19 @@ class WindHazardPipeline:
 
         # --- Section 8: Temporal operators (use 7-day window) ---
         w7 = 7
-        q_mean_7 = kernels.rolling_mean(q, w7)
-        q_max_7 = kernels.rolling_max(q, w7)
-        q_std_7 = kernels.rolling_std(q, w7)
+        # Partial windows during spin-up: a plain trailing window is NaN
+        # for its first k-1 days, the composite index reads that as zero,
+        # and the index then STEPS on the day the window fills.
+        q_mean_7 = kernels.rolling_mean_partial(q, w7)
+        q_max_7 = kernels.rolling_max_partial(q, w7)
+        q_std_7 = kernels.rolling_std_partial(q, w7)
         w_cum = kernels.cumulative_exposure(q)
         w_k7 = kernels.windowed_cumulative(q, w7)
 
         # --- Section 9: Extreme events ---
         i1 = kernels.extreme_indicator(v_g, cfg.extreme.t1_mps)
         i2 = kernels.extreme_indicator(v_g, cfg.extreme.t2_mps)
-        e_k7 = kernels.rolling_exceedance_count(i1, w7)
+        e_k7 = kernels.rolling_exceedance_count_partial(i1, w7)
 
         # --- Section 10: Variability + persistence ---
         var_7 = q_std_7  # variability = rolling std

@@ -49,6 +49,10 @@ wind_fatigue_model:
     high_mps: 7.0
     edge_sigma_mps: 1.5
     steadiness_reference_std_mps: 2.0
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills.
     steadiness_window_days: 3
     default_z0_m: 0.1
 
