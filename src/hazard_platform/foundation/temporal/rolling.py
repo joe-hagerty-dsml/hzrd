@@ -10,7 +10,8 @@ over however much history exists instead of returning NaN, for callers
 whose result feeds a composite score. There, an undefined spin-up reads as
 a zero contribution and the score STEPS UP on the day the window first
 fills - an artifact of how much record precedes a day rather than of that
-day's forcing. See :func:`rolling_sum_partial`.
+day's forcing. See :func:`rolling_sum_partial`, :func:`rolling_mean_partial`,
+:func:`rolling_exceedance_count_partial` and :func:`rolling_range_partial`.
 
 **Time is the last axis.** A 1-D input is a single series. A 2-D input is
 a *panel* of shape ``(n_series, n_steps)`` — every series is reduced
@@ -123,6 +124,40 @@ def rolling_exceedance_count(
     return out
 
 
+def _apply_rolling_partial(
+    x: np.ndarray,
+    window: int,
+    reducer: Callable[..., np.ndarray],
+) -> np.ndarray:
+    """``_apply_rolling`` with the spin-up filled in from partial windows.
+
+    The steady state is computed by the SAME windowed reduction as the
+    plain kernel, so the two agree **bitwise** rather than merely to
+    floating-point tolerance. Only the ``window - 1`` head entries are
+    computed separately, each by applying the same reducer to the prefix
+    that exists - a bounded number of small reductions, independent of
+    series length.
+
+    A cumulative-sum difference would be one operation cheaper for the
+    summing variants but drifts in the last bits for general float input,
+    which would quietly break any parity test written against
+    :func:`rolling_sum`.
+    """
+    _check_window(window)
+    arr = _as_series(x)
+    n = arr.shape[-1]
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
+    if n >= window:
+        out[..., window - 1 :] = reducer(_windowed_view(arr, window), axis=-1)
+    for t in range(min(window - 1, n)):
+        out[..., t] = reducer(arr[..., : t + 1], axis=-1)
+    return out
+
+
+def _range_reducer(a: np.ndarray, axis: int) -> np.ndarray:
+    return np.nanmax(a, axis=axis) - np.nanmin(a, axis=axis)
+
+
 def rolling_sum_partial(x: np.ndarray, window: int) -> np.ndarray:
     """Trailing rolling sum that accumulates PARTIAL windows.
 
@@ -136,28 +171,36 @@ def rolling_sum_partial(x: np.ndarray, window: int) -> np.ndarray:
     weight, that step was worth ~0.09 of index. The count at day 10 of a
     record is simply the sum of those ten days, which is what this returns.
 
-    The steady state is computed by the SAME windowed reduction as
-    :func:`rolling_sum`, not by differencing cumulative sums, so the two
-    agree **bitwise** rather than merely to floating-point tolerance. A
-    cumsum difference is one operation cheaper but drifts in the last bits
-    for general float input, which would quietly break any parity test
-    written against ``rolling_sum``. Only the ``window - 1`` head entries
-    are computed separately, each as the same ``nansum`` over the prefix it
-    has - a bounded number of small reductions, independent of series
-    length. Panels follow the module convention: time is the last axis.
     NaN samples contribute 0, as in :func:`rolling_sum`.
     """
-    _check_window(window)
-    arr = _as_series(x)
-    n = arr.shape[-1]
-    out = np.full(arr.shape, np.nan, dtype=np.float64)
-    if n >= window:
-        out[..., window - 1 :] = np.nansum(
-            _windowed_view(arr, window), axis=-1,
-        )
-    for t in range(min(window - 1, n)):
-        out[..., t] = np.nansum(arr[..., : t + 1], axis=-1)
-    return out
+    return _apply_rolling_partial(x, window, np.nansum)
+
+
+def rolling_mean_partial(x: np.ndarray, window: int) -> np.ndarray:
+    """Trailing rolling mean over PARTIAL windows.
+
+    The :func:`rolling_mean` counterpart of :func:`rolling_sum_partial`:
+    identical from ``t >= window`` onward, and the mean of however many
+    samples exist before that instead of NaN. An all-NaN prefix still
+    yields NaN, as in :func:`rolling_mean`.
+
+    Note this is a mean of fewer samples early on, so it is noisier - not
+    wrong, but a *fraction*-style output (time of wetness, say) reads as a
+    genuine fraction of a shorter record rather than as a full window.
+    """
+    return _apply_rolling_partial(x, window, np.nanmean)
+
+
+def rolling_range_partial(x: np.ndarray, window: int) -> np.ndarray:
+    """Trailing rolling ``max - min`` over PARTIAL windows.
+
+    Identical to a plain windowed range from ``t >= window`` onward. At the
+    very first sample the range is 0, which is the honest answer: no swing
+    can have been observed yet. Used for cycle-amplitude measures, where
+    the plain form's NaN spin-up otherwise reads as "no amplitude" in a
+    composite and steps the score when the window fills.
+    """
+    return _apply_rolling_partial(x, window, _range_reducer)
 
 
 def rolling_exceedance_count_partial(

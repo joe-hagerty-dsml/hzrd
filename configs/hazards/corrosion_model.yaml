@@ -18,6 +18,11 @@ corrosion_model:
     humidity_weight: 0.60
     dew_boost: 0.15
     max_precip_contribution: 0.30
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills - an artifact of how
+    # much record precedes a day rather than of its weather.
     rolling_windows_days: [7, 30, 90]
 
   chloride:
