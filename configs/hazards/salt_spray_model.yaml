@@ -90,6 +90,10 @@ salt_spray_model:
   surface:
     rh_wet_threshold_pct: 80.0
     precip_wet_threshold_mm: 0.2
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills.
     time_of_wetness_window_days: 30
     canopy_weight: 0.2
     default_canopy_fraction: 0.2

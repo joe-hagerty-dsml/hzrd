@@ -427,7 +427,7 @@ class SaltSprayHazardPipeline:
 
         # --- Section 8: Events, favorability, chronic ----------------
         ev = cfg.event
-        event_count = kernels.rolling_exceedance_count(
+        event_count = kernels.rolling_exceedance_count_partial(
             alignment * (whitecap > 0.0), ev.event_window_days,
             ev.event_alignment_threshold,
         )

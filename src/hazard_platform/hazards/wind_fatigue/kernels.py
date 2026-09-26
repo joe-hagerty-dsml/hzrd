@@ -650,6 +650,25 @@ def rolling_exceedance_count(
     )
 
 
+def rolling_sum_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_sum_partial`.
+
+    The *partial* variant: a plain trailing window is NaN for its first
+    ``window - 1`` samples, the composite index reads that as zero, and the
+    index then STEPS on the day the window fills.
+    """
+    return _temporal_rolling.rolling_sum_partial(x, window=window)
+
+
+def rolling_std_partial(
+    x: NDArray[np.float64], window: int, ddof: int = 1,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_std_partial`."""
+    return _temporal_rolling.rolling_std_partial(x, window=window, ddof=ddof)
+
+
 def chronic_fatigue_functional(
     favorability: NDArray[np.float64], kappa: float = 1.5,
 ) -> NDArray[np.float64]:

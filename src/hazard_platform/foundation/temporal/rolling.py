@@ -11,7 +11,9 @@ whose result feeds a composite score. There, an undefined spin-up reads as
 a zero contribution and the score STEPS UP on the day the window first
 fills - an artifact of how much record precedes a day rather than of that
 day's forcing. See :func:`rolling_sum_partial`, :func:`rolling_mean_partial`,
-:func:`rolling_exceedance_count_partial` and :func:`rolling_range_partial`.
+:func:`rolling_sum_partial_scaled` (for z-scored aggregates),
+:func:`rolling_exceedance_count_partial`, :func:`rolling_max_partial`,
+:func:`rolling_std_partial` and :func:`rolling_range_partial`.
 
 **Time is the last axis.** A 1-D input is a single series. A 2-D input is
 a *panel* of shape ``(n_series, n_steps)`` — every series is reduced
@@ -176,6 +178,44 @@ def rolling_sum_partial(x: np.ndarray, window: int) -> np.ndarray:
     return _apply_rolling_partial(x, window, np.nansum)
 
 
+def rolling_sum_partial_scaled(x: np.ndarray, window: int) -> np.ndarray:
+    """Partial windows with the head SCALED to the full window length.
+
+    Identical to :func:`rolling_sum` from ``t >= window`` onward - bitwise,
+    like every kernel in this family. The difference is the head: instead of
+    the total of what exists, it is the *observed rate extrapolated to the
+    full window*, ``nanmean(prefix) * window``.
+
+    Use this instead of :func:`rolling_sum_partial` when the result is
+    z-scored, or compared against a threshold calibrated for a full window.
+    The reason is specific and was measured: a plain partial sum RAMPS during
+    spin-up, and a within-month z-score of a ramp is a monthly **sawtooth**
+    that resets at every month boundary - a discontinuity, not a smooth bias.
+    On constant forcing the ramp drove SPEI across its whole -1.65..+1.65
+    range every month and moved the drought index 0.20 at a month boundary;
+    scaling the head makes the series flat and the z-score identically zero.
+
+    The trade is variance: early values are a rate estimated from few
+    samples, so they are noisier than the steady state. That is the same
+    trade :func:`rolling_mean_partial` makes, and it is the right one only
+    where a level bias would be converted into an oscillation. For counts of
+    events and for totals that are min-max normalized, prefer
+    :func:`rolling_sum_partial`, whose ramp stays monotone and bounded.
+
+    NaN samples are skipped in the rate estimate (a mean over valid samples),
+    where :func:`rolling_sum` treats them as 0.
+    """
+    _check_window(window)
+    arr = _as_series(x)
+    n = arr.shape[-1]
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
+    if n >= window:
+        out[..., window - 1 :] = np.nansum(_windowed_view(arr, window), axis=-1)
+    for t in range(min(window - 1, n)):
+        out[..., t] = np.nanmean(arr[..., : t + 1], axis=-1) * window
+    return out
+
+
 def rolling_mean_partial(x: np.ndarray, window: int) -> np.ndarray:
     """Trailing rolling mean over PARTIAL windows.
 
@@ -189,6 +229,54 @@ def rolling_mean_partial(x: np.ndarray, window: int) -> np.ndarray:
     genuine fraction of a shorter record rather than as a full window.
     """
     return _apply_rolling_partial(x, window, np.nanmean)
+
+
+def rolling_max_partial(x: np.ndarray, window: int) -> np.ndarray:
+    """Trailing rolling max over PARTIAL windows.
+
+    Identical to :func:`rolling_max` from ``t >= window`` onward; before that
+    it is the max of however many samples exist. At the first sample that is
+    the sample itself, which is the honest answer.
+    """
+    return _apply_rolling_partial(x, window, np.nanmax)
+
+
+def rolling_std_partial(
+    x: np.ndarray, window: int, ddof: int = 1,
+) -> np.ndarray:
+    """Trailing rolling standard deviation over PARTIAL windows.
+
+    Identical to :func:`rolling_std` from ``t >= window`` onward.
+
+    The head needs one convention the other partial kernels do not: a sample
+    standard deviation is undefined until there are more than ``ddof``
+    observations, so those first entries are **0.0** - "no spread observed
+    yet" - matching :func:`rolling_range_partial`, whose range over a single
+    sample is likewise 0. It is a convention rather than a statistic, and it
+    is preferred here to NaN because a NaN in a composite index reads as a
+    zero contribution anyway, but *discontinuously*.
+
+    Know the consequence at the very first sample: a consumer that reads low
+    spread as *steadiness* will see the first day as perfectly steady.
+    ``hazards.wind_fatigue`` does exactly that, so its first day still scores
+    maximum aeolian excitation. That is one day rather than the three the
+    plain kernel blanked, and it is the direction a NaN would have taken too,
+    so it is accepted rather than worked around.
+    """
+    _check_window(window)
+    arr = _as_series(x)
+    n = arr.shape[-1]
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
+    if n >= window:
+        out[..., window - 1 :] = np.nanstd(
+            _windowed_view(arr, window), axis=-1, ddof=ddof,
+        )
+    for t in range(min(window - 1, n)):
+        if t + 1 <= ddof:
+            out[..., t] = 0.0
+        else:
+            out[..., t] = np.nanstd(arr[..., : t + 1], axis=-1, ddof=ddof)
+    return out
 
 
 def rolling_range_partial(x: np.ndarray, window: int) -> np.ndarray:

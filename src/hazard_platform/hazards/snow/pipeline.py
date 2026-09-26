@@ -211,10 +211,13 @@ class SnowHazardPipeline:
         )
 
         # S10: Temporal operators
-        cum_3 = kernels.rolling_sum(s_base, 3)
-        cum_7 = kernels.rolling_sum(s_base, 7)
-        cum_30 = kernels.rolling_sum(s_base, 30)
-        exc_7 = kernels.rolling_exceedance_count(
+        # Partial windows during spin-up: a plain trailing window is NaN
+        # for its first k-1 days, the composite index reads that as zero,
+        # and the index then STEPS on the day the window fills.
+        cum_3 = kernels.rolling_sum_partial(s_base, 3)
+        cum_7 = kernels.rolling_sum_partial(s_base, 7)
+        cum_30 = kernels.rolling_sum_partial(s_base, 30)
+        exc_7 = kernels.rolling_exceedance_count_partial(
             s_base, 7, cfg.temporal.exceedance_threshold,
         )
 

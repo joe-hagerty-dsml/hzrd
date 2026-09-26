@@ -796,8 +796,12 @@ def frozen_state_support(
 def moisture_cycle_amplitude(
     saturation: NDArray[np.float64], *, window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.soil_state.kernels.moisture_cycle_amplitude`."""
-    return _soil_state_kernels.moisture_cycle_amplitude(saturation, window=window)
+    """Wrapper around ``soil_state.kernels.moisture_cycle_amplitude_partial``.
+
+    The *partial* variant: the plain form is NaN for its first ``window - 1``
+    samples and the composite reads that as zero amplitude.
+    """
+    return _soil_state_kernels.moisture_cycle_amplitude_partial(saturation, window=window)
 
 
 def storage_capacity(awc_mm: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -936,6 +940,26 @@ def rolling_exceedance_count(
 ) -> NDArray[np.float64]:
     """Wrapper around :func:`foundation.temporal.rolling.rolling_exceedance_count`."""
     return _temporal_rolling.rolling_exceedance_count(
+        x, window=window, threshold=threshold,
+    )
+
+
+def rolling_mean_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean_partial`."""
+    return _temporal_rolling.rolling_mean_partial(x, window=window)
+
+
+def rolling_exceedance_count_partial(
+    x: NDArray[np.float64], window: int, threshold: float,
+) -> NDArray[np.float64]:
+    """Wrapper around ``foundation.temporal.rolling``'s partial counter.
+
+    The *partial* variant: NaN through spin-up reads as zero exceedances in
+    the composite index and steps it when the window fills.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
         x, window=window, threshold=threshold,
     )
 

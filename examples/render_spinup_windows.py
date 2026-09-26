@@ -51,9 +51,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from generate_all_hazards import (
     _corrosion_support,
+    _drought_support,
+    _frost_heave_support,
     _galloping_support,
+    _salt_spray_support,
+    _soil_support,
     _thermal_sag_support,
     _wet_dry_support,
+    _wind_fatigue_support,
+    _wind_support,
     build_h3_grid,
     synthesize_met,
 )
@@ -66,20 +72,32 @@ from hazard_platform.foundation.temporal import rolling
 from hazard_platform.hazards.corrosion.pipeline import (
     CorrosionHazardPipeline,
 )
+from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import (
+    FrostHeaveHazardPipeline,
+)
 from hazard_platform.hazards.galloping.pipeline import (
     GallopingHazardPipeline,
 )
+from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import (
+    SaltSprayHazardPipeline,
+)
+from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
+from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
 from hazard_platform.hazards.thermal_sag.pipeline import (
     ThermalSagHazardPipeline,
 )
-from hazard_platform.hazards.wet_dry.pipeline import (
-    WetDryHazardPipeline,
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
+from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import (
+    WindFatigueHazardPipeline,
 )
 
-# Days on which a trailing window first fills (0-indexed), for the 30-day
-# and 90-day windows these hazards use.
-BOUNDARIES = (29, 89)
+# Days on which a trailing window first fills (0-indexed): the 3- and 7-day
+# short windows ice, snow, soil and wind use, then 30, 90 and 180.
+BOUNDARIES = (2, 6, 29, 89, 179)
 
 BEFORE_COLOR = "#c0392b"
 AFTER_COLOR = "#1a7f5a"
@@ -98,7 +116,10 @@ def plain_windows() -> object:
     """
     patches = [
         (rolling, "rolling_sum_partial", rolling.rolling_sum),
+        (rolling, "rolling_sum_partial_scaled", rolling.rolling_sum),
         (rolling, "rolling_mean_partial", rolling.rolling_mean),
+        (rolling, "rolling_max_partial", rolling.rolling_max),
+        (rolling, "rolling_std_partial", rolling.rolling_std),
         (
             rolling, "rolling_exceedance_count_partial",
             rolling.rolling_exceedance_count,
@@ -192,6 +213,82 @@ class Case:
 
 
 CASES: list[Case] = [
+    Case(
+        "ice", "Ice Accretion", "ice_hazard_index",
+        lambda met, grid: IceHazardPipeline().run(met, grid),
+        ("cumulative_icing_exposure_3d", "cumulative_icing_exposure_7d",
+         "cumulative_icing_exposure_30d", "icing_exceedance_count_7d"),
+        "Short windows, so the blind spot was days rather than months - but "
+        "the 7-day exposure feeds the index and the jump was 0.11. Its ramp "
+        "is the steepest of any hazard: a 7-day window fills a seventh of "
+        "its range per day.",
+    ),
+    Case(
+        "snow", "Wet Snow Accretion", "snow_hazard_index",
+        lambda met, grid: SnowHazardPipeline().run(met, grid),
+        ("cumulative_snow_exposure_3d", "cumulative_snow_exposure_7d",
+         "cumulative_snow_exposure_30d", "snow_exceedance_count_7d"),
+        "Same shape as ice: 3/7/30-day exposures plus a 7-day exceedance "
+        "count.",
+    ),
+    Case(
+        "drought", "Dryness & Drought", "drought_hazard_index",
+        lambda met, grid: DroughtHazardPipeline().run(met, _drought_support(grid)),
+        ("cwd_30d", "cwd_90d", "cwd_180d", "spei_90d",
+         "soil_dryness_persistence_30d"),
+        "The worst blind spot in the platform: 30/90/180-day deficits, so "
+        "the long drought signals were undefined for SIX MONTHS. It also "
+        "needed the only scaled variant - SPEI z-scores the deficit, and a "
+        "z-score of a ramp is a monthly sawtooth, not a bias.",
+    ),
+    Case(
+        "soil", "Soil Saturation", "hazard_index",
+        lambda met, grid: SoilHazardPipeline().run(met, _soil_support(grid)),
+        ("saturation_rolling_mean_7d", "saturation_rolling_max_7d",
+         "saturation_rolling_std_7d", "wet_day_count_7d",
+         "exceedance_count_7d"),
+        "Needed the max and std partial variants. A sample standard "
+        "deviation is undefined for one observation, so its first entry is "
+        "0.0 by convention - 'no spread observed yet'.",
+    ),
+    Case(
+        "wind", "Wind Loading", "hazard_index",
+        lambda met, grid: WindHazardPipeline().run(met, _wind_support(grid)),
+        ("pressure_rolling_mean_7d", "pressure_rolling_max_7d",
+         "windowed_cumulative_7d", "directional_persistence_7d",
+         "exceedance_count_7d"),
+        "Directional persistence is a per-row Python loop kept bit-exact on "
+        "purpose, so it was converted by widening its slice rather than by "
+        "swapping a kernel.",
+    ),
+    Case(
+        "frost_heave", "Frost Heave", "frost_heave_hazard_index",
+        lambda met, grid: FrostHeaveHazardPipeline().run(
+            met, _frost_heave_support(grid),
+        ),
+        ("freeze_thaw_cycles_30d", "moisture_cycle_amplitude"),
+        "Already had a hand-rolled partial accumulator for its freezing "
+        "index - the first instance of this idea in the codebase, from the "
+        "build where a 60-day window blinded the model for two months.",
+    ),
+    Case(
+        "salt_spray", "Salt Spray", "salt_spray_hazard_index",
+        lambda met, grid: SaltSprayHazardPipeline().run(
+            met, _salt_spray_support(grid),
+        ),
+        ("onshore_event_count_30d", "time_of_wetness"),
+        "Time of wetness gates the flashover term, so the NaN blanked it "
+        "for a month.",
+    ),
+    Case(
+        "wind_fatigue", "Wind-Induced Fatigue", "wind_fatigue_hazard_index",
+        lambda met, grid: WindFatigueHazardPipeline().run(
+            met, _wind_fatigue_support(grid), None,
+        ),
+        ("wind_speed_std_3d", "endurance_exceedance_days_30d"),
+        "A 3-day standard deviation and a 30-day exceedance count.",
+    ),
+
     Case(
         "thermal", "Thermal Stress", "thermal_hazard_index",
         lambda met, grid: ThermalHazardPipeline().run(met, grid),
@@ -437,9 +534,14 @@ hazards</strong></a></p>
 <tr><th>Hazard</th><th>Boundary</th><th>Before</th><th>After</th><th>Improvement</th></tr>
 {table}
 </table>
-<p>What remains is a <strong>kink, not a step</strong>: while a 30-day window
-fills, the trailing total genuinely grows, so the index climbs and then
-flattens. The value is continuous; only the slope changes.</p>
+<p>What remains is a <strong>ramp, not a step</strong>: while a window fills, the
+trailing aggregate genuinely grows, so the index climbs and then flattens. The
+value is continuous; only the slope changes. A short window ramps steeply for
+that reason &mdash; a 7-day window covers a seventh of its range per day, so ice
+and snow legitimately move ~0.04/day early on while a 30-day window moves
+~0.008/day. The test that guards this compares each boundary against the days
+immediately before it rather than against an absolute bound, because only the
+ratio distinguishes a ramp (~1.0&times;) from a step (unbounded).</p>
 {"".join(sections)}
 <p class="foot">Generated by <code>examples/render_spinup_windows.py</code>.
 Forcing is held constant &mdash; met, chemistry and ice gold alike &mdash; so any
