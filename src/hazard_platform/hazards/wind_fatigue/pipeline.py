@@ -310,7 +310,7 @@ class WindFatigueHazardPipeline:
             high_mps=fl.high_mps,
             edge_sigma_mps=fl.edge_sigma_mps,
         )
-        wind_std = kernels.rolling_std(wind_speed, fl.steadiness_window_days)
+        wind_std = kernels.rolling_std_partial(wind_speed, fl.steadiness_window_days)
         steady = kernels.steadiness(
             np.nan_to_num(wind_std, nan=0.0),
             reference_std_mps=fl.steadiness_reference_std_mps,
@@ -354,7 +354,7 @@ class WindFatigueHazardPipeline:
         cumulative = np.cumsum(increment, axis=-1)
         remaining = kernels.remaining_life_fraction(cumulative)
         above_limit = strain > dm.endurance_limit_microstrain
-        exceedance_days = kernels.rolling_sum(
+        exceedance_days = kernels.rolling_sum_partial(
             above_limit.astype(np.float64), dm.exceedance_window_days,
         )
 

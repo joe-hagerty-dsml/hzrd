@@ -108,12 +108,22 @@ class TestSoilStateDelegation:
             ),
         )
 
-    def test_moisture_cycle_amplitude(self) -> None:
+    def test_moisture_cycle_amplitude_uses_the_PARTIAL_variant(self) -> None:
+        """Must be the partial variant: the amplitude feeds the index.
+
+        The plain form is NaN for its first ``window - 1`` samples, the
+        composite reads that as zero amplitude, and the index steps on the
+        day the window fills. Only the spin-up differs.
+        """
         rng = np.random.default_rng(7)
         sat = rng.random(60)
         np.testing.assert_array_equal(
             kernels.moisture_cycle_amplitude(sat, window=30),
-            soil_state_kernels.moisture_cycle_amplitude(sat, window=30),
+            soil_state_kernels.moisture_cycle_amplitude_partial(sat, window=30),
+        )
+        np.testing.assert_array_equal(
+            kernels.moisture_cycle_amplitude(sat, window=30)[29:],
+            soil_state_kernels.moisture_cycle_amplitude(sat, window=30)[29:],
         )
 
 

@@ -267,8 +267,12 @@ def cumulative_exposure(q: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def windowed_cumulative(q: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """Wrapper around :func:`temporal.rolling.rolling_sum`."""
-    return _temporal_rolling.rolling_sum(q, window=window)
+    """Wrapper around ``temporal.rolling.rolling_sum_partial``.
+
+    The *partial* variant: this total feeds the composite index, and a NaN
+    spin-up reads there as zero accumulated pressure.
+    """
+    return _temporal_rolling.rolling_sum_partial(q, window=window)
 
 
 # ===========================================================================
@@ -297,17 +301,59 @@ def rolling_exceedance_count(
 # ===========================================================================
 
 
+def rolling_mean_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean_partial`."""
+    return _temporal_rolling.rolling_mean_partial(x, window=window)
+
+
+def rolling_max_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max_partial`."""
+    return _temporal_rolling.rolling_max_partial(x, window=window)
+
+
+def rolling_std_partial(
+    x: NDArray[np.float64], window: int, ddof: int = 1,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_std_partial`."""
+    return _temporal_rolling.rolling_std_partial(x, window=window, ddof=ddof)
+
+
+def rolling_exceedance_count_partial(
+    x: NDArray[np.float64], window: int, threshold: float = 0.5,
+) -> NDArray[np.float64]:
+    """Wrapper around ``foundation.temporal.rolling``'s partial counter.
+
+    The *partial* variant: NaN through spin-up reads as zero exceedances in
+    the composite index and steps it when the window fills.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        x, window=window, threshold=threshold,
+    )
+
+
 def directional_persistence(
     theta_rad: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """``P(t) = (1/k) * sum cos(theta(t) - theta(t-i))`` in ``[-1, 1]``."""
+    """``P(t) = (1/k) * sum cos(theta(t) - theta(t-i))`` in ``[-1, 1]``.
+
+    Computed over PARTIAL windows during spin-up: before the window fills,
+    the mean is taken over however much record exists rather than left NaN.
+    Persistence feeds the composite index, and a NaN there reads as zero
+    persistence and steps the index on the day the window fills. The slice
+    and the reduction are unchanged once ``t >= window``, so the steady state
+    is bit-identical to the trailing-only form.
+    """
     n = len(theta_rad)
     result = np.full(n, np.nan)
-    for i in range(window - 1, n):
+    for i in range(n):
         current = theta_rad[i]
         if np.isnan(current):
             continue
-        window_vals = theta_rad[i - window + 1: i + 1]
+        window_vals = theta_rad[max(0, i - window + 1): i + 1]
         valid = window_vals[~np.isnan(window_vals)]
         if len(valid) > 0:
             result[i] = np.mean(np.cos(current - valid))

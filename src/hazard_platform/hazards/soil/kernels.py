@@ -410,9 +410,11 @@ def precipitation_persistence(
     """Count of wet days (``P > threshold``) in rolling window.
 
     Thin wrapper around
-    :func:`foundation.temporal.rolling.rolling_exceedance_count`.
+    ``foundation.temporal.rolling.rolling_exceedance_count_partial``: the
+    count feeds the composite index, and a NaN spin-up reads there as zero
+    wet days and steps the index when the window fills.
     """
-    return _temporal_rolling.rolling_exceedance_count(
+    return _temporal_rolling.rolling_exceedance_count_partial(
         np.asarray(precip, dtype=np.float64),
         window=window, threshold=threshold_mm,
     )
@@ -458,6 +460,45 @@ def rolling_exceedance_count(
 # ===========================================================================
 # Section 9 — Climatology
 # ===========================================================================
+
+
+def rolling_mean_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean_partial`."""
+    return _temporal_rolling.rolling_mean_partial(x, window=window)
+
+
+def rolling_max_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max_partial`."""
+    return _temporal_rolling.rolling_max_partial(x, window=window)
+
+
+def rolling_std_partial(
+    x: NDArray[np.float64], window: int, ddof: int = 1,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_std_partial`."""
+    return _temporal_rolling.rolling_std_partial(x, window=window, ddof=ddof)
+
+
+def rolling_exceedance_count_partial(
+    x: NDArray[np.float64], window: int, threshold: float = 0.5,
+) -> NDArray[np.float64]:
+    """Wrapper around ``foundation.temporal.rolling``'s partial counter.
+
+    The *partial* variant: NaN through spin-up reads as zero exceedances in
+    the composite index and steps it when the window fills.
+
+    The default threshold of 0.5 matches the plain
+    :func:`rolling_exceedance_count` wrapper above, which counts a boolean
+    indicator cast to float - so callers passing an indicator need not
+    restate it.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        x, window=window, threshold=threshold,
+    )
 
 
 def monthly_climatology(

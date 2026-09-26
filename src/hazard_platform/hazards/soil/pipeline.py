@@ -277,9 +277,12 @@ class SoilHazardPipeline:
 
         # --- Section 7: Temporal operators (7-day window) ---
         w7 = 7
-        sat_mean_7 = kernels.rolling_mean(theta_adj, w7)
-        sat_max_7 = kernels.rolling_max(theta_adj, w7)
-        sat_std_7 = kernels.rolling_std(theta_adj, w7)
+        # Partial windows during spin-up: a plain trailing window is NaN
+        # for its first k-1 days, the composite index reads that as zero,
+        # and the index then STEPS on the day the window fills.
+        sat_mean_7 = kernels.rolling_mean_partial(theta_adj, w7)
+        sat_max_7 = kernels.rolling_max_partial(theta_adj, w7)
+        sat_std_7 = kernels.rolling_std_partial(theta_adj, w7)
 
         cum_surplus_fc = kernels.cumulative_surplus(
             theta_adj, cfg.threshold.field_capacity_fraction,
@@ -295,7 +298,7 @@ class SoilHazardPipeline:
         exceeds_sat = kernels.threshold_exceedance(
             theta_adj, cfg.threshold.saturation_fraction,
         )
-        exc_count_7 = kernels.rolling_exceedance_count(exceeds_fc, w7)
+        exc_count_7 = kernels.rolling_exceedance_count_partial(exceeds_fc, w7)
 
         # --- Section 9/10: Climatology + anomaly ---
         # Every cell in a panel shares one date axis, so the month vector

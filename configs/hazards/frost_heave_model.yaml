@@ -60,6 +60,10 @@ frost_heave_model:
     thaw_reference_c: 0.0
     # Trailing window rather than an open-ended seasonal accumulation, so
     # the index relaxes through a thaw instead of ratcheting.
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills.
     freezing_index_window_days: 60
 
   frost_depth:
