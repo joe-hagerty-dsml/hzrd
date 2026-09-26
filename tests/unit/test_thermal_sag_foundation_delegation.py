@@ -86,6 +86,20 @@ class TestTemporalAndClimatologyDelegation:
             ),
         )
 
+    def test_sag_exceedance_days_delegates_to_the_partial_counter(self) -> None:
+        """Must be the PARTIAL variant, not the plain one.
+
+        The plain counter is NaN through spin-up, reads as zero exceedances
+        in the composite, and steps the index up 0.095 on the day the
+        30-day window first fills.
+        """
+        rng = np.random.default_rng(11)
+        sag = rng.random(120) * 1.5
+        np.testing.assert_array_equal(
+            kernels.sag_exceedance_days(sag, 30, 0.5),
+            temporal_rolling.rolling_exceedance_count_partial(sag, 30, 0.5),
+        )
+
     def test_chronic_functional_matches_cumulative_exposure(self) -> None:
         rng = np.random.default_rng(4)
         fav = rng.random(120)

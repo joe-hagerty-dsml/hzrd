@@ -87,6 +87,8 @@ galloping_model:
     default_sag_fraction: 0.025
     default_phase_spacing_m: 4.0
     episode_threshold: 0.2
+    # Counted over a PARTIAL window during spin-up, same as thermal sag -
+    # see kernels.galloping_episode_days.
     episode_window_days: 30
 
   # Additive, while kernels.galloping_onset stays MULTIPLICATIVE — so the
