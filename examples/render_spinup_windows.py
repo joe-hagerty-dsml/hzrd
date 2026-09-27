@@ -52,6 +52,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from generate_all_hazards import (
     _corrosion_support,
     _drought_support,
+    _flood_support,
     _frost_heave_support,
     _galloping_support,
     _salt_spray_support,
@@ -73,6 +74,7 @@ from hazard_platform.hazards.corrosion.pipeline import (
     CorrosionHazardPipeline,
 )
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from hazard_platform.hazards.frost_heave.pipeline import (
     FrostHeaveHazardPipeline,
 )
@@ -168,7 +170,12 @@ def constant_met(grid: pd.DataFrame, n_days: int) -> pd.DataFrame:
     flat = first.copy()
     for col in varying:
         if flat[col].dtype.kind in "fi":
-            flat[col] = float(np.nanmedian(first[col].to_numpy()))
+            # The MEAN, not the median. Precipitation is intermittent - 60%
+            # of days are dry in this fixture - so its median is exactly
+            # zero, which silences every precipitation-driven window and
+            # makes a rain-fed hazard untestable. Flood in particular reads
+            # as perfectly flat under a zero-rain fixture.
+            flat[col] = float(np.nanmean(first[col].to_numpy()))
     return pd.concat(
         [flat.assign(h3_index_res9=c) for c in cells], ignore_index=True,
     )[met.columns.tolist()]
@@ -213,6 +220,18 @@ class Case:
 
 
 CASES: list[Case] = [
+    Case(
+        "flood", "Flood Support", "flood_hazard_index",
+        lambda met, grid: FloodHazardPipeline().run(met, _flood_support(grid)),
+        ("antecedent_precipitation_3d", "antecedent_precipitation_7d",
+         "antecedent_precipitation_30d", "saturation_persistence",
+         "water_input_7d", "peak_water_input_7d"),
+        "Seven NaN columns, the most of any hazard, yet its index barely "
+        "stepped - so it was never on the list until the columns themselves "
+        "were audited. It is also the hazard that exposed the fixture bug "
+        "below: with precipitation held at its MEDIAN of zero, a rain-fed "
+        "model has nothing to accumulate and reads as perfectly flat.",
+    ),
     Case(
         "ice", "Ice Accretion", "ice_hazard_index",
         lambda met, grid: IceHazardPipeline().run(met, grid),
@@ -548,8 +567,11 @@ Forcing is held constant &mdash; met, chemistry and ice gold alike &mdash; so an
 movement is structural. &ldquo;Before&rdquo; curves come from swapping the
 <code>*_partial</code> kernels back for their plain counterparts in-process, so
 this is reproducible without reference to a git revision. Eight hazards still
-carry the defect and are deliberately not converted: ice, snow, drought, soil,
-wind, frost_heave, salt_spray, wind_fatigue.</p>
+<code>snow_shedding</code> and <code>line_slap</code> are converted too but are
+not shown here: their precursor builders synthesize their own forcing instead
+of taking a met frame, so constant forcing cannot reach them, and their indices
+move ~0.1/day on that forcing &mdash; larger than any spin-up step. Their
+conversion is pinned at kernel level instead.</p>
 </body></html>
 """
     p = out_dir / "index.html"

@@ -12,14 +12,24 @@ The fix is the ``*_partial`` family in :mod:`foundation.temporal.rolling`,
 which accumulates over however much history exists. All thirteen hazards in
 the panel roster now use it.
 
-Three hazards are outside that roster and are NOT covered here: ``flood``,
-``snow_shedding`` and ``line_slap``. Flood was measured and its index does
-*not* step - under constant forcing it is flat to 1e-6 - but seven of its
-emitted columns are still NaN through spin-up
-(``antecedent_precipitation_3d/7d/30d``, ``saturation_persistence``,
-``water_input_3d/7d``, ``peak_water_input_7d``), which matters to anything
-downstream that reads them. The two support models still call the plain
-kernels throughout. Converting them is a separate decision.
+``flood`` is appended to the roster here: it is not in the panel suite but
+it does take a met frame, so constant forcing reaches it.
+
+``snow_shedding`` and ``line_slap`` are converted too but are NOT exercised
+here, for a reason worth recording. Their precursor builders synthesize
+their own forcing from the domain mock rather than consuming a met frame, so
+constant forcing cannot reach them at all - and their indices move ~0.1 per
+day on that synthesized forcing, which is larger than any spin-up step, so a
+boundary test would be meaningless. Their conversion is pinned at kernel
+level instead, in ``test_shedding_model_kernels.py`` and
+``test_line_slap_model_kernels.py``. Running their pipelines over a
+240-day range also takes minutes, which does not belong in this suite.
+
+Both were measured once by hand: four spin-up NaN columns each
+(``cumulative_*_opportunity_3d/7d/30d`` and the 7-day exceedance count) went
+to none, with every cumulative column bit-identical after its window fills.
+Their index medians on synthesized forcing are 0.096 and 0.080 per day
+respectively, which is why no boundary assertion is made for them.
 
 WHAT REMAINS IS A RAMP, NOT A STEP, and that is what these tests assert.
 While a window fills, the trailing aggregate genuinely grows, so the index
@@ -47,8 +57,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
 from tests.unit.test_hazard_panel_equivalence import CASES as PANEL_CASES
-from tests.unit.test_hazard_panel_equivalence import _cell, _met
+from tests.unit.test_hazard_panel_equivalence import _cell, _grid, _met
 
 N_DAYS = 240
 N_CELLS = 2
@@ -81,7 +92,12 @@ def _flat_met() -> pd.DataFrame:
     flat = first.copy()
     for col in varying:
         if flat[col].dtype.kind in "fi":
-            flat[col] = float(np.nanmedian(first[col].to_numpy()))
+            # The MEAN, not the median. Precipitation is intermittent - 60%
+            # of days are dry in this fixture - so its median is exactly
+            # zero, which silences every precipitation-driven window and
+            # makes a rain-fed hazard untestable. Flood in particular reads
+            # as perfectly flat under a zero-rain fixture.
+            flat[col] = float(np.nanmean(first[col].to_numpy()))
     return pd.concat(
         [flat.assign(h3_index_res9=_cell(i)) for i in range(N_CELLS)],
         ignore_index=True,
@@ -121,10 +137,29 @@ def _flat_ice(met: pd.DataFrame) -> pd.DataFrame:
     return ice
 
 
+def _flood_support(n_cells: int) -> pd.DataFrame:
+    """Grid plus the terrain gradient flood reads."""
+    support = _grid(n_cells)
+    support["elevation_m"] = np.linspace(5.0, 180.0, n_cells)
+    support["reference_elevation_m"] = 90.0
+    support["slope_deg"] = np.linspace(0.4, 22.0, n_cells)
+    support["flow_accumulation"] = np.linspace(180.0, 4.0, n_cells)
+    support["hsg"] = "B"
+    support["awc_mm"] = np.linspace(200.0, 60.0, n_cells)
+    return support
+
+
 # Every panelized hazard is covered; the roster is derived from the panel
-# suite so a new hazard cannot quietly skip this contract.
+# suite so a new hazard cannot quietly skip this contract. Flood is appended
+# because it takes a met frame directly but is not in the panel roster.
 CASE_BY_NAME = {c.name: c for c in PANEL_CASES}
-HAZARDS = tuple(CASE_BY_NAME)
+HAZARDS = (*CASE_BY_NAME, "flood")
+
+
+def _index_col(name: str) -> str:
+    if name == "flood":
+        return "flood_hazard_index"
+    return CASE_BY_NAME[name].domain_normalized[0]
 
 
 @pytest.fixture(scope="module")
@@ -136,6 +171,12 @@ def flat_met() -> pd.DataFrame:
 def golds(flat_met) -> dict[str, pd.DataFrame]:
     """One gold frame per hazard on the flat fixture, built once."""
     out = {}
+    flood = FloodHazardPipeline().run(flat_met, _flood_support(N_CELLS))
+    out["flood"] = (
+        flood[flood["h3_index_res9"] == _cell(0)]
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
     for name, case in CASE_BY_NAME.items():
         support = case.support(N_CELLS)
         if name == "corrosion":
@@ -189,8 +230,7 @@ class TestNoSpinUpStep:
         short window legitimately ramps steeply - and compared to the days
         *before* the boundary, which are inside the ramp.
         """
-        case = CASE_BY_NAME[name]
-        index = golds[name][case.domain_normalized[0]].to_numpy(dtype=float)
+        index = golds[name][_index_col(name)].to_numpy(dtype=float)
         deltas = np.abs(np.diff(index))
         at = deltas[boundary - 2]
         if at < NOISE_FLOOR:
@@ -205,6 +245,5 @@ class TestNoSpinUpStep:
         )
 
     def test_index_is_finite_from_the_first_day(self, name, golds) -> None:
-        case = CASE_BY_NAME[name]
-        index = golds[name][case.domain_normalized[0]].to_numpy(dtype=float)
+        index = golds[name][_index_col(name)].to_numpy(dtype=float)
         assert np.isfinite(index).all(), f"{name}: non-finite hazard index"

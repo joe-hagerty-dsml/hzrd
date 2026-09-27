@@ -406,7 +406,7 @@ def antecedent_precipitation(
     precip_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
     """Wrapper around :func:`foundation.hydrology.kernels.antecedent_precipitation`."""
-    return _hydro_kernels.antecedent_precipitation(
+    return _hydro_kernels.antecedent_precipitation_partial(
         np.asarray(precip_mm, dtype=np.float64), window=window,
     )
 
@@ -415,7 +415,7 @@ def wetness_persistence(
     saturation: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
     """Wrapper around :func:`foundation.hydrology.kernels.wetness_persistence`."""
-    return _hydro_kernels.wetness_persistence(
+    return _hydro_kernels.wetness_persistence_partial(
         np.asarray(saturation, dtype=np.float64), window=window,
     )
 
@@ -570,11 +570,14 @@ def groundwater_series(
 def rolling_water_input(
     water_input_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Trailing windowed sum of total water input (mm).
+    """Trailing windowed sum of total water input (mm), PARTIAL windows.
 
-    Thin wrapper around :func:`foundation.temporal.rolling.rolling_sum`.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_sum_partial`. The multi-
+    duration burst screen reads these totals, so the plain form left the
+    3- and 7-day burst signals undefined for the first days of a record.
     """
-    return _temporal_rolling.rolling_sum(
+    return _temporal_rolling.rolling_sum_partial(
         np.asarray(water_input_mm, dtype=np.float64), window=window,
     )
 
@@ -618,11 +621,13 @@ def burst_intensity(
 def peak_water_input(
     water_input_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Trailing windowed maximum daily water input (mm).
+    """Trailing windowed maximum daily water input (mm), PARTIAL windows.
 
-    Thin wrapper around :func:`foundation.temporal.rolling.rolling_max`.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_max_partial`. At the first
+    sample the running maximum is that sample, which is the honest answer.
     """
-    return _temporal_rolling.rolling_max(
+    return _temporal_rolling.rolling_max_partial(
         np.asarray(water_input_mm, dtype=np.float64), window=window,
     )
 
