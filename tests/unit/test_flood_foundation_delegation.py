@@ -133,16 +133,32 @@ class TestHydrologyDelegation:
             kernels.storage_capacity(awc), hydro_kernels.storage_capacity(awc),
         )
 
-    def test_antecedent_and_persistence_match_foundation(self, rng):
+    def test_antecedent_and_persistence_use_the_PARTIAL_foundation_kernels(
+        self, rng,
+    ):
+        """Both feed the antecedent-wetness term, so spin-up must be defined.
+
+        A plain trailing window is NaN for its first ``window - 1`` samples,
+        which the composite reads as no antecedent rain. The steady state is
+        unchanged, which the second pair of assertions pins.
+        """
         precip = rng.uniform(0.0, 40.0, 90)
         sat = rng.uniform(0.0, 1.0, 90)
         np.testing.assert_array_equal(
             kernels.antecedent_precipitation(precip, 7),
-            hydro_kernels.antecedent_precipitation(precip, 7),
+            hydro_kernels.antecedent_precipitation_partial(precip, 7),
         )
         np.testing.assert_array_equal(
             kernels.wetness_persistence(sat, 14),
-            hydro_kernels.wetness_persistence(sat, 14),
+            hydro_kernels.wetness_persistence_partial(sat, 14),
+        )
+        np.testing.assert_array_equal(
+            kernels.antecedent_precipitation(precip, 7)[6:],
+            hydro_kernels.antecedent_precipitation(precip, 7)[6:],
+        )
+        np.testing.assert_array_equal(
+            kernels.wetness_persistence(sat, 14)[13:],
+            hydro_kernels.wetness_persistence(sat, 14)[13:],
         )
 
     def test_routing_proxies_match_foundation(self, rng):
@@ -208,18 +224,28 @@ class TestTerrainDelegation:
 class TestTemporalDelegation:
     """Sections 7 + 10 wrappers -> foundation.temporal.rolling."""
 
-    def test_rolling_water_input_matches_foundation(self, rng):
+    def test_rolling_water_input_uses_the_PARTIAL_sum(self, rng):
+        """The burst screen reads these totals, so spin-up must be defined."""
         water = rng.uniform(0.0, 60.0, 90)
         np.testing.assert_array_equal(
             kernels.rolling_water_input(water, 3),
-            temporal_rolling.rolling_sum(water, window=3),
+            temporal_rolling.rolling_sum_partial(water, window=3),
+        )
+        np.testing.assert_array_equal(
+            kernels.rolling_water_input(water, 3)[2:],
+            temporal_rolling.rolling_sum(water, window=3)[2:],
         )
 
-    def test_peak_water_input_matches_foundation(self, rng):
+    def test_peak_water_input_uses_the_PARTIAL_max(self, rng):
+        """At the first sample the running peak is that sample, not NaN."""
         water = rng.uniform(0.0, 60.0, 90)
         np.testing.assert_array_equal(
             kernels.peak_water_input(water, 7),
-            temporal_rolling.rolling_max(water, window=7),
+            temporal_rolling.rolling_max_partial(water, window=7),
+        )
+        np.testing.assert_array_equal(
+            kernels.peak_water_input(water, 7)[6:],
+            temporal_rolling.rolling_max(water, window=7)[6:],
         )
 
     def test_chronic_functional_matches_foundation(self, rng):

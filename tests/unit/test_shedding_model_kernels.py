@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hazard_platform.foundation.temporal import (
+    rolling as temporal_rolling,
+)
 from hazard_platform.hazards.snow_shedding import kernels
 
 
@@ -173,3 +176,46 @@ class TestLoadPropagation:
         assert r[0] == 10.0
         assert r[1] == pytest.approx(9.0)
         assert r[2] == pytest.approx(8.1)
+
+
+class TestPartialWindows:
+    """The windowed aggregates accumulate over PARTIAL windows in spin-up.
+
+    A plain trailing window is NaN for its first ``window - 1`` samples, and
+    the composite support index reads that as zero opportunity - so the index
+    steps on the day the window fills, an artifact of how much record
+    precedes a day rather than of its weather.
+
+    This pair is pinned at kernel level rather than through the pipeline:
+    the precursor builders synthesize their own forcing from the domain mock
+    instead of taking a met frame, so the constant-forcing fixture used by
+    ``test_spinup_windows.py`` cannot reach them, and their indices move
+    ~0.1 per day on that synthesized forcing - larger than any spin-up step.
+    """
+
+    def test_cumulative_opportunity_has_no_nan_spin_up(self):
+        r = kernels.cumulative_shedding_opportunity(np.ones(10), 7)
+        assert not np.isnan(r).any()
+        # Ramps 1..7 while the window fills, then holds.
+        np.testing.assert_allclose(r[:7], np.arange(1.0, 8.0))
+        np.testing.assert_allclose(r[7:], 7.0)
+
+    def test_cumulative_opportunity_steady_state_matches_the_plain_sum(self):
+        rng = np.random.default_rng(3)
+        x = rng.random(40)
+        np.testing.assert_array_equal(
+            kernels.cumulative_shedding_opportunity(x, 7)[6:],
+            temporal_rolling.rolling_sum(x, window=7)[6:],
+        )
+
+    def test_persistence_favorable_has_no_nan_spin_up(self):
+        rng = np.random.default_rng(4)
+        x = rng.random(40)
+        r = kernels.persistence_favorable(x, 7, 0.5)
+        assert not np.isnan(r).any()
+        np.testing.assert_array_equal(
+            r[6:],
+            temporal_rolling.rolling_exceedance_count(
+                x, window=7, threshold=0.5,
+            )[6:],
+        )
