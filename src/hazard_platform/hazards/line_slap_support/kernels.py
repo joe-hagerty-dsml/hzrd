@@ -119,15 +119,30 @@ def rolling_exceedance_count(
 def cumulative_line_slap_opportunity(
     ls_int: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """``LS_cum,k(x,t) = Σ LS_int(x,t-i)``."""
-    return rolling_sum(ls_int, window)
+    """``LS_cum,k(x,t) = Σ LS_int(x,t-i)``.
+
+    Accumulated over PARTIAL windows during spin-up. The 7-day total feeds
+    the composite support index, and a plain trailing window is NaN for its
+    first ``window - 1`` samples - which the composite reads as zero
+    opportunity, stepping the index on the day the window fills.
+    """
+    return _temporal_rolling.rolling_sum_partial(
+        np.asarray(ls_int, dtype=np.float64), window=window,
+    )
 
 
 def persistence_favorable(
     ls_prob: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """Persistence of line-slap-favorable conditions."""
-    return rolling_exceedance_count(ls_prob, window, threshold)
+    """Persistence of line-slap-favorable conditions.
+
+    Counted over PARTIAL windows during spin-up, as with
+    :func:`cumulative_line_slap_opportunity`.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        np.asarray(ls_prob, dtype=np.float64),
+        window=window, threshold=threshold,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════

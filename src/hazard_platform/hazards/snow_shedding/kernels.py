@@ -128,8 +128,16 @@ def rolling_exceedance_count(
 def cumulative_shedding_opportunity(
     shed_int: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """``Shed_cum,k(x,t) = Σ Shed_int(x,t-i)`` over ``k`` days (Section 10)."""
-    return rolling_sum(shed_int, window)
+    """``Shed_cum,k(x,t) = Σ Shed_int(x,t-i)`` over ``k`` days (Section 10).
+
+    Accumulated over PARTIAL windows during spin-up. The 7-day total feeds
+    the composite support index, and a plain trailing window is NaN for its
+    first ``window - 1`` samples - which the composite reads as zero
+    opportunity, stepping the index on the day the window fills.
+    """
+    return _temporal_rolling.rolling_sum_partial(
+        np.asarray(shed_int, dtype=np.float64), window=window,
+    )
 
 
 def persistence_favorable(
@@ -137,9 +145,14 @@ def persistence_favorable(
 ) -> NDArray[np.float64]:
     """Persistence of shedding-favorable conditions (Section 10).
 
-    Count of days in the trailing window whose probability exceeds ``threshold``.
+    Count of days in the trailing window whose probability exceeds
+    ``threshold``, over PARTIAL windows during spin-up (see
+    :func:`cumulative_shedding_opportunity`).
     """
-    return rolling_exceedance_count(shed_prob, window, threshold)
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        np.asarray(shed_prob, dtype=np.float64),
+        window=window, threshold=threshold,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
