@@ -237,8 +237,23 @@ class TestFloodPipelineIntegration:
         # and the pack releases it as the season warms.
         assert result["snowfall_swe_mm"].sum() > 0.0
         assert result["snowmelt_mm"].sum() > 0.0
-        # Melt is bounded by everything that ever fell as snow.
-        assert result["snowmelt_mm"].sum() <= result["snowfall_swe_mm"].sum() + 1e-6
+        # Melt is bounded by everything that ever fell as snow - but compare
+        # at the precision the columns are EMITTED at. `snowfall_swe_mm` and
+        # `snowmelt_mm` are rounded to 3 dp, so summing them admits up to
+        # rows * 0.0005 mm of rounding drift in either direction. The former
+        # 1e-6 tolerance was passing by luck: it broke the moment flood's
+        # radiation became a live input instead of a constant, which shifted
+        # melt enough to tip the rounding.
+        rounding_bound = len(result) * 0.0005
+        snowfall = result["snowfall_swe_mm"].sum()
+        melt = result["snowmelt_mm"].sum()
+        assert melt <= snowfall + rounding_bound
+        # And the stronger statement the bound above would otherwise hide:
+        # the pack fully releases over this series, so melt should EQUAL
+        # snowfall to within that same rounding, not merely stay under it.
+        assert abs(melt - snowfall) <= rounding_bound
+        final_pack = result.groupby("h3_index_res9")["snowpack_swe_mm"].last()
+        assert (final_pack.abs() < 1e-9).all()
 
 
 class TestSnowSheddingPipelineIntegration:
