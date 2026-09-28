@@ -110,6 +110,26 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr(runner, "_dep_fetch", _stub_dem)
 
+    # And the SSURGO lookup, for the third time in this test - every real-data
+    # source added has silently made it non-hermetic until stubbed. The synthetic
+    # soil is deliberately group D with low clay: that is the combination the
+    # clay-derived proxy gets wrong, so the overlay is doing visible work.
+    def _stub_soils(cells, **_kwargs):
+        return pd.DataFrame({
+            "h3_index": list(cells["h3_index"]),
+            "mukey": "999999",
+            "hydgrp": "D",
+            "drainagecl": "Poorly drained",
+            "clay_pct": 4.0,
+            "silt_pct": 30.0,
+            "sand_pct": 66.0,
+            "awc_mm": 300.0,
+            "hsg_runoff_index": 1.0,
+            "has_soil_data": True,
+        })
+
+    monkeypatch.setattr(runner, "_sda_cell_soils", _stub_soils)
+
     cache = SourceCache(root=tmp_path / "cache")
     out = tmp_path / "out"
 

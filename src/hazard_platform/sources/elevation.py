@@ -5,10 +5,15 @@ slope is the most consequential thing it invents. Slope drives flood routing
 and the topographic wetness index, soil saturation, frost-heave drainage, and
 the shrink-swell term in drought - so a wrong slope is wrong water everywhere.
 
-Measured against the mock on Rhode Island: real per-cell slope at res 8
-averages **1.33 degrees** and reaches 8.6, while the mock hands out a linspace
-from 0.5 to 20 degrees. Rhode Island is genuinely flat, and the mock was
+Measured against the mock on Rhode Island, over land only: real per-cell slope
+at res 8 averages **2.24 degrees** with a median of 1.57, while the mock hands
+out a linspace from 0.5 to 20. Rhode Island is genuinely flat, and the mock was
 treating most of it as hill country.
+
+Read :data:`MASK_EXACT_ZERO_AS_WATER` before trusting any aggregate here: an
+earlier version of this module masked only elevations below -1 m, which let the
+Atlantic in as 32.5 % of the pixels at zero slope and reported 1.39 degrees
+where the land-only figure is 2.65.
 
 Source
 ------
@@ -57,11 +62,29 @@ DEP_EXPORT_URL = (
     "3DEPElevation/ImageServer/exportImage"
 )
 
-#: Elevations at or below this are treated as ocean or no-data. 3DEP returns a
-#: negative sentinel over water, and a few genuine below-sea-level pixels exist
-#: in the US, but none in the Northeast - so the cut is safe here and must be
-#: revisited for a domain containing Death Valley or the Salton Sea.
+#: Elevations at or below this are treated as no-data. A few genuine
+#: below-sea-level land pixels exist in the US, but none in the Northeast - so
+#: the cut is safe here and must be revisited for a domain containing Death
+#: Valley or the Salton Sea.
 SEA_LEVEL_FLOOR_M = -1.0
+
+#: 3DEP returns **exactly 0.0** over open ocean, not a negative sentinel. On the
+#: Rhode Island bbox that is 32.5 % of pixels - the Atlantic - while only 0.5 %
+#: fall below -1 m, so a floor test alone admits the whole sea as land and
+#: drags every aggregate toward flat. Masking exact zeros as well takes the land
+#: fraction from 99.5 % to 67 % (11 341 res-8 cells down to 7 891), and raises
+#: the measured mean slope from 1.39 to **2.65 degrees**.
+#:
+#: Pixel-scale slope is scale-dependent, so those numbers belong to the 900x1000
+#: window this module requests by default (83 x 111 m pixels) and will differ on
+#: a coarser or finer raster.
+#:
+#: The rule is safe because a float DEM essentially never reports land at
+#: exactly 0.0: on this raster the exact zeros form 26 connected regions and the
+#: largest holds 94 % of them - one contiguous ocean, with the rest ponds and
+#: lakes, which are also water. A genuine 0 m coastal pixel reads as something
+#: like 0.03, not 0.0.
+MASK_EXACT_ZERO_AS_WATER = True
 
 #: The ImageServer caps a request at 8000 x 8000 pixels.
 MAX_IMAGE_PX = 8000
@@ -159,6 +182,19 @@ def fetch_elevation_raster(
     return RasterWindow(values, min_lon, min_lat, max_lon, max_lat)
 
 
+def land_mask(
+    window: RasterWindow,
+    *,
+    sea_level_floor_m: float = SEA_LEVEL_FLOOR_M,
+    mask_exact_zero: bool = MASK_EXACT_ZERO_AS_WATER,
+) -> np.ndarray:
+    """Boolean mask of land pixels. See :data:`MASK_EXACT_ZERO_AS_WATER`."""
+    mask = window.values > sea_level_floor_m
+    if mask_exact_zero:
+        mask &= window.values != 0.0
+    return mask
+
+
 def slope_degrees(window: RasterWindow, *, land: np.ndarray) -> np.ndarray:
     """Pixel-scale slope in degrees, NaN where not land.
 
@@ -192,7 +228,7 @@ def cell_terrain(
     """
     if resolution < 0 or resolution > 15:
         raise ValueError(f"h3 resolution out of range: {resolution}")
-    land = window.values > sea_level_floor_m
+    land = land_mask(window, sea_level_floor_m=sea_level_floor_m)
     if not land.any():
         return pd.DataFrame()
     slope = slope_degrees(window, land=land)
