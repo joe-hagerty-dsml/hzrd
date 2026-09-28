@@ -130,6 +130,35 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr(runner, "_sda_cell_soils", _stub_soils)
 
+    # And the NLCD fetch - the fourth real-data source, and the fourth time
+    # this test would otherwise start pulling rasters over the network. The
+    # synthetic cover is half evergreen forest and half dense urban, which are
+    # the two extremes of roughness (z0 1.1 m against 1.2 m) and of canopy
+    # (90 % against 2 %), so the overlay has something visible to change.
+    def _stub_nlcd(min_lon, min_lat, max_lon, max_lat, *, layer, **_kwargs):
+        from hazard_platform.sources import landcover as nlcd_mod
+        from hazard_platform.sources.raster import RasterWindow
+
+        rows = cols = 60
+        palette = [255, 255, 255] + [0] * (256 * 3 - 3)
+        for idx, cls in enumerate(nlcd_mod.PALETTE_CLASS_ORDER, start=1):
+            rgb = nlcd_mod.NLCD_LEGEND_RGB[cls]
+            if rgb is not None:
+                palette[3 * idx: 3 * idx + 3] = list(rgb)
+        if layer == nlcd_mod.LANDCOVER_LAYER:
+            values = np.full((rows, cols), 0, dtype=np.uint8)
+            values[:, : cols // 2] = nlcd_mod.PALETTE_CLASS_ORDER.index(42) + 1
+            values[:, cols // 2:] = nlcd_mod.PALETTE_CLASS_ORDER.index(24) + 1
+        elif layer == nlcd_mod.CANOPY_LAYER:
+            values = np.full((rows, cols), 85, dtype=np.uint8)
+            values[:, cols // 2:] = 4
+        else:
+            values = np.full((rows, cols), 2, dtype=np.uint8)
+            values[:, cols // 2:] = 92
+        return RasterWindow(values, min_lon, min_lat, max_lon, max_lat), palette
+
+    monkeypatch.setattr(runner, "_nlcd_fetch", _stub_nlcd)
+
     cache = SourceCache(root=tmp_path / "cache")
     out = tmp_path / "out"
 
