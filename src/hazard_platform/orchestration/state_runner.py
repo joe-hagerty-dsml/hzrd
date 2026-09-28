@@ -553,7 +553,13 @@ def _apply_soil_attributes(
         out[target] = measured.fillna(out[target])
     # Carried through so the per-hazard builders can use the REAL class and
     # capacity instead of deriving a proxy from clay percentage.
-    for column in ("hydgrp", "drainagecl", "awc_mm", "hsg_runoff_index"):
+    for column in (
+        "hydgrp", "hydgrp_design", "drainagecl", "awc_mm", "hsg_runoff_index",
+    ):
+        # A caller may hand over a frame from an older reader that lacks one of
+        # these; a missing column is a column with no measurement, not a crash.
+        if column not in usable.columns:
+            continue
         out[f"ssurgo_{column}"] = out["h3_index_res9"].map(
             dict(zip(usable["h3_index"], usable[column])),
         )
@@ -690,7 +696,14 @@ def _mock_support_frames(
         ["A", "B", "C"],
         default="D",
     )
-    if "ssurgo_hydgrp" in sup.columns:
+    # The DESIGN class, not the raw one: flood's hsg_to_base holds only
+    # A/B/C/D, so a dual "A/D" would miss it and take base_default 0.30 in
+    # place of D's 0.55 - see sources.soils.design_hydgrp.
+    if "ssurgo_hydgrp_design" in sup.columns:
+        flood_sup["hsg"] = sup["ssurgo_hydgrp_design"].fillna(
+            pd.Series(proxy_hsg, index=sup.index),
+        )
+    elif "ssurgo_hydgrp" in sup.columns:
         flood_sup["hsg"] = sup["ssurgo_hydgrp"].fillna(pd.Series(proxy_hsg, index=sup.index))
     else:
         flood_sup["hsg"] = proxy_hsg

@@ -74,6 +74,35 @@ HSG_RUNOFF_INDEX: dict[str, float] = {
 }
 
 
+def design_hydgrp(hydgrp: object) -> str | None:
+    """Collapse a SSURGO hydrologic soil group to the single class to model with.
+
+    SSURGO reports **dual** groups - ``A/D``, ``B/D``, ``C/D`` - for soils that
+    are group D in their natural undrained state and would be A, B or C only if
+    artificially drained. With no drainage information the undrained group is
+    the one to model, which is the choice :data:`HSG_RUNOFF_INDEX` already makes
+    (every dual maps to 1.0, D's value).
+
+    The letter has to be normalised because consumers key on it directly:
+    flood's ``hsg_to_base`` and ``hsg_to_infiltration_mm_day`` hold only
+    ``A``/``B``/``C``/``D``, so an unnormalised ``"A/D"`` matches neither and
+    silently falls through to the middling default - 0.30 against D's 0.55, and
+    30 mm/day against D's 12 - understating runoff on the most runoff-prone
+    soils there are. A miss is indistinguishable from a deliberate default,
+    which is what made it silent.
+    """
+    if hydgrp is None or (isinstance(hydgrp, float) and hydgrp != hydgrp):
+        return None
+    text = str(hydgrp).strip().upper()
+    if not text:
+        return None
+    if "/" in text:
+        # "A/D" -> "D": the undrained, worst-case class.
+        tail = text.split("/")[-1].strip()
+        return tail or None
+    return text
+
+
 def sda_query(sql: str, *, url: str = SDA_URL, timeout_s: float = 300.0) -> list[list]:
     """Run one SQL statement against SDA and return its rows.
 
@@ -114,11 +143,23 @@ def fetch_cell_mukeys(
     water and some urban parcels are genuinely unmapped, and are omitted rather
     than given a placeholder.
     """
+    # The cache is a per-CELL store, not a whole-response blob. Keying the file
+    # by state alone was a silent defect: its contents depend on which cells
+    # were asked for, so a 60-cell demo run poisoned the cache for a
+    # 62,845-cell state run, which then read 60 rows and looked like "that is
+    # all the soil there is". Cells already known are reused, only the rest are
+    # queried, and the store grows monotonically.
+    known: dict[str, str | None] = {}
     if cache_path is not None and cache_path.exists():
-        return pd.DataFrame(json.loads(cache_path.read_text()))
+        for record in json.loads(cache_path.read_text()):
+            known[str(record["h3_index"])] = (
+                None if record.get("mukey") is None else str(record["mukey"])
+            )
+    wanted = [str(c) for c in cells["h3_index"]]
+    todo = cells[~cells["h3_index"].astype(str).isin(known)].reset_index(drop=True)
     out: list[dict] = []
-    index = list(cells["h3_index"])
-    for chunk in _point_batches(cells, batch):
+    index = list(todo["h3_index"])
+    for chunk in _point_batches(todo, batch):
         values = ",".join(
             f"({i},'point({lon} {lat})')" for i, lon, lat in chunk
         )
@@ -130,11 +171,22 @@ def fetch_cell_mukeys(
         )
         for raw_id, mukey in rows:
             out.append({"h3_index": index[int(raw_id)], "mukey": str(mukey)})
-    frame = pd.DataFrame(out)
-    if cache_path is not None:
+    for record in out:
+        known[str(record["h3_index"])] = str(record["mukey"])
+    # Cells that were queried and came back unmapped are recorded as None, so
+    # open water and unmapped urban parcels are not re-queried on every run.
+    for h3_index in todo["h3_index"].astype(str):
+        known.setdefault(h3_index, None)
+    if cache_path is not None and not todo.empty:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(frame.to_json(orient="records"))
-    return frame
+        cache_path.write_text(json.dumps([
+            {"h3_index": k, "mukey": v} for k, v in sorted(known.items())
+        ]))
+    return pd.DataFrame([
+        {"h3_index": h3_index, "mukey": known[h3_index]}
+        for h3_index in wanted
+        if known.get(h3_index) is not None
+    ], columns=["h3_index", "mukey"])
 
 
 def _property_sql(mukeys: list[str], depth_cm: int) -> str:
@@ -180,13 +232,19 @@ def fetch_mukey_properties(
     batch: int = 500,
 ) -> pd.DataFrame:
     """Depth-weighted soil properties for a list of map unit keys."""
-    if cache_path is not None and cache_path.exists():
-        return pd.DataFrame(json.loads(cache_path.read_text()))
-    unique = sorted(set(mukeys))
     columns = [
         "mukey", "hydgrp", "drainagecl",
         "clay_pct", "silt_pct", "sand_pct", "awc_mm",
     ]
+    # Per-MUKEY store, for the same reason as the cell cache above: what this
+    # response contains depends on which map units were requested.
+    cached = pd.DataFrame(columns=columns)
+    if cache_path is not None and cache_path.exists():
+        cached = pd.DataFrame(json.loads(cache_path.read_text()))
+        if not cached.empty:
+            cached["mukey"] = cached["mukey"].astype(str)
+    have = set(cached["mukey"]) if not cached.empty else set()
+    unique = sorted({str(k) for k in mukeys} - have)
     rows: list[list] = []
     for i in range(0, len(unique), batch):
         rows.extend(sda_query(_property_sql(unique[i:i + batch], depth_cm), url=url))
@@ -196,10 +254,16 @@ def fetch_mukey_properties(
     for numeric in ("clay_pct", "silt_pct", "sand_pct", "awc_mm"):
         frame[numeric] = pd.to_numeric(frame[numeric], errors="coerce")
     frame["mukey"] = frame["mukey"].astype(str)
-    if cache_path is not None:
+    merged = (
+        pd.concat([cached, frame], ignore_index=True)
+        if not cached.empty else frame
+    )
+    merged = merged.drop_duplicates(subset="mukey", keep="last")
+    if cache_path is not None and unique:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(frame.to_json(orient="records"))
-    return frame
+        cache_path.write_text(merged.to_json(orient="records"))
+    asked = {str(k) for k in mukeys}
+    return merged[merged["mukey"].isin(asked)].reset_index(drop=True)
 
 
 def cell_soils(
@@ -214,7 +278,9 @@ def cell_soils(
     Adds ``hsg_runoff_index``, a numeric reading of the hydrologic soil group,
     so a consumer that wants a continuous infiltration term does not have to
     re-encode the class - and so the dual classes (A/D and friends) are handled
-    in one place rather than at every call site.
+    in one place rather than at every call site. Adds ``hydgrp_design`` for the
+    consumers that key on the LETTER; see :func:`design_hydgrp` for why an
+    unnormalised dual class silently understates runoff.
     """
     mukeys = fetch_cell_mukeys(cells, cache_path=mukey_cache, url=url)
     if mukeys.empty:
@@ -226,6 +292,9 @@ def cell_soils(
     joined["hsg_runoff_index"] = (
         joined["hydgrp"].map(HSG_RUNOFF_INDEX).astype(float)
     )
+    # The single class to model with. Kept ALONGSIDE the raw SSURGO value
+    # rather than replacing it, so the survey's own answer stays inspectable.
+    joined["hydgrp_design"] = joined["hydgrp"].map(design_hydgrp)
     # Water map units - "Water", "Water, saline", and some urban parcels - are
     # real SSURGO records with a mukey but NO horizon data, so every property
     # comes back null. That is correct, not a join failure: there is no soil

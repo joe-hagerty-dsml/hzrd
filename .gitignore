@@ -61,3 +61,10 @@ examples/demo_outputs/cache/dep_elevation_*.tif
 # in ~1 s from the MRLC WMS, so the real-land-cover tests skip rather than
 # version them. Same rule as the 3DEP rasters above.
 examples/demo_outputs/cache/nlcd_*.tif
+
+# Reader cache that examples/real_support.py fills, via SourceCache. Everything
+# under here is refetched on demand from 3DEP / MRLC / SDA / HIFLD, and the
+# extracts worth versioning are already committed one level up as
+# cache/hifld_transmission_ri.geojson and cache/ssurgo_*_ri_land.json. Without
+# this rule a dashboard run adds ~7 MB of duplicated rasters to the tree.
+examples/demo_outputs/cache/sources/
