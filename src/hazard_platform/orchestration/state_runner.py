@@ -76,6 +76,9 @@ from hazard_platform.sources.elevation import (
 from hazard_platform.sources.elevation import (
     fetch_elevation_raster as _dep_fetch,
 )
+from hazard_platform.sources.soils import (
+    cell_soils as _sda_cell_soils,
+)
 from hazard_platform.sources.transmission import (
     BBox as _TxBBox,
 )
@@ -294,9 +297,11 @@ def _terrain_layer(
     Slope is the most consequential thing the mock generators invent: it drives
     flood routing and the topographic wetness index, soil saturation,
     frost-heave drainage and the shrink-swell term in drought. Measured on
-    Rhode Island, real per-cell slope at res 8 averages **1.4 degrees** while
+    Rhode Island, real per-cell slope at res 8 averages **2.65 degrees** while
     the mock hands out a linspace from 0.5 to 20 - so most of a genuinely flat
-    state was being treated as hill country.
+    state was being treated as hill country. (An earlier reading of 1.4 came
+    from a land mask that admitted the Atlantic; see
+    :data:`~hazard_platform.sources.elevation.MASK_EXACT_ZERO_AS_WATER`.)
 
     Never fatal, for the same reason as :func:`_conductor_layer`: a run with no
     cache and no network must still produce hazards, on the mock terrain, with
@@ -359,6 +364,94 @@ def _apply_terrain_attributes(
     return out
 
 
+def _soils_layer(
+    state: StateBBox, hex_grid: pd.DataFrame, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell soil properties from SSURGO, or an empty frame.
+
+    Four hazards read soils: frost heave needs silt and clay for frost
+    susceptibility - its triad rests on a frost-susceptible soil - wet-dry needs
+    clay for shrink-swell, soil saturation needs available water capacity, and
+    flood needs the hydrologic soil group.
+
+    Flood's HSG is the reason this matters most. It was derived from clay
+    percentage, and measured against SSURGO on 841 Rhode Island land cells that
+    proxy is **right 21 % of the time**. Because the soils here are sandy - clay
+    averages 5 % - the proxy calls almost everything group A, free-draining;
+    the real distribution is B 283, D 262, C 106, A 174. **262 cells the proxy
+    calls A are really D**, the most runoff-prone class, because HSG accounts
+    for depth to restrictive layer and depth to water table, so sandy soil over
+    a shallow water table is D with no clay in it at all. The AWC proxy is
+    similarly low: 103 mm against a real 259, with its 250 mm cap exceeded in
+    308 of 841 cells.
+
+    Never fatal, as with the terrain and conductor layers.
+    """
+    cells = hex_grid[["h3_index_res9", "centroid_lat", "centroid_lon"]].rename(
+        columns={"h3_index_res9": "h3_index"},
+    )
+    root = cache.root / "soils"
+    try:
+        soils = _sda_cell_soils(
+            cells,
+            mukey_cache=root / f"ssurgo_mukeys_{state.code.lower()}.json",
+            property_cache=root / f"ssurgo_props_{state.code.lower()}.json",
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "soils layer unavailable (%s: %s); falling back to mock soils",
+            type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if soils.empty:
+        logger.warning("no SSURGO map units found for %s", state.code)
+        return soils
+    logger.info(
+        "soils: %d cells mapped, %d with horizon data, %d map units",
+        len(soils), int(soils["has_soil_data"].sum()), soils["mukey"].nunique(),
+    )
+    return soils
+
+
+def _apply_soil_attributes(
+    sup: pd.DataFrame, soils: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured soil properties onto the shared support frame.
+
+    Applied before the per-hazard frames derive from it, so flood, soil,
+    frost_heave, wet_dry and drought all read the same measured soil.
+
+    Cells without horizon data keep the mock values. Those are water and some
+    urban map units - 16 % of Rhode Island land cells - and a null clay fraction
+    must not be read as zero clay.
+    """
+    if soils.empty:
+        return sup
+    usable = soils[soils["has_soil_data"]]
+    if usable.empty:
+        return sup
+    out = sup.copy()
+    for target, source in (
+        ("clay_pct", "clay_pct"), ("silt_pct", "silt_pct"),
+        ("sand_pct", "sand_pct"),
+    ):
+        measured = out["h3_index_res9"].map(
+            dict(zip(usable["h3_index"], usable[source])),
+        )
+        out[target] = measured.fillna(out[target])
+    # Carried through so the per-hazard builders can use the REAL class and
+    # capacity instead of deriving a proxy from clay percentage.
+    for column in ("hydgrp", "drainagecl", "awc_mm", "hsg_runoff_index"):
+        out[f"ssurgo_{column}"] = out["h3_index_res9"].map(
+            dict(zip(usable["h3_index"], usable[column])),
+        )
+    logger.info(
+        "  soils: %d of %d cells got measured clay/silt/sand",
+        int(out["h3_index_res9"].isin(set(usable["h3_index"])).sum()), len(out),
+    )
+    return out
+
+
 def _apply_conductor_attributes(
     frames: dict[str, pd.DataFrame], conductor: pd.DataFrame,
 ) -> dict[str, pd.DataFrame]:
@@ -398,6 +491,7 @@ def _mock_support_frames(
     domain: DomainConfig,
     hex_grid: pd.DataFrame,
     measured_terrain: pd.DataFrame | None = None,
+    measured_soils: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Build per-hazard support frames using the existing mock generators.
 
@@ -434,6 +528,9 @@ def _mock_support_frames(
     sup = _apply_terrain_attributes(
         sup, pd.DataFrame() if measured_terrain is None else measured_terrain,
     )
+    sup = _apply_soil_attributes(
+        sup, pd.DataFrame() if measured_soils is None else measured_soils,
+    )
 
     # Wind support
     wind = sup.copy()
@@ -467,13 +564,28 @@ def _mock_support_frames(
     # gSSURGO HSG attribute is ingested: sandier soils infiltrate (A),
     # clayey soils shed (D).
     clay_pct = sup["clay_pct"]
-    flood_sup["hsg"] = np.select(
+    # Real SSURGO class where we have it, the clay proxy only as a fallback.
+    # The proxy is right 21 % of the time (measured on 841 RI land cells): HSG
+    # accounts for depth to restrictive layer and to water table, so sandy soil
+    # over a shallow water table is group D with almost no clay, and the proxy
+    # calls it A - free-draining - understating runoff badly.
+    proxy_hsg = np.select(
         [clay_pct < 10.0, clay_pct < 20.0, clay_pct < 35.0],
         ["A", "B", "C"],
         default="D",
     )
-    # Available water capacity proxy — silt-rich soils hold the most.
-    flood_sup["awc_mm"] = (50.0 + sup["silt_pct"] * 2.0).clip(40.0, 250.0)
+    if "ssurgo_hydgrp" in sup.columns:
+        flood_sup["hsg"] = sup["ssurgo_hydgrp"].fillna(pd.Series(proxy_hsg, index=sup.index))
+    else:
+        flood_sup["hsg"] = proxy_hsg
+    # Available water capacity: measured where SSURGO has it. The silt proxy
+    # below averages 103 mm against a real 259, and its 250 mm cap was exceeded
+    # in 308 of 841 cells.
+    proxy_awc = (50.0 + sup["silt_pct"] * 2.0).clip(40.0, 250.0)
+    flood_sup["awc_mm"] = (
+        sup["ssurgo_awc_mm"].fillna(proxy_awc)
+        if "ssurgo_awc_mm" in sup.columns else proxy_awc
+    )
     # Flow-accumulation proxy: no DEM-derived accumulation grid is wired
     # yet, so gentle low-lying cells are treated as collecting more
     # upslope area. Replace once foundation.spatial emits real MFD
@@ -971,7 +1083,10 @@ def run_one_state(
     logger.info("joined hex+met: %d rows", len(joined))
 
     terrain = _terrain_layer(state, h3_resolution, cache)
-    support = _mock_support_frames(domain, hex_grid, measured_terrain=terrain)
+    soils = _soils_layer(state, hex_grid, cache)
+    support = _mock_support_frames(
+        domain, hex_grid, measured_terrain=terrain, measured_soils=soils,
+    )
     conductor = _conductor_layer(state, h3_resolution, cache)
     support = _apply_conductor_attributes(support, conductor)
     state_out = output_dir / state.code
