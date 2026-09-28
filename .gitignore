@@ -50,3 +50,9 @@ examples/demo_outputs/ri_clipped_dashboard/
 # examples/validate_conductor_alignment.py, so the input is versioned and the
 # output is not.
 examples/demo_outputs/conductor_cells_ri.parquet
+
+# 3DEP elevation rasters: 4 MB each and refetchable in ~2 s from the public
+# ImageServer, so the tests that use one skip rather than version it. The much
+# smaller HIFLD transmission extract IS committed, because it is 400 KB and
+# makes the real-conductor tests runnable offline.
+examples/demo_outputs/cache/dep_elevation_*.tif

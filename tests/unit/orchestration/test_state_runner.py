@@ -98,6 +98,18 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr(runner, "_tx_fetch", _stub_transmission)
 
+    # Stub the 3DEP elevation fetch for the same reason: left live, this test
+    # pulls a 4 MB raster over the network on every run. The synthetic surface
+    # tilts east so slope is non-zero and the overlay has something to measure.
+    def _stub_dem(min_lon, min_lat, max_lon, max_lat, **_kwargs):
+        from hazard_platform.sources.elevation import RasterWindow
+
+        rows = cols = 60
+        ramp = np.tile(np.linspace(0.0, 120.0, cols), (rows, 1))
+        return RasterWindow(ramp, min_lon, min_lat, max_lon, max_lat)
+
+    monkeypatch.setattr(runner, "_dep_fetch", _stub_dem)
+
     cache = SourceCache(root=tmp_path / "cache")
     out = tmp_path / "out"
 
