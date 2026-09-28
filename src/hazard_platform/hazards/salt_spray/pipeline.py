@@ -56,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.salt_spray import kernels
 from hazard_platform.hazards.salt_spray.config import SaltSprayHazardModelConfig
@@ -283,9 +284,20 @@ class SaltSprayHazardPipeline:
         shape = (n_cells, n_days)
         support = [support_lookup[c] for c in panel.cells]
 
-        def _met(name: str, default: float) -> np.ndarray:
-            if name in met.columns:
-                return panel.gather(met[name].to_numpy(dtype=np.float64))
+        def _met(
+            name: str | tuple[str, ...], default: float,
+        ) -> np.ndarray:
+            """Fetch a met column, accepting a canonical-first alias tuple.
+
+            The fallback to ``default`` is silent by design - not every caller
+            supplies every optional input - which is precisely why the NAME
+            must be resolved through :mod:`hazards.met_columns` rather than
+            hard-coded here. See that module for the humidity defect this
+            resolution fixes.
+            """
+            resolved = _met_columns.first_present(name, met.columns)
+            if resolved is not None:
+                return panel.gather(met[resolved].to_numpy(dtype=np.float64))
             return np.full(shape, default, dtype=np.float64)
 
         def per_cell(key: str) -> np.ndarray:
@@ -303,7 +315,7 @@ class SaltSprayHazardPipeline:
             _met("precipitation_mm", 0.0), v.precip_max_mm,
         )
         rh = np.clip(
-            np.nan_to_num(_met("relative_humidity_pct", 75.0), nan=75.0), 0.0, 100.0,
+            np.nan_to_num(_met(_met_columns.RELATIVE_HUMIDITY, 75.0), nan=75.0), 0.0, 100.0,
         )
         radiation = np.clip(
             np.nan_to_num(_met("radiation_wm2", 180.0), nan=180.0),

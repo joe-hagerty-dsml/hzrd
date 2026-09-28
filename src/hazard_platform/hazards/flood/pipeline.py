@@ -47,6 +47,7 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.hazards.flood import kernels
 from hazard_platform.hazards.flood.config import FloodHazardModelConfig
 from hazard_platform.hazards.flood.schemas import HAZARD_DAILY_FLOOD
@@ -111,7 +112,7 @@ class FloodHazardPipeline:
             met_df: Daily meteorology with columns ``h3_index_res9, date,
                 temperature_min_c, temperature_max_c, precipitation_mm``
                 and optionally ``temperature_mean_c, relative_humidity_pct,
-                solar_radiation_wm2``.
+                radiation_wm2``.
             support_df: Cell-static support with ``h3_index_res9,
                 grid_cell_id, h3_res7, h3_res8, centroid_lat,
                 centroid_lon`` and optionally ``slope_deg, elevation_m,
@@ -377,9 +378,18 @@ class FloodHazardPipeline:
         cfg = self.config
         shape = row_index.shape
 
-        def _col(name: str, default: float) -> np.ndarray:
-            if name in met.columns:
-                return met[name].to_numpy(dtype=np.float64)[row_index]
+        def _col(
+            name: str | tuple[str, ...], default: float,
+        ) -> np.ndarray:
+            """Fetch a met column, accepting a canonical-first alias tuple.
+
+            See :mod:`hazards.met_columns`: the fallback to ``default`` is
+            silent, so the NAME has to be resolved centrally or a mismatch
+            substitutes a constant for real weather without any signal.
+            """
+            resolved = _met_columns.first_present(name, met.columns)
+            if resolved is not None:
+                return met[resolved].to_numpy(dtype=np.float64)[row_index]
             return np.full(shape, default, dtype=np.float64)
 
         t_min = kernels.validate_range(
@@ -407,7 +417,7 @@ class FloodHazardPipeline:
         rh = np.clip(
             np.nan_to_num(
                 kernels.validate_range(
-                    _col("relative_humidity_pct", cfg.phase.default_rh_pct),
+                    _col(_met_columns.RELATIVE_HUMIDITY, cfg.phase.default_rh_pct),
                     cfg.validation.rh_min_pct, cfg.validation.rh_max_pct,
                 ),
                 nan=cfg.phase.default_rh_pct,
@@ -416,7 +426,10 @@ class FloodHazardPipeline:
         )
         radiation = np.clip(
             np.nan_to_num(
-                _col("solar_radiation_wm2", cfg.snowpack.default_radiation_wm2),
+                _col(
+                    _met_columns.SOLAR_RADIATION,
+                    cfg.snowpack.default_radiation_wm2,
+                ),
                 nan=cfg.snowpack.default_radiation_wm2,
             ),
             0.0, cfg.validation.radiation_max_wm2,
