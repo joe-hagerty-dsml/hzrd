@@ -45,3 +45,8 @@ examples/demo_outputs/ri_full_dashboard/
 examples/demo_outputs/ri_unified_dashboard/
 examples/demo_outputs/ri_state_demo/
 examples/demo_outputs/ri_clipped_dashboard/
+
+# Derived conductor layer: regenerable from the committed HIFLD extract by
+# examples/validate_conductor_alignment.py, so the input is versioned and the
+# output is not.
+examples/demo_outputs/conductor_cells_ri.parquet
