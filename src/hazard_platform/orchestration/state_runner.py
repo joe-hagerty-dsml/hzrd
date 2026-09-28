@@ -70,6 +70,12 @@ from hazard_platform.orchestration.state_bbox import (
 from hazard_platform.sources import GridMETReader
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
+from hazard_platform.sources.elevation import (
+    cell_terrain as _dep_cell_terrain,
+)
+from hazard_platform.sources.elevation import (
+    fetch_elevation_raster as _dep_fetch,
+)
 from hazard_platform.sources.transmission import (
     BBox as _TxBBox,
 )
@@ -280,6 +286,79 @@ def _conductor_layer(
     return cells
 
 
+def _terrain_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell elevation and slope from the USGS 3DEP DEM, or empty.
+
+    Slope is the most consequential thing the mock generators invent: it drives
+    flood routing and the topographic wetness index, soil saturation,
+    frost-heave drainage and the shrink-swell term in drought. Measured on
+    Rhode Island, real per-cell slope at res 8 averages **1.4 degrees** while
+    the mock hands out a linspace from 0.5 to 20 - so most of a genuinely flat
+    state was being treated as hill country.
+
+    Never fatal, for the same reason as :func:`_conductor_layer`: a run with no
+    cache and no network must still produce hazards, on the mock terrain, with
+    a warning rather than a traceback.
+    """
+    cache_path = cache.root / "elevation" / f"dep_{state.code.lower()}.tif"
+    try:
+        window = _dep_fetch(
+            state.min_lon, state.min_lat, state.max_lon, state.max_lat,
+            cache_path=cache_path,
+        )
+        cells = _dep_cell_terrain(window, resolution=h3_resolution)
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "terrain layer unavailable (%s: %s); falling back to mock terrain",
+            type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no land pixels found for %s", state.code)
+        return cells
+    logger.info(
+        "terrain: %d cells from 3DEP, elevation %.0f-%.0f m, slope mean %.2f deg",
+        len(cells), cells["elevation_m"].min(), cells["elevation_m"].max(),
+        cells["slope_deg"].mean(),
+    )
+    return cells
+
+
+def _apply_terrain_attributes(
+    sup: pd.DataFrame, terrain: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured elevation and slope onto the base support frame.
+
+    Applied to the SHARED frame before the per-hazard frames are derived from
+    it, so every hazard that reads slope - flood, soil, frost_heave, drought,
+    wind - sees the same measured value rather than each deriving its own from
+    the mock.
+
+    Cells with no land pixels keep the mock value: they are ocean, and a
+    hazard scoring open water is a separate question from a hazard scoring the
+    wrong slope.
+    """
+    if terrain.empty:
+        return sup
+    out = sup.copy()
+    for column in ("elevation_m", "slope_deg"):
+        measured = out["h3_index_res9"].map(
+            dict(zip(terrain["h3_index"], terrain[column])),
+        )
+        out[column] = measured.fillna(out[column])
+    out["elevation_range_m"] = out["h3_index_res9"].map(
+        dict(zip(terrain["h3_index"], terrain["elevation_range_m"])),
+    ).fillna(0.0)
+    matched = int(out["h3_index_res9"].isin(set(terrain["h3_index"])).sum())
+    logger.info(
+        "  terrain: %d of %d cells got measured elevation and slope",
+        matched, len(out),
+    )
+    return out
+
+
 def _apply_conductor_attributes(
     frames: dict[str, pd.DataFrame], conductor: pd.DataFrame,
 ) -> dict[str, pd.DataFrame]:
@@ -316,7 +395,9 @@ def _apply_conductor_attributes(
 
 
 def _mock_support_frames(
-    domain: DomainConfig, hex_grid: pd.DataFrame,
+    domain: DomainConfig,
+    hex_grid: pd.DataFrame,
+    measured_terrain: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Build per-hazard support frames using the existing mock generators.
 
@@ -346,6 +427,12 @@ def _mock_support_frames(
             soils[["texture_class", "clay_pct", "sand_pct", "silt_pct"]],
         ],
         axis=1,
+    )
+    # Real elevation and slope replace the mock ones HERE, on the shared frame,
+    # before the per-hazard frames are derived from it - so flood, soil,
+    # frost_heave, drought and wind all read the same measured terrain.
+    sup = _apply_terrain_attributes(
+        sup, pd.DataFrame() if measured_terrain is None else measured_terrain,
     )
 
     # Wind support
@@ -883,7 +970,8 @@ def run_one_state(
     joined = _join_met_to_hex(met, hex_grid)
     logger.info("joined hex+met: %d rows", len(joined))
 
-    support = _mock_support_frames(domain, hex_grid)
+    terrain = _terrain_layer(state, h3_resolution, cache)
+    support = _mock_support_frames(domain, hex_grid, measured_terrain=terrain)
     conductor = _conductor_layer(state, h3_resolution, cache)
     support = _apply_conductor_attributes(support, conductor)
     state_out = output_dir / state.code
