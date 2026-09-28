@@ -1021,6 +1021,20 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
     return spatial_html + monthly_html + cond_html + rl_html + acf_html + decomp_html
 
 
+#: Stands in for sections 5-7 on the two hazards that cannot be swept.
+_NO_SENSITIVITY_PANEL = (
+    '<p class="note"><b>No driver or uncertainty analysis for this hazard.</b> '
+    "Snow Shedding and Line Slap are driven by <i>precursor builders</i> that "
+    "synthesize their own forcing from the domain rather than reading the "
+    "shared meteorology frame. Perturbing a met column therefore cannot reach "
+    "them, so elasticities, response curves, Sobol indices and the "
+    "Monte-Carlo ensemble would all be measuring nothing. The spatial, "
+    "temporal and cumulative sections above are unaffected — they read the "
+    "gold output directly. These two are also the only hazards without an "
+    "analytical model to compare against.</p>"
+)
+
+
 def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
     col = spec.index_col
     # Spatial figures
@@ -1053,10 +1067,20 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
         gold, value_col=col, kind="hist",
         title=f"{spec.label} — distribution of daily H across hexes × days",
     )
-    # Sensitivity figures
+    # Sensitivity figures. `sens_ctx` is None for the two support models -
+    # Snow Shedding and Line Slap - whose precursor builders synthesize their
+    # own forcing instead of consuming a met frame, so a met perturbation
+    # cannot reach them and no driver sweep is meaningful. Sections 1-4 need
+    # only the gold, so those hazards still get spatial, temporal and
+    # cumulative pages; sections 5-7 are replaced by a panel saying why.
     s = sens_ctx
+    has_sens = s is not None
     analytical_overlay_rows = []
-    if s["analytical"] is not None:
+    if not has_sens:
+        tornado = sobol_fig = structural_fig = None
+        curve_fig = surface_fig = violin = donut = None
+        formula_html = ""
+    if has_sens and s["analytical"] is not None:
         H0 = s["analytical"].evaluate(s["baseline"]) or 1e-12
         for p in s["analytical"].symbols:
             if p in s["baseline"]:
@@ -1068,38 +1092,39 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
                     })
                 except Exception:
                     pass
-    tornado = sviz.tornado_with_analytical_overlay(
-        s["sens"], analytical_overlay_rows,
-        title=f"{spec.label} — numerical vs analytical elasticities",
-    )
-    sobol_fig = sviz.sobol_bar_plot(
-        s["sobol"], title=f"{spec.label} — Sobol indices",
-    )
-    structural_fig = (
-        sviz.structural_ensemble_plot(
-            s["structural"]["samples"],
-            title=f"{spec.label} — structural-uncertainty ensemble",
-        ) if s["structural"] else None
-    )
-    curve_fig = sviz.response_curve_plot(
-        s["curves"], baseline_H=s["H0"],
-        title=f"{spec.label} — response curves (top 3 drivers)",
-    )
-    surface_fig = sviz.response_surface_plot(
-        s["surface"], color_scale=spec.color_scale,
-        title=f"{spec.label} — H over top-2 drivers",
-    )
-    violin = sviz.uq_violin(
-        s["mc"], baseline_H=s["H0"],
-        title=f"{spec.label} — Monte-Carlo H distribution",
-    )
-    donut = sviz.variance_share_donut(
-        s["shares"], title=f"{spec.label} — variance share",
-    )
-    formula_html = (
-        sviz.analytical_formula_card_html(s["analytical"], s["baseline"], s["sens"])
-        if s["analytical"] else "<p class='muted'>no analytical model for this hazard.</p>"
-    )
+    if has_sens:
+        tornado = sviz.tornado_with_analytical_overlay(
+            s["sens"], analytical_overlay_rows,
+            title=f"{spec.label} — numerical vs analytical elasticities",
+        )
+        sobol_fig = sviz.sobol_bar_plot(
+            s["sobol"], title=f"{spec.label} — Sobol indices",
+        )
+        structural_fig = (
+            sviz.structural_ensemble_plot(
+                s["structural"]["samples"],
+                title=f"{spec.label} — structural-uncertainty ensemble",
+            ) if s["structural"] else None
+        )
+        curve_fig = sviz.response_curve_plot(
+            s["curves"], baseline_H=s["H0"],
+            title=f"{spec.label} — response curves (top 3 drivers)",
+        )
+        surface_fig = sviz.response_surface_plot(
+            s["surface"], color_scale=spec.color_scale,
+            title=f"{spec.label} — H over top-2 drivers",
+        )
+        violin = sviz.uq_violin(
+            s["mc"], baseline_H=s["H0"],
+            title=f"{spec.label} — Monte-Carlo H distribution",
+        )
+        donut = sviz.variance_share_donut(
+            s["shares"], title=f"{spec.label} — variance share",
+        )
+        formula_html = (
+            sviz.analytical_formula_card_html(s["analytical"], s["baseline"], s["sens"])
+            if s["analytical"] else "<p class='muted'>no analytical model for this hazard.</p>"
+        )
 
     sec1 = (
         _overview_synthesis(spec, ins)
@@ -1123,23 +1148,25 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
         + _row(concentration_fig, exceedance_fig)
         + _row(dist)
     )
-    sec5 = (
-        _drivers_synthesis(spec, ins, s)
-        + '<div class="deeper">Deeper — canonical formula + symbolic ∂H/∂x + tornado</div>'
-        + formula_html
-        + _row(tornado)
-    )
-    sec6 = (
-        _uq_synthesis(spec, s)
-        + '<div class="deeper">Deeper — Sobol, response curves, response surface, MC, structural ensemble</div>'
-        + _row(sobol_fig)
-        + _row(curve_fig)
-        + _row(surface_fig)
-        + _row(violin, donut)
-        + (_row(structural_fig) if structural_fig is not None else "")
-    )
-
-    sec7 = _section7_spatiotemporal(spec, gold, ins, s)
+    if has_sens:
+        sec5 = (
+            _drivers_synthesis(spec, ins, s)
+            + '<div class="deeper">Deeper — canonical formula + symbolic ∂H/∂x + tornado</div>'
+            + formula_html
+            + _row(tornado)
+        )
+        sec6 = (
+            _uq_synthesis(spec, s)
+            + '<div class="deeper">Deeper — Sobol, response curves, response surface, MC, structural ensemble</div>'
+            + _row(sobol_fig)
+            + _row(curve_fig)
+            + _row(surface_fig)
+            + _row(violin, donut)
+            + (_row(structural_fig) if structural_fig is not None else "")
+        )
+        sec7 = _section7_spatiotemporal(spec, gold, ins, s)
+    else:
+        sec5 = sec6 = sec7 = _NO_SENSITIVITY_PANEL
 
     out_path.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>RI year · {spec.label} · unified</title>
@@ -1217,13 +1244,22 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
             continue
         gold = golds[spec.key]; col = spec.index_col
         cum_col = f"{col}_cumulative_total"
-        sens = sens_per_hazard[spec.key]["sens"]
+        # The two support models have no driver sweep - see the panel in
+        # render_hazard_page - so the card shows what it can instead of
+        # indexing a block that was never built.
+        sens_ctx = sens_per_hazard.get(spec.key)
+        sens = sens_ctx["sens"] if sens_ctx is not None else None
         ins = all_ins[spec.key]
-        top = sens.iloc[0] if not sens.empty else None
-        line = (
-            f"top driver: {top['parameter']} · elasticity {top['elasticity']:.2f}"
-            if top is not None else "—"
-        )
+        top = sens.iloc[0] if sens is not None and not sens.empty else None
+        if top is not None:
+            line = (
+                f"top driver: {top['parameter']} · "
+                f"elasticity {top['elasticity']:.2f}"
+            )
+        elif sens_ctx is None:
+            line = "precursor-driven · no met driver sweep"
+        else:
+            line = "—"
         cards.append(
             f'<a class="card" href="{spec.key}.html">'
             f'<div class="ck">{spec.label}</div>'
@@ -1305,9 +1341,9 @@ def main() -> int:
         sens_per_hazard[spec.key] = _run_sensitivity(spec)
     print("\nRendering per-hazard unified pages...")
     for spec in HAZARDS:
-        if spec.key not in golds or spec.key not in sens_per_hazard: continue
+        if spec.key not in golds: continue
         render_hazard_page(
-            spec, golds[spec.key], ri, sens_per_hazard[spec.key],
+            spec, golds[spec.key], ri, sens_per_hazard.get(spec.key),
             all_ins[spec.key], OUT / f"{spec.key}.html",
         )
         print(f"  rendered {spec.label}")

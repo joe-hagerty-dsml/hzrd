@@ -39,7 +39,6 @@ from hazard_platform.viz import interactive as viz
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_all_hazards import HAZARDS, RunContext, _ensure_centroids  # noqa: E402
-from render_key_drivers_dashboard import RUNNERS  # noqa: E402
 
 OUT = Path(__file__).parent / "demo_outputs" / "ri_year_cumulative_dashboard"
 GOLD = OUT / "gold"
@@ -138,10 +137,16 @@ def _per_hazard_runner(grid: pd.DataFrame, met: pd.DataFrame, domain):
     end = _dt.date(2020, 12, 31)
     ctx = RunContext(grid=grid, met=met, domain=domain,
                      start=_dt.date(2020, 1, 1), end=end)
+    # All sixteen hazards, including the two support models. The loop used to
+    # filter on `RUNNERS` from the key-drivers dashboard, which capped this at
+    # fourteen - but that registry exists to describe what a met PERTURBATION
+    # can reach, which is a sensitivity concern, not a "can this hazard run"
+    # one. Snow Shedding and Line Slap build their own precursors from
+    # `ctx.domain`, so `spec.runner` handles them; the filtered-out `runner`
+    # variable was never even used, the call below has always gone through
+    # `spec.runner`. Both also have a Miner damage kind, so the cumulative
+    # layer applies to them unchanged.
     for spec in HAZARDS:
-        if spec.key not in RUNNERS:
-            continue
-        runner, _ = RUNNERS[spec.key]
         print(f"  hazard: {spec.label}")
         try:
             gold = _ensure_centroids(spec.runner(ctx), grid)

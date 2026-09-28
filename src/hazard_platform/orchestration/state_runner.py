@@ -69,6 +69,18 @@ from hazard_platform.orchestration.state_bbox import (
 from hazard_platform.sources import GridMETReader
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
+from hazard_platform.sources.transmission import (
+    BBox as _TxBBox,
+)
+from hazard_platform.sources.transmission import (
+    assert_complete as _tx_assert_complete,
+)
+from hazard_platform.sources.transmission import (
+    conductor_cells as _tx_conductor_cells,
+)
+from hazard_platform.sources.transmission import (
+    fetch_transmission_lines as _tx_fetch,
+)
 from hazard_platform.spatial.domain import build_fine_grid
 
 logging.basicConfig(
@@ -217,6 +229,89 @@ NLCD_CANOPY_FRACTION: dict[int, float] = {
     95: 0.25,  # emergent herbaceous wetlands
 }
 
+
+
+def _conductor_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell conductor attributes for the state, or an empty frame.
+
+    Replaces the constant ``line_bearing_deg = 90.0`` with the measured axis
+    of the transmission lines that actually run through each cell. That
+    constant is load-bearing: galloping, thermal sag and salt spray all
+    resolve wind onto the conductor axis, and on Rhode Island only about a
+    fifth of conductor-carrying cells run within 15 degrees of east-west.
+    Validated in ``examples/validate_conductor_alignment.py``, which measured
+    the constant sending two hazards wrong in OPPOSITE directions: galloping
+    onset identically zero under a westerly wind (a wind parallel to the
+    assumed axis has no crosswind component, so the hazard cannot fire), and
+    thermal sag overstated by ~0.44 m because a parallel wind receives only
+    the 0.35 parallel-wind cooling floor.
+
+    Never fatal. The fetch is cached, but a run with no cache and no network
+    still has to produce hazards, so a failure here logs and returns empty -
+    and the caller falls back to the documented default rather than dying.
+    """
+    cache_path = cache.root / "transmission" / f"hifld_{state.code.lower()}.geojson"
+    try:
+        payload = _tx_fetch(
+            _TxBBox(state.min_lon, state.min_lat, state.max_lon, state.max_lat),
+            cache_path=cache_path,
+        )
+        _tx_assert_complete(payload)
+        cells = _tx_conductor_cells(
+            payload.get("features", []), resolution=h3_resolution,
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "transmission layer unavailable (%s: %s); falling back to the "
+            "default line bearing", type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no transmission conductor found for %s", state.code)
+        return cells
+    logger.info(
+        "transmission: %d cells carry conductor (%.0f km), %d junction cells",
+        len(cells), cells["conductor_km"].sum(),
+        int((cells["bearing_spread_deg"] > 20.0).sum()),
+    )
+    return cells
+
+
+def _apply_conductor_attributes(
+    frames: dict[str, pd.DataFrame], conductor: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Overlay measured conductor attributes onto the support frames.
+
+    Cells with no transmission line keep the configured default, and are
+    flagged rather than dropped: dropping them would change which cells
+    appear in the gold tables, and HIFLD covers TRANSMISSION only - the
+    distribution network that blankets the rest of the state is not in it, so
+    "no conductor here" is a statement about transmission, not about wires.
+    """
+    if conductor.empty:
+        return frames
+    bearing = dict(zip(conductor["h3_index"], conductor["line_bearing_deg"]))
+    km = dict(zip(conductor["h3_index"], conductor["conductor_km"]))
+    out = {}
+    for key, frame in frames.items():
+        if "line_bearing_deg" not in frame.columns:
+            out[key] = frame
+            continue
+        updated = frame.copy()
+        measured = updated["h3_index_res9"].map(bearing)
+        updated["line_bearing_deg"] = measured.fillna(
+            updated["line_bearing_deg"],
+        )
+        updated["conductor_km"] = updated["h3_index_res9"].map(km).fillna(0.0)
+        matched = int(measured.notna().sum())
+        logger.info(
+            "  %s: %d of %d cells got a measured bearing",
+            key, matched, len(updated),
+        )
+        out[key] = updated
+    return out
 
 
 def _mock_support_frames(
@@ -690,6 +785,8 @@ def run_one_state(
     logger.info("joined hex+met: %d rows", len(joined))
 
     support = _mock_support_frames(domain, hex_grid)
+    conductor = _conductor_layer(state, h3_resolution, cache)
+    support = _apply_conductor_attributes(support, conductor)
     golds = _run_hazards(joined, support)
     if add_cumulative:
         golds = _decorate_with_cumulative(golds)
