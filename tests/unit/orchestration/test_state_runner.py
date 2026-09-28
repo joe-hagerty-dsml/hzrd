@@ -73,6 +73,31 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(runner, "_build_canonical_grid", _capture_build)
     monkeypatch.setattr(runner, "GridMETReader", _StubReader)
 
+    # Stub the transmission fetch too. Without this the runner reaches out to
+    # HIFLD over the network, which makes the unit suite non-hermetic and, with
+    # no cache and no connectivity, stalls for the full fetch timeout before
+    # falling back. The synthetic line runs roughly north-south through the
+    # middle of Rhode Island, so the overlay has something real to match and
+    # the measured bearing is nowhere near the 90 degree default it replaces.
+    def _stub_transmission(_bbox, **_kwargs):
+        return {
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": {
+                    "ID": "TEST-1", "TYPE": "AC; OVERHEAD",
+                    "STATUS": "IN SERVICE", "OWNER": "TEST",
+                    "VOLTAGE": 115.0, "VOLT_CLASS": "100-161",
+                },
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-71.45, 41.40], [-71.45, 41.90]],
+                },
+            }],
+        }
+
+    monkeypatch.setattr(runner, "_tx_fetch", _stub_transmission)
+
     cache = SourceCache(root=tmp_path / "cache")
     out = tmp_path / "out"
 
