@@ -34,8 +34,13 @@ logger = logging.getLogger(__name__)
 # THREDDS NCSS base URL. NetCDF granules are at
 #   /grid/MET/{var}/{var}_{year}.nc
 # and the NCSS sub-setter understands ?north=&south=&east=&west=&time_start=&time_end=.
+# Port 443, NOT 8443. The service is published on both, but the 8443
+# endpoint is unreachable from many networks - including this sandbox, where a
+# connect attempt hangs for 135 s and then fails, which is why the RI
+# dashboards carried a "no THREDDS from this sandbox" note and synthesized
+# their met instead. 443 works and serves the same NCSS paths.
 THREDDS_BASE = (
-    "https://thredds.northwestknowledge.net:8443/thredds/ncss/grid/MET"
+    "https://thredds.northwestknowledge.net/thredds/ncss/grid/MET"
 )
 
 # gridMET short var -> (platform output column, unit transform).
@@ -50,6 +55,23 @@ GRIDMET_VARIABLES: dict[str, tuple[str, str | None]] = {
     "th":   ("wind_direction_deg", None),
     "srad": ("radiation_wm2", None),
     "vpd":  ("vpd_kpa", None),
+}
+
+#: The CF standard name each gridMET file uses for its single grid variable.
+#: NCSS rejects a request with no ``var=`` ("No variables requested"), and the
+#: name is the CF one rather than the short name in the path - so ``tmmx`` is
+#: served as ``air_temperature``. Confirmed per file against
+#: ``<dataset>.nc/dataset.xml``.
+GRIDMET_CF_NAMES: dict[str, str] = {
+    "tmmn": "air_temperature",
+    "tmmx": "air_temperature",
+    "pr": "precipitation_amount",
+    "rmin": "relative_humidity",
+    "rmax": "relative_humidity",
+    "vs": "wind_speed",
+    "th": "wind_from_direction",
+    "srad": "surface_downwelling_shortwave_flux_in_air",
+    "vpd": "mean_vapor_pressure_deficit",
 }
 
 DEFAULT_VARIABLES: tuple[str, ...] = tuple(GRIDMET_VARIABLES)
@@ -116,16 +138,36 @@ class GridMETReader(SourceReader):
     def _download(self, var: str, year: int, request: ReadRequest, path: Path) -> None:
         import requests
 
-        y_start = max(request.start, _dt.date(year, 1, 1))
-        y_end = min(request.end, _dt.date(year, 12, 31))
+        # Fetch the WHOLE year the cache key claims, not the requested window.
+        #
+        # The key is (var, year, bbox) - it does not mention the date range -
+        # while the URL used to carry time_start/time_end from the request. A
+        # 10-day run therefore cached a 10-day file, and a later 30-day run
+        # over the same year and bbox hit that key and silently reshaped 10
+        # days of weather into a 30-day request. Nothing failed; the hazards
+        # simply ran on a third of the forcing. Making the download match the
+        # key removes the whole failure mode, and it improves reuse: any window
+        # inside a year now hits the cache instead of redownloading.
+        #
+        # The cost is bounded - these are bbox subsets, not CONUS. A full year
+        # of one variable over Rhode Island is well under a megabyte.
+        y_start = _dt.date(year, 1, 1)
+        y_end = min(_dt.date(year, 12, 31), _dt.date.today())
+        if y_end < y_start:  # a year entirely in the future
+            y_end = y_start
 
+        # ``accept=netcdf`` (NetCDF3), not netcdf4: the server answers a
+        # netcdf4 request with HTTP 500 and "-101: NetCDF: HDF error". The
+        # reshape reads either, so there is nothing to gain by insisting.
         url = (
             f"{self.base_url}/{var}/{var}_{year}.nc"
-            "?north={n}&south={s}&east={e}&west={w}"
+            "?var={cf}"
+            "&north={n}&south={s}&east={e}&west={w}"
             "&horizStride=1"
             "&time_start={ts}T00:00:00Z&time_end={te}T23:59:59Z"
-            "&accept=netcdf4"
+            "&accept=netcdf"
         ).format(
+            cf=GRIDMET_CF_NAMES[var],
             n=request.state.max_lat, s=request.state.min_lat,
             e=request.state.max_lon, w=request.state.min_lon,
             ts=y_start.isoformat(), te=y_end.isoformat(),
@@ -139,6 +181,37 @@ class GridMETReader(SourceReader):
                     if chunk:
                         fh.write(chunk)
             tmp.replace(path)
+
+    def read(self, request: ReadRequest) -> pd.DataFrame:
+        """Fetch, reshape, then verify the window is actually covered."""
+        frame = super().read(request)
+        self._assert_covers(frame, request)
+        return frame
+
+    @staticmethod
+    def _assert_covers(frame: pd.DataFrame, request: ReadRequest) -> None:
+        """Warn loudly if the frame does not span the requested window.
+
+        Belt and braces for the cache-key defect above: if a stale short file
+        ever slips through again, this says so instead of letting the hazards
+        run on partial forcing. A warning rather than an exception because a
+        genuinely incomplete archive - the current year, or a gridMET
+        publication lag of a day or two - is a real condition a caller may
+        legitimately want to proceed with.
+        """
+        if frame.empty or "date" not in frame.columns:
+            logger.warning("gridMET returned no rows for %s", request.state.code)
+            return
+        got_start, got_end = frame["date"].min(), frame["date"].max()
+        expected_days = (request.end - request.start).days + 1
+        got_days = frame["date"].nunique()
+        if got_days < expected_days:
+            logger.warning(
+                "gridMET coverage short: asked %s..%s (%d days), got %s..%s "
+                "(%d days) - check for a stale cache entry",
+                request.start, request.end, expected_days,
+                got_start, got_end, got_days,
+            )
 
     # ---------------------------------------------------------------- reshape
 
