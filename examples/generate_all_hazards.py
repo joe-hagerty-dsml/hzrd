@@ -38,6 +38,11 @@ import h3
 import numpy as np
 import pandas as pd
 
+# examples/ must be importable whether this module is run directly or
+# imported by one of the render_* scripts.
+sys.path.insert(0, str(Path(__file__).parent))
+import real_support
+
 from hazard_platform.config.loader import load_domain_config
 
 # --- pipelines -------------------------------------------------------------
@@ -59,6 +64,33 @@ from hazard_platform.viz import interactive as viz
 
 START_DATE = datetime.date(2020, 1, 1)
 DOMAIN_CONFIG = Path("configs/domain/rhode_island.yaml")
+
+
+# ---------------------------------------------------------------------------
+# Measured support
+# ---------------------------------------------------------------------------
+# Loaded once per distinct grid, not once per hazard: sixteen hazards share one
+# grid, and each reader would otherwise refetch its raster sixteen times.
+_REAL_CACHE: dict[tuple[int, str], real_support.RealLayers] = {}
+
+
+def _with_real(s: pd.DataFrame) -> pd.DataFrame:
+    """Overlay measured terrain, soils, land cover and conductor onto a sweep.
+
+    Every support builder ends with this, so a dashboard reflects what Rhode
+    Island measurably is wherever a reader reaches. With no network and no
+    cache the readers return empty and the sweep survives untouched, which is
+    what keeps these scripts runnable offline. See ``examples/real_support.py``
+    for which columns are measured and which stay swept by design.
+    """
+    if not real_support.enabled() or "h3_index_res9" not in s.columns:
+        return s
+    key = (len(s), str(s["h3_index_res9"].iloc[0]))
+    layers = _REAL_CACHE.get(key)
+    if layers is None:
+        layers = real_support.load(s)
+        _REAL_CACHE[key] = layers
+    return real_support.overlay(s, layers)
 
 
 # ---------------------------------------------------------------------------
@@ -144,14 +176,14 @@ def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["distance_to_coast_km"] = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
     s["marine_exposure"] = (30.0 / s["distance_to_coast_km"]).clip(upper=1.0)
     s["gust_factor"] = 1.7
-    return s
+    return _with_real(s)
 
 
 def _drought_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["clay_fraction"] = np.linspace(0.08, 0.45, len(s))
     s["ra_mj_m2_day"] = 25.0
-    return s
+    return _with_real(s)
 
 
 def _flood_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -167,7 +199,7 @@ def _flood_support(grid: pd.DataFrame) -> pd.DataFrame:
         ["D", "C", "B"], default="A",
     )
     s["awc_mm"] = np.linspace(200.0, 60.0, n)
-    return s
+    return _with_real(s)
 
 
 def _frost_heave_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -185,7 +217,7 @@ def _frost_heave_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["land_cover_modifier"] = 0.0
     s["drainage_limitation"] = np.linspace(0.8, 0.1, n)
     s["ra_mj_m2_day"] = 20.0
-    return s
+    return _with_real(s)
 
 
 def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -199,7 +231,7 @@ def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["awc_mm"] = np.linspace(90.0, 210.0, n)
     s["canopy_fraction"] = np.linspace(0.0, 0.8, n)
     s["ra_mj_m2_day"] = 22.0
-    return s
+    return _with_real(s)
 
 
 def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -214,7 +246,7 @@ def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["open_water_fraction"] = 0.7
     s["wind_exposure"] = np.linspace(0.8, 0.3, n)
     s["canopy_fraction"] = 0.2
-    return s
+    return _with_real(s)
 
 
 def _wind_fatigue_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -228,7 +260,7 @@ def _wind_fatigue_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["z0_m"] = np.geomspace(0.0002, 1.5, n)
     s["conductor_diameter_m"] = 0.028
     s["damping_index"] = np.linspace(0.05, 0.6, n)
-    return s
+    return _with_real(s)
 
 
 def _thermal_sag_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -249,7 +281,7 @@ def _thermal_sag_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["conductor_diameter_m"] = 0.028
     s["line_bearing_deg"] = 90.0
     s["current_a"] = 600.0
-    return s
+    return _with_real(s)
 
 
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -260,14 +292,14 @@ def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["storage_capacity_mm"] = 120.0
     s["surface_wetness_index"] = 0.4
     s["lateral_redistribution_factor"] = 0.2
-    return s
+    return _with_real(s)
 
 
 def _corrosion_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     coast_km = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
     s["marine_exposure_index"] = (30.0 / coast_km).clip(upper=1.0)
-    return s
+    return _with_real(s)
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +381,7 @@ def _galloping_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["phase_spacing_m"] = np.linspace(7.0, 2.5, n)
     s["line_bearing_deg"] = np.linspace(0.0, 180.0, n)
     s["wind_exposure"] = np.linspace(0.8, 0.3, n)
-    return s
+    return _with_real(s)
 
 
 def run_galloping(ctx: RunContext) -> pd.DataFrame:

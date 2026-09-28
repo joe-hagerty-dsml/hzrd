@@ -1298,9 +1298,12 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
   <p>Survival modelling (S(t), F(t), time-to-threshold, Miner / ISO damage)
   is intentionally <i>not</i> surfaced here — those belong with asset-
   condition modelling (out of scope for this dashboard).</p>
-  <p>This is the canonical demo. Docker container <code>state_runner --days
-  365</code> produces the identical gold parquets from real gridMET 4 km
-  daily met.</p>
+  <p>This is the canonical demo. <code>state_runner --days 365</code> produces
+  the same gold parquets from real gridMET 4 km daily met. Met here is
+  synthesized to gridMET shape for determinism, but <b>terrain, soils, land
+  cover and conductor are measured</b> - 3DEP elevation and slope, SSURGO
+  texture and hydrologic soil group, NLCD class / canopy / impervious, HIFLD
+  line bearing - wherever a reader reaches a cell.</p>
 </div>
 
 <section><h2>Cross-hazard daily comparison</h2>

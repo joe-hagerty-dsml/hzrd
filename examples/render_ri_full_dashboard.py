@@ -1,7 +1,7 @@
 """Full-state Rhode Island hazard dashboard with space-time cube viz.
 
 Builds the canonical RI grid at H3 res-8 (~870 m hex bin, ~9 k cells across
-the entire state), synthesizes 30 days of winter met, runs all 9 hazard
+the entire state), synthesizes 30 days of winter met, runs all 16 hazard
 models, and emits a dashboard for every hazard containing:
 
   1. Static choropleth — mean hazard over the period, full RI hex coverage.
@@ -210,7 +210,7 @@ def render_dashboard_index(out_dir: Path, golds: dict[str, pd.DataFrame]) -> Pat
         {spec.label: golds[spec.key] for spec in HAZARDS if spec.key in golds},
         value_col_by_hazard={spec.label: spec.index_col
                               for spec in HAZARDS if spec.key in golds},
-        title="Rhode Island — all 9 hazards over 30 winter days",
+        title="Rhode Island — all 16 hazards over 30 winter days",
         height=500,
     )
 
@@ -255,7 +255,7 @@ section {{ margin-bottom: 2em; }}
 </style></head><body>
 <h1>Rhode Island · full-state hazard dashboard</h1>
 <div class="lead">
-  <p>All 9 hazard models — Wind, Drought, Ice, Wet Snow, Soil Saturation,
+  <p>All 16 hazard models — Wind, Drought, Ice, Wet Snow, Soil Saturation,
   Thermal, Corrosion, Snow Shedding, Line Slap — run over the entire state of
   Rhode Island at <strong>H3 res-8 (~870 m hex bin)</strong> for 30 days of
   winter forcing. Each per-hazard page below has: static choropleth across the
@@ -270,10 +270,16 @@ section {{ margin-bottom: 2em; }}
   <h2>Per-hazard pages</h2>
   <div class="grid">{cards_html}</div>
 </section>
-<p class="note">Met forcing synthesized to gridMET shape locally (no THREDDS
-from this sandbox); inside the docker container the same script consumes real
-gridMET 4 km daily met via <code>GridMETReader</code>, apportioned to 70 m hex
-via <code>foundation.resolution</code>. Confidence bands come from
+<p class="note"><b>Met</b> is synthesized to gridMET shape for a fast,
+deterministic demo. The older note here said THREDDS was unreachable from this
+sandbox; that was wrong - it was three reader defects, not a network limit - and
+<code>GridMETReader</code> now reaches the live server, so
+<code>state_runner</code> consumes real gridMET 4 km daily met.
+<b>Terrain, soils, land cover and conductor are measured, not synthesized</b>:
+elevation and slope from USGS 3DEP, texture and hydrologic soil group from
+SSURGO, class/canopy/impervious from NLCD, and line bearing from HIFLD, wherever
+a reader reaches a cell. Set <code>HZRD_DEMO_REAL_SUPPORT=0</code> to fall back
+to the swept synthetic support. Confidence bands come from
 <code>foundation.uncertainty</code>. Basemap: Carto Positron (no OSM rate-limit).</p>
 </body></html>
 """)
