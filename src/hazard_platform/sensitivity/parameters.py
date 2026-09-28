@@ -73,8 +73,12 @@ WIND = HazardParameterManifest(
     parameters=(
         _met("wind_speed_mps", 7.0, 1.0, 25.0, "m/s",
              "Sustained 10 m wind speed (foundation.terrain.exposure feeds gust factor)"),
-        _met("gust_speed_mps", 11.0, 2.0, 35.0, "m/s",
-             "Gust speed (peak-3-sec)"),
+        # There is deliberately no met gust parameter. The pipeline DERIVES
+        # gust speed from the support-side `gust_factor` below and never reads
+        # a gust column, and gridMET supplies none - so a `gust_speed_mps`
+        # parameter here was dead weight that could never move the model. It
+        # was listed until the manifest guard in
+        # tests/unit/test_met_column_contract.py caught it.
         _met("wind_direction_deg", 225.0, 0.0, 360.0, "deg",
              "Wind direction"),
         _support("z0_m", 0.5, 0.001, 1.5, "m",
@@ -247,7 +251,7 @@ FLOOD = HazardParameterManifest(
              "Daily min temp (foundation.phase wet-bulb -> rain/snow split)"),
         _met("temperature_max_c", 8.0, -10.0, 30.0, "deg C",
              "Daily max temp (foundation.energy_balance.melt_support)"),
-        _met("relative_humidity_pct", 85.0, 30.0, 100.0, "%",
+        _met("relative_humidity_mean_pct", 85.0, 30.0, 100.0, "%",
              "RH (foundation.phase.wet_bulb_proxy_stull)"),
         _support("slope_deg", 3.0, 0.0, 30.0, "deg",
                  "Local slope (foundation.terrain TWI + runoff coefficient)"),
@@ -307,7 +311,7 @@ WET_DRY = HazardParameterManifest(
              "Daily min temp (Hargreaves evaporative demand)"),
         _met("temperature_max_c", 24.0, -10.0, 50.0, "deg C",
              "Daily max temp (Hargreaves demand; drives the drying half)"),
-        _met("relative_humidity_pct", 65.0, 10.0, 100.0, "%",
+        _met("relative_humidity_mean_pct", 65.0, 10.0, 100.0, "%",
              "RH (foundation.moisture surface wetness + retention)"),
         _support("clay_fraction", 0.35, 0.0, 0.7, "fraction",
                  "Clay content (foundation.soil_state."
@@ -341,7 +345,7 @@ SALT_SPRAY = HazardParameterManifest(
         _met("precipitation_mm", 1.0, 0.0, 80.0, "mm/day",
              "Daily precip (scavenges salt down AND washes it off - the "
              "response is non-monotonic)"),
-        _met("relative_humidity_pct", 85.0, 20.0, 100.0, "%",
+        _met("relative_humidity_mean_pct", 85.0, 20.0, 100.0, "%",
              "RH (foundation.moisture surface wetness -> does the salt conduct)"),
         _support("distance_to_coast_km", 2.0, 0.0, 40.0, "km",
                  "Distance inland (foundation.terrain.coastal_exposure; "
@@ -440,11 +444,11 @@ GALLOPING = HazardParameterManifest(
     #      symmetric, stable section), and the elasticity on ice load would
     #      then read negative - correct for the model, but it hides that the
     #      response is non-monotonic rather than protective.
-    #   2. temperature_c sits at -2 C, in the wet-growth band. A colder
+    #   2. temperature_mean_c sits at -2 C, in the wet-growth band. A colder
     #      baseline rimes the deposit, drives eccentricity to ~0 and flattens
     #      every other elasticity to noise.
     parameters=(
-        _met("temperature_c", -2.0, -30.0, 5.0, "deg C",
+        _met("temperature_mean_c", -2.0, -30.0, 5.0, "deg C",
              "Mean air temp. Sets deposit SHAPE, not amount: wet glaze near "
              "-1 C is eccentric and unstable, cold rime is symmetric and "
              "stable"),

@@ -693,7 +693,7 @@ def _galloping() -> AnalyticalModel:
         hazard_key="galloping",
         formula=H,
         symbols={
-            "temperature_c": T,
+            "temperature_mean_c": T,
             "wind_speed_mps": U,
             "wind_direction_deg": Phi,
             "line_bearing_deg": Beta,

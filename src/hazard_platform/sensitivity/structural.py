@@ -678,7 +678,7 @@ def _galloping_variants() -> list[StructuralVariant]:
 
     base = {p.name: p.baseline for p in ALL_MANIFESTS["galloping"].parameters}
     w0 = sp.nsimplify(base["ice_load_index"], rational=True)
-    t0 = sp.nsimplify(base["temperature_c"], rational=True)
+    t0 = sp.nsimplify(base["temperature_mean_c"], rational=True)
     u0 = sp.nsimplify(base["wind_speed_mps"], rational=True)
 
     ecc = sp.exp(-(T + 1) ** 2 / 18) * U / (U + 5)
@@ -715,7 +715,7 @@ def _galloping_variants() -> list[StructuralVariant]:
         return 1 / (1 + sp.exp(-(amp - P) / sp.Rational(4, 5)))
 
     syms = {
-        "temperature_c": T, "wind_speed_mps": U, "wind_direction_deg": Phi,
+        "temperature_mean_c": T, "wind_speed_mps": U, "wind_direction_deg": Phi,
         "line_bearing_deg": Beta, "ice_load_index": W, "span_m": L,
         "sag_fraction": Sg, "phase_spacing_m": P, "wind_exposure": E,
     }

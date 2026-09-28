@@ -92,26 +92,23 @@ def _resolve_manifest_aliases(met: pd.DataFrame) -> pd.DataFrame:
 
     Two mismatches need bridging here:
 
-    ``temperature_c``
-        Galloping's manifest drives MEAN air temperature, because that is
-        what its analytical model is written in. The pipeline reads
-        ``temperature_min_c`` / ``temperature_max_c``, so a perturbation has
-        to be pushed into both while preserving the diurnal half-range.
+    One bridge remains, for ``temperature_mean_c``. Galloping's manifest
+    drives MEAN air temperature, because that is what its analytical model is
+    written in, while the pipeline reads ``temperature_min_c`` /
+    ``temperature_max_c``. A production met frame carries all three, so the
+    parameter resolves - but a perturbation of the mean has to be pushed into
+    min and max or the pipeline never sees it.
 
-    ``relative_humidity_pct``
-        Flood, Frost Heave, Wet-Dry and Salt Spray read this name, while the
-        canonical silver column - and what ``synthesize_met`` produces - is
-        ``relative_humidity_mean_pct``. Both names are carried here so the
-        driver is live either way. NOTE that this bridge is a dashboard
-        convenience masking a real defect: because nothing supplies
-        ``relative_humidity_pct`` in ``orchestration.state_runner``, those
-        four hazards fall back to a constant 75% humidity in production runs.
+    An earlier version of this helper also aliased ``relative_humidity_pct``,
+    which was papering over a real defect rather than bridging a name: four
+    hazards read that column, nothing produced it, and they ran on a constant
+    75 % humidity. Both the pipelines and the manifests now use the canonical
+    ``relative_humidity_mean_pct``, so no alias is needed - see
+    :mod:`hazards.met_columns`.
     """
     out = met.copy()
-    if "relative_humidity_mean_pct" in out.columns:
-        out["relative_humidity_pct"] = out["relative_humidity_mean_pct"]
     if "temperature_min_c" in out.columns and "temperature_max_c" in out.columns:
-        out["temperature_c"] = (
+        out["temperature_mean_c"] = (
             out["temperature_min_c"] + out["temperature_max_c"]
         ) / 2.0
     return out
@@ -119,12 +116,12 @@ def _resolve_manifest_aliases(met: pd.DataFrame) -> pd.DataFrame:
 
 def _apply_mean_temperature(met: pd.DataFrame) -> pd.DataFrame:
     """Push a perturbed mean temperature back into min/max, keeping the range."""
-    if "temperature_c" not in met.columns:
+    if "temperature_mean_c" not in met.columns:
         return met
     out = met.copy()
     half = (out["temperature_max_c"] - out["temperature_min_c"]) / 2.0
-    out["temperature_min_c"] = out["temperature_c"] - half
-    out["temperature_max_c"] = out["temperature_c"] + half
+    out["temperature_min_c"] = out["temperature_mean_c"] - half
+    out["temperature_max_c"] = out["temperature_mean_c"] + half
     return out
 
 
