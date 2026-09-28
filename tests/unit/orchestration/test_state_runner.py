@@ -127,3 +127,145 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
     assert "hazard_index" in wind.columns
     assert "h3_index_res9" in wind.columns
     assert "date" in wind.columns
+
+
+@pytest.mark.unit
+def test_decorate_and_write_streams_and_releases(tmp_path: Path) -> None:
+    """Each gold must land on disk and be dropped from the caller's dict.
+
+    The regression guard for a state-year OOM: the previous path computed all
+    sixteen golds, decorated them into a SECOND dict, then wrote. At 3.28 M
+    rows per hazard that reached 25 GB RSS with 1 GB of system memory left, and
+    it had written nothing when it died, because writing came last.
+    """
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    golds = {
+        "wind": pd.DataFrame({
+            "h3_index_res9": ["a", "b"], "date": ["2024-01-01", "2024-01-02"],
+            "hazard_index": [0.2, 0.4],
+        }),
+        "ice": pd.DataFrame({
+            "h3_index_res9": ["a", "b"], "date": ["2024-01-01", "2024-01-02"],
+            "ice_hazard_index": [0.1, 0.3],
+        }),
+    }
+    written = _decorate_and_write(golds, tmp_path, add_cumulative=False)
+
+    assert sorted(written) == ["ice", "wind"]
+    assert (tmp_path / "wind.parquet").exists()
+    assert (tmp_path / "ice.parquet").exists()
+    # Released: the caller's dict is empty, so nothing is held after writing.
+    assert not golds
+
+
+@pytest.mark.unit
+def test_decorate_and_write_keeps_what_a_later_step_needs(tmp_path: Path) -> None:
+    """``keep`` is how rendering still gets every frame."""
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    golds = {
+        "wind": pd.DataFrame({"h3_index_res9": ["a"], "hazard_index": [0.2]}),
+        "ice": pd.DataFrame({"h3_index_res9": ["a"], "ice_hazard_index": [0.1]}),
+    }
+    _decorate_and_write(
+        golds, tmp_path, add_cumulative=False, keep=("wind",),
+    )
+    assert list(golds) == ["wind"]
+    assert (tmp_path / "ice.parquet").exists()
+
+
+@pytest.mark.unit
+def test_a_write_failure_still_leaves_the_earlier_hazards_on_disk(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """Incremental output is the point: one bad hazard must not cost the run."""
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    good = pd.DataFrame({"h3_index_res9": ["a"], "hazard_index": [0.2]})
+
+    class _Exploding(pd.DataFrame):
+        @property
+        def _constructor(self):
+            return _Exploding
+
+        def to_parquet(self, *a, **k):
+            raise OSError("disk full")
+
+    golds = {"wind": good, "ice": _Exploding({"h3_index_res9": ["a"]})}
+    with pytest.raises(OSError, match="disk full"):
+        _decorate_and_write(golds, tmp_path, add_cumulative=False)
+    assert (tmp_path / "wind.parquet").exists()
+
+
+@pytest.mark.unit
+def test_iter_hazards_retains_only_the_parent_golds(monkeypatch) -> None:
+    """The property that makes a state-year fit: retention is O(1), not O(16).
+
+    Checked by reading the generator's own ``parents`` dict between yields,
+    rather than by measuring memory, which would be flaky. Holding all sixteen
+    golds peaked at 25 GB RSS on Rhode Island at res 8 over 365 days; keeping
+    only wind and ice is what bounds it.
+    """
+    import pandas as pd
+
+    from hazard_platform.orchestration import state_runner as sr
+
+    calls: list[str] = []
+
+    def _stub(name: str):
+        def _run(_met, _sup, parents):
+            calls.append(name)
+            # Each dependent must find its parents already present.
+            if name in ("salt_spray", "wind_fatigue", "thermal_sag"):
+                assert "wind" in parents, f"{name} ran before wind"
+            if name == "galloping":
+                assert {"wind", "ice"} <= set(parents), "galloping ran too early"
+            return pd.DataFrame({"h3_index_res9": ["a"], f"{name}_col": [1.0]})
+        return _run
+
+    names = [n for n, _ in sr._HAZARD_SEQUENCE]
+    monkeypatch.setattr(
+        sr, "_HAZARD_SEQUENCE", tuple((n, _stub(n)) for n in names),
+    )
+
+    gen = sr._iter_hazards(pd.DataFrame(), {})
+    retained: list[int] = []
+    for _name, gold in gen:
+        held = gen.gi_frame.f_locals["parents"]
+        retained.append(len(held))
+        assert set(held) <= set(sr.PARENT_GOLDS), (
+            f"retaining a non-parent gold: {sorted(set(held) - set(sr.PARENT_GOLDS))}"
+        )
+        del gold
+
+    assert calls == names, "hazards did not run in the declared order"
+    assert max(retained) <= len(sr.PARENT_GOLDS), retained
+
+
+@pytest.mark.unit
+def test_run_hazards_dict_form_still_returns_every_gold() -> None:
+    """The dict wrapper must stay equivalent, since callers and tests use it."""
+    import pandas as pd
+
+    from hazard_platform.orchestration import state_runner as sr
+
+    names = [n for n, _ in sr._HAZARD_SEQUENCE]
+    seq = tuple(
+        (n, (lambda nm: lambda _m, _s, _p: pd.DataFrame({nm: [1.0]}))(n))
+        for n in names
+    )
+    original = sr._HAZARD_SEQUENCE
+    sr._HAZARD_SEQUENCE = seq
+    try:
+        got = sr._run_hazards(pd.DataFrame(), {})
+    finally:
+        sr._HAZARD_SEQUENCE = original
+    assert sorted(got) == sorted(names)
+

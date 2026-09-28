@@ -37,6 +37,7 @@ import datetime
 import logging
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -588,74 +589,172 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
 ]
 
 
+#: The hazard sequence, as (name, runner). ONE source of truth, driven by both
+#: :func:`_iter_hazards` (streaming) and :func:`_run_hazards` (dict). Each
+#: runner takes the met frame, the support frames, and the parent golds already
+#: computed - so the order matters: wind and ice must precede their dependents.
+_HAZARD_SEQUENCE: tuple[tuple[str, Callable[..., pd.DataFrame]], ...] = (
+    ("wind", lambda met, sup, _p: WindHazardPipeline().run(met, sup["wind"])),
+    ("drought", lambda met, sup, _p: DroughtHazardPipeline().run(met, sup["drought"])),
+    ("ice", lambda met, sup, _p: IceHazardPipeline().run(met, sup["plain"])),
+    ("snow", lambda met, sup, _p: SnowHazardPipeline().run(met, sup["plain"])),
+    ("soil", lambda met, sup, _p: SoilHazardPipeline().run(met, sup["soil"])),
+    ("thermal", lambda met, sup, _p: ThermalHazardPipeline().run(met, sup["plain"])),
+    ("corrosion", lambda met, sup, _p: CorrosionHazardPipeline().run(
+        met, _chem_frame_from_met(met), sup["corrosion"],
+    )),
+    ("flood", lambda met, sup, _p: FloodHazardPipeline().run(met, sup["flood"])),
+    ("frost_heave", lambda met, sup, _p: FrostHeaveHazardPipeline().run(
+        met, sup["frost_heave"],
+    )),
+    ("wet_dry", lambda met, sup, _p: WetDryHazardPipeline().run(met, sup["wet_dry"])),
+    # Salt spray consumes the wind gold: generation goes as ~U^3.41, so it
+    # wants the site-adjusted SUSTAINED speed rather than raw met wind.
+    ("salt_spray", lambda met, sup, p: SaltSprayHazardPipeline().run(
+        met, sup["salt_spray"], wind_gold_df=p["wind"],
+    )),
+    # Wind fatigue also consumes the wind gold, and also wants the sustained
+    # speed: its excitation window is a narrow 1-7 m/s band, so a gust
+    # multiplier would push cells out of the band entirely.
+    ("wind_fatigue", lambda met, sup, p: WindFatigueHazardPipeline().run(
+        met, sup["wind_fatigue"], wind_gold_df=p["wind"],
+    )),
+    # Thermal sag wants the sustained speed for a third reason: wind is
+    # PROTECTIVE here, so a gust would UNDER-predict the hazard.
+    ("thermal_sag", lambda met, sup, p: ThermalSagHazardPipeline().run(
+        met, sup["thermal_sag"], wind_gold_df=p["wind"],
+    )),
+    # Galloping is the only hazard consuming TWO parent golds, because it is a
+    # coincidence hazard: the wind gold for sustained speed, the ice gold for
+    # the deposit that makes the section aerodynamically unstable. With no ice
+    # there is no galloping however hard the wind blows, so it runs after both.
+    ("galloping", lambda met, sup, p: GallopingHazardPipeline().run(
+        met, sup["galloping"], wind_gold_df=p["wind"], ice_gold_df=p["ice"],
+    )),
+)
+
+
+def _iter_hazards(
+    met: pd.DataFrame, support: dict[str, pd.DataFrame],
+) -> Iterator[tuple[str, pd.DataFrame]]:
+    """Yield ``(hazard, gold)`` one at a time, retaining only the parent golds.
+
+    This is what makes a state-year fit in memory. Holding all sixteen golds at
+    once does not: measured on Rhode Island at res 8 over 365 days - 3.28 M rows
+    per hazard - the dict path peaked at 25 GB RSS with 1 GB of system memory
+    left, and because writing came last it had produced ZERO output when it
+    died at fourteen hazards.
+
+    Streaming keeps three frames alive rather than sixteen: the one being
+    yielded, plus the wind and ice golds their dependents need. The consumer
+    writes and releases each gold as it arrives, so peak memory stops growing
+    with the hazard count.
+    """
+    parents: dict[str, pd.DataFrame] = {}
+    for name, run in _HAZARD_SEQUENCE:
+        logger.info("hazard: %s", name)
+        gold = run(met, support, parents)
+        if name in PARENT_GOLDS:
+            parents[name] = gold
+        yield name, gold
+    parents.clear()
+
+
 def _run_hazards(
     met: pd.DataFrame, support: dict[str, pd.DataFrame],
 ) -> dict[str, pd.DataFrame]:
-    """Run every applicable hazard pipeline on the joined frame; return golds."""
-    golds: dict[str, pd.DataFrame] = {}
+    """Run every hazard and return all golds in one dict.
 
-    logger.info("hazard: wind")
-    golds["wind"] = WindHazardPipeline().run(met, support["wind"])
-    logger.info("hazard: drought")
-    golds["drought"] = DroughtHazardPipeline().run(met, support["drought"])
-    logger.info("hazard: ice")
-    golds["ice"] = IceHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: snow")
-    golds["snow"] = SnowHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: soil")
-    golds["soil"] = SoilHazardPipeline().run(met, support["soil"])
-    logger.info("hazard: thermal")
-    golds["thermal"] = ThermalHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: corrosion")
-    chem = _chem_frame_from_met(met)
-    golds["corrosion"] = CorrosionHazardPipeline().run(met, chem, support["corrosion"])
-    logger.info("hazard: flood")
-    golds["flood"] = FloodHazardPipeline().run(met, support["flood"])
-    logger.info("hazard: frost_heave")
-    golds["frost_heave"] = FrostHeaveHazardPipeline().run(
-        met, support["frost_heave"],
-    )
-    logger.info("hazard: wet_dry")
-    golds["wet_dry"] = WetDryHazardPipeline().run(met, support["wet_dry"])
-    # Salt spray consumes the wind gold computed above: generation goes as
-    # ~U^3.41, so it wants the site-adjusted sustained speed rather than
-    # raw met wind.
-    logger.info("hazard: salt_spray")
-    golds["salt_spray"] = SaltSprayHazardPipeline().run(
-        met, support["salt_spray"], wind_gold_df=golds["wind"],
-    )
-    # Wind fatigue also consumes the wind gold, but wants the SUSTAINED
-    # site speed: its excitation window is a narrow 1-7 m/s band, so a gust
-    # multiplier would push cells out of the band entirely.
-    logger.info("hazard: wind_fatigue")
-    golds["wind_fatigue"] = WindFatigueHazardPipeline().run(
-        met, support["wind_fatigue"], wind_gold_df=golds["wind"],
-    )
-    # Thermal sag also consumes the wind gold, and wants the sustained site
-    # speed for a third reason: wind is PROTECTIVE here, so a gust would
-    # under-predict the hazard rather than over-predict it.
-    logger.info("hazard: thermal_sag")
-    golds["thermal_sag"] = ThermalSagHazardPipeline().run(
-        met, support["thermal_sag"], wind_gold_df=golds["wind"],
-    )
-    # Galloping is the only hazard consuming TWO parent golds, because it is
-    # a coincidence hazard: it needs the wind gold for the site-adjusted
-    # sustained speed and the ice gold for the deposit that makes the
-    # section aerodynamically unstable. With no ice there is no galloping
-    # however hard the wind blows, so it must run after both.
-    logger.info("hazard: galloping")
-    golds["galloping"] = GallopingHazardPipeline().run(
-        met, support["galloping"],
-        wind_gold_df=golds["wind"], ice_gold_df=golds["ice"],
-    )
-    return golds
+    Convenience over :func:`_iter_hazards` for callers that genuinely want
+    every frame at once. Do NOT use it at state-year scale - see the memory
+    note on the iterator.
+    """
+    return dict(_iter_hazards(met, support))
 
 
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
+#: Hazards whose gold another hazard consumes, so they must stay in memory until
+#: their dependents have run. Everything else can be written and released as
+#: soon as it is finished.
+PARENT_GOLDS: tuple[str, ...] = ("wind", "ice")
+
+
+def _decorate_and_write(
+    golds: dict[str, pd.DataFrame],
+    out_dir: Path,
+    *,
+    add_cumulative: bool,
+    keep: tuple[str, ...] = (),
+) -> list[str]:
+    """Decorate, write and RELEASE each gold in turn. Returns what was written.
+
+    Destructive by design: it pops each frame out of ``golds`` so the caller's
+    reference dies with the loop iteration.
+
+    This replaces a compute-all / decorate-all-into-a-second-dict / write-all
+    sequence that could not survive a state-year. Measured on Rhode Island at
+    res 8 over 365 days - 3.28 M rows per hazard, sixteen hazards - the old
+    path reached **25 GB RSS with 1 GB of system memory left** and had to be
+    killed during the cumulative decoration. It had written NOTHING at that
+    point, because writing came last, so a run that died at 90 % produced zero
+    output. Now each gold lands on disk as soon as it is ready, and the second
+    dict is gone.
+
+    ``keep`` names golds a later hazard still needs; those are written but not
+    released.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for hazard in list(golds):
+        gold = golds[hazard] if hazard in keep else golds.pop(hazard)
+        _decorate_and_write_one(
+            hazard, gold, out_dir, add_cumulative=add_cumulative,
+        )
+        written.append(hazard)
+        del gold
+    return written
+
+
+def _decorate_and_write_one(
+    hazard: str,
+    gold: pd.DataFrame,
+    out_dir: Path,
+    *,
+    add_cumulative: bool,
+) -> pd.DataFrame:
+    """Decorate one gold and write it. Returns the decorated frame.
+
+    The shared step between the streaming path in :func:`run_one_state` and the
+    dict path in :func:`_decorate_and_write`, so the cumulative layer and the
+    parquet naming cannot drift between them.
+    """
+    import hazard_platform.cumulative as cum
+
+    # Idempotent, and done here rather than only in the dict wrapper: the
+    # streaming caller has no other place to create it, and a helper that
+    # cannot write where it is told is a trap for the next caller.
+    out_dir.mkdir(parents=True, exist_ok=True)
+    hazard_col = dict(HAZARD_PIPELINES).get(hazard)
+    if add_cumulative and hazard_col and hazard_col in gold.columns:
+        logger.info("cumulative: %s on %s", hazard, hazard_col)
+        gold = cum.apply(gold, hazard_col=hazard_col, hazard_key=hazard)
+    path = out_dir / f"{hazard}.parquet"
+    gold.to_parquet(path, index=False)
+    logger.info(
+        "wrote %s (%d rows, %d cols)", path, len(gold), len(gold.columns),
+    )
+    return gold
+
+
 def _decorate_with_cumulative(golds: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """Append the unified cumulative-hazard layer to every gold table."""
+    """Append the unified cumulative-hazard layer to every gold table.
+
+    Retained for callers that genuinely want every decorated frame in memory
+    at once. A state-scale run should use :func:`_decorate_and_write`, which
+    streams instead - see the memory note there.
+    """
     import hazard_platform.cumulative as cum
     out: dict[str, pd.DataFrame] = {}
     col_map = dict(HAZARD_PIPELINES)
@@ -787,14 +886,20 @@ def run_one_state(
     support = _mock_support_frames(domain, hex_grid)
     conductor = _conductor_layer(state, h3_resolution, cache)
     support = _apply_conductor_attributes(support, conductor)
-    golds = _run_hazards(joined, support)
-    if add_cumulative:
-        golds = _decorate_with_cumulative(golds)
-
     state_out = output_dir / state.code
-    _write_parquets(golds, state_out)
+    # Stream: compute, decorate, write and RELEASE one hazard at a time, so
+    # peak memory stops growing with the hazard count. Rendering is the one
+    # step that genuinely needs every frame at once, so it - and only it -
+    # accumulates them; that is why --no-viz is what makes a state-year fit.
+    rendered: dict[str, pd.DataFrame] = {}
+    for hazard, gold in _iter_hazards(joined, support):
+        decorated = _decorate_and_write_one(
+            hazard, gold, state_out, add_cumulative=add_cumulative,
+        )
+        if render_viz:
+            rendered[hazard] = decorated
     if render_viz:
-        _maybe_render_viz(golds, state_out)
+        _maybe_render_viz(rendered, state_out)
 
 
 def main(argv: list[str] | None = None) -> int:
