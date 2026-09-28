@@ -56,3 +56,8 @@ examples/demo_outputs/conductor_cells_ri.parquet
 # smaller HIFLD transmission extract IS committed, because it is 400 KB and
 # makes the real-conductor tests runnable offline.
 examples/demo_outputs/cache/dep_elevation_*.tif
+
+# NLCD land cover / canopy / impervious rasters: 880 KB each and refetchable
+# in ~1 s from the MRLC WMS, so the real-land-cover tests skip rather than
+# version them. Same rule as the 3DEP rasters above.
+examples/demo_outputs/cache/nlcd_*.tif

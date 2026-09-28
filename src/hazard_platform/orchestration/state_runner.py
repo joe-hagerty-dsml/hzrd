@@ -68,6 +68,7 @@ from hazard_platform.orchestration.state_bbox import (
     recommend_h3_resolution,
 )
 from hazard_platform.sources import GridMETReader
+from hazard_platform.sources import landcover as _nlcd
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
 from hazard_platform.sources.elevation import (
@@ -75,6 +76,12 @@ from hazard_platform.sources.elevation import (
 )
 from hazard_platform.sources.elevation import (
     fetch_elevation_raster as _dep_fetch,
+)
+from hazard_platform.sources.landcover import (
+    cell_landcover as _nlcd_cell_landcover,
+)
+from hazard_platform.sources.landcover import (
+    fetch_nlcd_raster as _nlcd_fetch,
 )
 from hazard_platform.sources.soils import (
     cell_soils as _sda_cell_soils,
@@ -364,6 +371,111 @@ def _apply_terrain_attributes(
     return out
 
 
+def _landcover_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell land cover, canopy and impervious cover from NLCD, or empty.
+
+    Land cover reaches more hazards than any other static layer, because
+    ``nlcd_class`` sets aerodynamic roughness: wind loading reads z0 directly,
+    and wind fatigue reads it the opposite way round, so a wrong class moves
+    two hazards in opposite directions. Canopy feeds the drying half of
+    wet-dry cycling and the shielding term in salt spray, and open-water
+    fraction gates marine exposure.
+
+    The mock drew classes from a spatially-correlated random field with
+    state-level class weights, so the *proportions* were plausible but no
+    individual cell corresponded to what is on the ground.
+
+    Two things this layer adds that a single class cannot. Canopy and
+    impervious cover arrive as measured percentages rather than per-class
+    constants, and the class mix is reported as fractions: at res 9 the modal
+    class holds only 66 % of a cell on average, and **31 % of cells have no
+    majority class at all**, so a single label is a lossy summary that the
+    fractions let a consumer see through.
+
+    Never fatal, as with the terrain, soils and conductor layers.
+    """
+    root = cache.root / "landcover"
+    code = state.code.lower()
+    box = (state.min_lon, state.min_lat, state.max_lon, state.max_lat)
+    try:
+        window, palette = _nlcd_fetch(
+            *box, layer=_nlcd.LANDCOVER_LAYER,
+            cache_path=root / f"nlcd_landcover_{code}.tif",
+        )
+        canopy_win, _ = _nlcd_fetch(
+            *box, layer=_nlcd.CANOPY_LAYER,
+            cache_path=root / f"nlcd_canopy_{code}.tif",
+        )
+        imp_win, _ = _nlcd_fetch(
+            *box, layer=_nlcd.IMPERVIOUS_LAYER,
+            cache_path=root / f"nlcd_impervious_{code}.tif",
+        )
+        cells = _nlcd_cell_landcover(
+            window, palette, resolution=h3_resolution,
+            canopy=_nlcd.decode_percent(canopy_win),
+            impervious=_nlcd.decode_percent(
+                imp_win, nodata=_nlcd.IMPERVIOUS_NODATA,
+            ),
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "landcover layer unavailable (%s: %s); falling back to mock "
+            "land cover", type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no classified NLCD pixels found for %s", state.code)
+        return cells
+    logger.info(
+        "landcover: %d cells, modal-class share mean %.2f, canopy mean %.0f%%, "
+        "impervious mean %.0f%%",
+        len(cells), cells["nlcd_class_fraction"].mean(),
+        cells["canopy_cover_pct"].mean(), cells["impervious_pct"].mean(),
+    )
+    return cells
+
+
+def _apply_landcover_attributes(
+    sup: pd.DataFrame, landcover: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured land cover onto the shared support frame.
+
+    Applied before the per-hazard frames are derived, so wind and wind fatigue
+    both read the same measured roughness class rather than each deriving one
+    from the mock.
+
+    Cells with no classified pixel keep the mock class: they are open ocean
+    outside the NLCD extent, and a null class must not be read as water, which
+    is a real class with a real roughness.
+    """
+    if landcover.empty:
+        return sup
+    out = sup.copy()
+    measured = out["h3_index_res9"].map(
+        dict(zip(landcover["h3_index"], landcover["nlcd_class"])),
+    )
+    out["nlcd_class"] = measured.fillna(out["nlcd_class"]).astype(int)
+    # Measured percentages replace the per-class constants downstream.
+    for column in ("canopy_cover_pct", "impervious_pct", "nlcd_class_fraction"):
+        if column in landcover.columns:
+            out[f"nlcd_{column}"] = out["h3_index_res9"].map(
+                dict(zip(landcover["h3_index"], landcover[column])),
+            )
+    for group in _nlcd.CLASS_GROUPS:
+        name = f"{group}_fraction"
+        out[f"nlcd_{name}"] = out["h3_index_res9"].map(
+            dict(zip(landcover["h3_index"], landcover[name])),
+        )
+    logger.info(
+        "  landcover: %d of %d cells got a measured NLCD class",
+        int(out["h3_index_res9"].isin(set(landcover["h3_index"])).sum()),
+        len(out),
+    )
+    return out
+
+
 def _soils_layer(
     state: StateBBox, hex_grid: pd.DataFrame, cache: SourceCache,
 ) -> pd.DataFrame:
@@ -492,6 +604,7 @@ def _mock_support_frames(
     hex_grid: pd.DataFrame,
     measured_terrain: pd.DataFrame | None = None,
     measured_soils: pd.DataFrame | None = None,
+    measured_landcover: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Build per-hazard support frames using the existing mock generators.
 
@@ -530,6 +643,9 @@ def _mock_support_frames(
     )
     sup = _apply_soil_attributes(
         sup, pd.DataFrame() if measured_soils is None else measured_soils,
+    )
+    sup = _apply_landcover_attributes(
+        sup, pd.DataFrame() if measured_landcover is None else measured_landcover,
     )
 
     # Wind support
@@ -625,11 +741,17 @@ def _mock_support_frames(
     wet_dry_sup = sup.copy()
     wet_dry_sup["clay_fraction"] = (sup["clay_pct"] / 100.0).clip(0.0, 0.7)
     wet_dry_sup["awc_mm"] = flood_sup["awc_mm"]
-    # Canopy proxy from land cover until a real canopy layer is ingested;
-    # forested classes retain surface moisture and damp the drying half.
-    wet_dry_sup["canopy_fraction"] = (
-        wet_dry_sup["nlcd_class"].map(NLCD_CANOPY_FRACTION).fillna(0.2)
-    )
+    # Measured NLCD tree-canopy cover where the layer reached this cell,
+    # falling back to the per-class proxy where it did not. Forested classes
+    # retain surface moisture and damp the drying half of a cycle.
+    canopy_proxy = wet_dry_sup["nlcd_class"].map(NLCD_CANOPY_FRACTION).fillna(0.2)
+    if "nlcd_canopy_cover_pct" in wet_dry_sup.columns:
+        wet_dry_sup["canopy_fraction"] = (
+            (wet_dry_sup["nlcd_canopy_cover_pct"] / 100.0)
+            .clip(0.0, 1.0).fillna(canopy_proxy)
+        )
+    else:
+        wet_dry_sup["canopy_fraction"] = canopy_proxy
     wet_dry_sup["ra_mj_m2_day"] = 22.0
 
     # Salt spray support — the onshore gate needs a coastline BEARING, not
@@ -644,11 +766,18 @@ def _mock_support_frames(
     # everything rather than scaling it.
     salt_sup["coast_bearing_deg"] = _coast_bearing_proxy(sup)
     salt_sup["fetch_km"] = 50.0
-    salt_sup["open_water_fraction"] = (
-        _terrain_kernels.open_water_fraction_from_nlcd(
-            sup["nlcd_class"].to_numpy(),
-        )
+    # The modal class can only ever say water or not-water. The measured
+    # class mix gives the actual within-cell fraction, which is what the
+    # marine-exposure term wants.
+    water_proxy = _terrain_kernels.open_water_fraction_from_nlcd(
+        sup["nlcd_class"].to_numpy(),
     )
+    if "nlcd_water_fraction" in sup.columns:
+        salt_sup["open_water_fraction"] = (
+            sup["nlcd_water_fraction"].fillna(pd.Series(water_proxy, index=sup.index))
+        )
+    else:
+        salt_sup["open_water_fraction"] = water_proxy
     salt_sup["wind_exposure"] = wind["marine_exposure"]
     salt_sup["canopy_fraction"] = wet_dry_sup["canopy_fraction"]
 
@@ -1084,8 +1213,10 @@ def run_one_state(
 
     terrain = _terrain_layer(state, h3_resolution, cache)
     soils = _soils_layer(state, hex_grid, cache)
+    landcover = _landcover_layer(state, h3_resolution, cache)
     support = _mock_support_frames(
         domain, hex_grid, measured_terrain=terrain, measured_soils=soils,
+        measured_landcover=landcover,
     )
     conductor = _conductor_layer(state, h3_resolution, cache)
     support = _apply_conductor_attributes(support, conductor)
