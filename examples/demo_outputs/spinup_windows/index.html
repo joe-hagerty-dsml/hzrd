@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>hazard-platform — trailing-window spin-up</title>
+<style>
+body { font-family: -apple-system, system-ui, sans-serif; max-width: 860px;
+       margin: 3em auto; padding: 0 1em; color: #222; line-height: 1.5; }
+h1 { border-bottom: 2px solid #444; padding-bottom: .25em; }
+h2 { margin-top: 1.6em; color: #2b5797; }
+li { margin: .25em 0; }
+a { color: #2b5797; text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; margin: 1.2em 0; width: 100%; }
+th, td { border-bottom: 1px solid #ddd; padding: .45em .6em; text-align: left; }
+th { background: #f6f7f9; }
+.bad { color: #c0392b; font-weight: 600; }
+.good { color: #1a7f5a; font-weight: 600; }
+.note { color: #555; font-size: .92em; margin: .3em 0 .6em; }
+.foot { color: #666; font-size: .88em; margin-top: 2em; }
+code { background: #f2f3f5; padding: .1em .35em; border-radius: 3px; }
+</style></head><body>
+<h1>Trailing-window spin-up</h1>
+<p>A plain trailing-window kernel is NaN for its first <code>window - 1</code>
+samples. Every composite hazard index blends min-max-normalized terms, so an
+undefined term reads as <em>none</em> &mdash; and the index steps up on the day
+the window first fills. That step is an artifact of how much record precedes a
+day, not of that day&rsquo;s weather.</p>
+<p><a href="summary.html"><strong>&#9656; Summary &mdash; boundary jump, all
+hazards</strong></a></p>
+<table>
+<tr><th>Hazard</th><th>Boundary</th><th>Before</th><th>After</th><th>Improvement</th></tr>
+<tr><td>Flood Support</td><td>day 7</td><td class='bad'>0.0233</td><td class='good'>0.0072</td><td>3&times;</td></tr>
+<tr><td>Ice Accretion</td><td>day 7</td><td class='bad'>0.1057</td><td class='good'>0.0380</td><td>3&times;</td></tr>
+<tr><td>Wet Snow Accretion</td><td>day 7</td><td class='bad'>0.1376</td><td class='good'>0.0500</td><td>3&times;</td></tr>
+<tr><td>Dryness & Drought</td><td>day 30</td><td class='bad'>0.0952</td><td class='good'>0.0036</td><td>26&times;</td></tr>
+<tr><td>Soil Saturation</td><td>day 7</td><td class='bad'>0.0286</td><td class='good'>0.0118</td><td>2&times;</td></tr>
+<tr><td>Wind Loading</td><td>day 7</td><td class='bad'>0.0429</td><td class='good'>0.0154</td><td>3&times;</td></tr>
+<tr><td>Frost Heave</td><td>day 30</td><td class='bad'>0.0358</td><td class='good'>0.0001</td><td>373&times;</td></tr>
+<tr><td>Salt Spray</td><td>day 30</td><td class='bad'>0.2149</td><td class='good'>0.0030</td><td>72&times;</td></tr>
+<tr><td>Wind-Induced Fatigue</td><td>day 30</td><td class='bad'>0.1464</td><td class='good'>0.0060</td><td>24&times;</td></tr>
+<tr><td>Thermal Stress</td><td>day 30</td><td class='bad'>0.2726</td><td class='good'>0.0146</td><td>19&times;</td></tr>
+<tr><td>Atmospheric Corrosion</td><td>day 30</td><td class='bad'>0.1705</td><td class='good'>0.0083</td><td>21&times;</td></tr>
+<tr><td>Wet-Dry Cycling</td><td>day 90</td><td class='bad'>0.1434</td><td class='good'>0.0010</td><td>147&times;</td></tr>
+<tr><td>Thermal Sag</td><td>day 30</td><td class='bad'>0.0909</td><td class='good'>0.0006</td><td>161&times;</td></tr>
+<tr><td>Galloping Support</td><td>day 30</td><td class='bad'>0.0660</td><td class='good'>0.0058</td><td>11&times;</td></tr>
+</table>
+<p>What remains is a <strong>ramp, not a step</strong>: while a window fills, the
+trailing aggregate genuinely grows, so the index climbs and then flattens. The
+value is continuous; only the slope changes. A short window ramps steeply for
+that reason &mdash; a 7-day window covers a seventh of its range per day, so ice
+and snow legitimately move ~0.04/day early on while a 30-day window moves
+~0.008/day. The test that guards this compares each boundary against the days
+immediately before it rather than against an absolute bound, because only the
+ratio distinguishes a ramp (~1.0&times;) from a step (unbounded).</p>
+<h2>Flood Support</h2><p class='note'>Seven NaN columns, the most of any hazard, yet its index barely stepped - so it was never on the list until the columns themselves were audited. It is also the hazard that exposed the fixture bug below: with precipitation held at its MEDIAN of zero, a rain-fed model has nothing to accumulate and reads as perfectly flat.</p><ul><li><a href="flood_index.html">Index</a></li>
+<li><a href="flood_deltas.html">Deltas</a></li>
+<li><a href="flood_drivers.html">Drivers</a></li></ul><h2>Ice Accretion</h2><p class='note'>Short windows, so the blind spot was days rather than months - but the 7-day exposure feeds the index and the jump was 0.11. Its ramp is the steepest of any hazard: a 7-day window fills a seventh of its range per day.</p><ul><li><a href="ice_index.html">Index</a></li>
+<li><a href="ice_deltas.html">Deltas</a></li>
+<li><a href="ice_drivers.html">Drivers</a></li></ul><h2>Wet Snow Accretion</h2><p class='note'>Same shape as ice: 3/7/30-day exposures plus a 7-day exceedance count.</p><ul><li><a href="snow_index.html">Index</a></li>
+<li><a href="snow_deltas.html">Deltas</a></li>
+<li><a href="snow_drivers.html">Drivers</a></li></ul><h2>Dryness & Drought</h2><p class='note'>The worst blind spot in the platform: 30/90/180-day deficits, so the long drought signals were undefined for SIX MONTHS. It also needed the only scaled variant - SPEI z-scores the deficit, and a z-score of a ramp is a monthly sawtooth, not a bias.</p><ul><li><a href="drought_index.html">Index</a></li>
+<li><a href="drought_deltas.html">Deltas</a></li>
+<li><a href="drought_drivers.html">Drivers</a></li></ul><h2>Soil Saturation</h2><p class='note'>Needed the max and std partial variants. A sample standard deviation is undefined for one observation, so its first entry is 0.0 by convention - 'no spread observed yet'.</p><ul><li><a href="soil_index.html">Index</a></li>
+<li><a href="soil_deltas.html">Deltas</a></li>
+<li><a href="soil_drivers.html">Drivers</a></li></ul><h2>Wind Loading</h2><p class='note'>Directional persistence is a per-row Python loop kept bit-exact on purpose, so it was converted by widening its slice rather than by swapping a kernel.</p><ul><li><a href="wind_index.html">Index</a></li>
+<li><a href="wind_deltas.html">Deltas</a></li>
+<li><a href="wind_drivers.html">Drivers</a></li></ul><h2>Frost Heave</h2><p class='note'>Already had a hand-rolled partial accumulator for its freezing index - the first instance of this idea in the codebase, from the build where a 60-day window blinded the model for two months.</p><ul><li><a href="frost_heave_index.html">Index</a></li>
+<li><a href="frost_heave_deltas.html">Deltas</a></li>
+<li><a href="frost_heave_drivers.html">Drivers</a></li></ul><h2>Salt Spray</h2><p class='note'>Time of wetness gates the flashover term, so the NaN blanked it for a month.</p><ul><li><a href="salt_spray_index.html">Index</a></li>
+<li><a href="salt_spray_deltas.html">Deltas</a></li>
+<li><a href="salt_spray_drivers.html">Drivers</a></li></ul><h2>Wind-Induced Fatigue</h2><p class='note'>A 3-day standard deviation and a 30-day exceedance count.</p><ul><li><a href="wind_fatigue_index.html">Index</a></li>
+<li><a href="wind_fatigue_deltas.html">Deltas</a></li>
+<li><a href="wind_fatigue_drivers.html">Drivers</a></li></ul><h2>Thermal Stress</h2><p class='note'>Three of eight index terms came from 30-day windows, so the whole first month read as no accumulated exposure and no hot days.</p><ul><li><a href="thermal_index.html">Index</a></li>
+<li><a href="thermal_deltas.html">Deltas</a></li>
+<li><a href="thermal_drivers.html">Drivers</a></li></ul><h2>Atmospheric Corrosion</h2><p class='note'>The wet-dry cycle count and the 30-day exposure both feed the index. This step was the hardest to see: the shared chemistry fixture varies daily and swamped it.</p><ul><li><a href="corrosion_index.html">Index</a></li>
+<li><a href="corrosion_deltas.html">Deltas</a></li>
+<li><a href="corrosion_drivers.html">Drivers</a></li></ul><h2>Wet-Dry Cycling</h2><p class='note'>The amplitude window is 90 days, so the blind spot was three months - and amplitude is the term this model exists to score.</p><ul><li><a href="wet_dry_index.html">Index</a></li>
+<li><a href="wet_dry_deltas.html">Deltas</a></li>
+<li><a href="wet_dry_drivers.html">Drivers</a></li></ul><h2>Thermal Sag</h2><p class='note'>Fixed first. Nothing had ever asserted anything about this column, which is why the step went unnoticed.</p><ul><li><a href="thermal_sag_index.html">Index</a></li>
+<li><a href="thermal_sag_deltas.html">Deltas</a></li>
+<li><a href="thermal_sag_drivers.html">Drivers</a></li></ul><h2>Galloping Support</h2><p class='note'>Caught during the build, before the hazard was ever committed.</p><ul><li><a href="galloping_index.html">Index</a></li>
+<li><a href="galloping_deltas.html">Deltas</a></li>
+<li><a href="galloping_drivers.html">Drivers</a></li></ul>
+<p class="foot">Generated by <code>examples/render_spinup_windows.py</code>.
+Forcing is held constant &mdash; met, chemistry and ice gold alike &mdash; so any
+movement is structural. &ldquo;Before&rdquo; curves come from swapping the
+<code>*_partial</code> kernels back for their plain counterparts in-process, so
+this is reproducible without reference to a git revision. Eight hazards still
+<code>snow_shedding</code> and <code>line_slap</code> are converted too but are
+not shown here: their precursor builders synthesize their own forcing instead
+of taking a met frame, so constant forcing cannot reach them, and their indices
+move ~0.1/day on that forcing &mdash; larger than any spin-up step. Their
+conversion is pinned at kernel level instead.</p>
+</body></html>
