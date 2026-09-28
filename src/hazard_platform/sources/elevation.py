@@ -48,13 +48,24 @@ import math
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 
 import h3
 import numpy as np
 import pandas as pd
 from PIL import Image
+
+from .raster import RasterWindow
+
+#: Re-exported: the raster geometry is shared with :mod:`hazard_platform.sources.landcover`,
+#: so a fix to it cannot apply to one reader and not the other.
+__all__ = [
+    "RasterWindow",
+    "cell_terrain",
+    "fetch_elevation_raster",
+    "land_mask",
+    "slope_degrees",
+]
 
 #: USGS 3DEP seamless elevation ImageServer.
 DEP_EXPORT_URL = (
@@ -89,43 +100,6 @@ MASK_EXACT_ZERO_AS_WATER = True
 #: The ImageServer caps a request at 8000 x 8000 pixels.
 MAX_IMAGE_PX = 8000
 
-_KM_PER_DEG_LAT = 110.57
-_M_PER_DEG_LON_EQ = 111320.0
-
-
-@dataclass(frozen=True)
-class RasterWindow:
-    """A float32 elevation raster and the geographic box it covers."""
-
-    values: np.ndarray
-    min_lon: float
-    min_lat: float
-    max_lon: float
-    max_lat: float
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        """``(rows, cols)``."""
-        return self.values.shape
-
-    def pixel_size_m(self) -> tuple[float, float]:
-        """Metres per pixel as ``(dx, dy)`` at the window's mid-latitude."""
-        rows, cols = self.values.shape
-        mid = math.radians((self.max_lat + self.min_lat) / 2.0)
-        dx = (self.max_lon - self.min_lon) / cols * _M_PER_DEG_LON_EQ * math.cos(mid)
-        dy = (self.max_lat - self.min_lat) / rows * _KM_PER_DEG_LAT * 1000.0
-        return dx, dy
-
-    def pixel_centres(self) -> tuple[np.ndarray, np.ndarray]:
-        """Latitudes (north to south) and longitudes (west to east) of centres."""
-        rows, cols = self.values.shape
-        lat = self.max_lat - (np.arange(rows) + 0.5) * (
-            self.max_lat - self.min_lat
-        ) / rows
-        lon = self.min_lon + (np.arange(cols) + 0.5) * (
-            self.max_lon - self.min_lon
-        ) / cols
-        return lat, lon
 
 
 def fetch_elevation_raster(
