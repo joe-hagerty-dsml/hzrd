@@ -12,11 +12,17 @@ new cumulative-hazard layer applied to every hazard:
     Key Drivers dashboard; this dashboard is the **temporal-accumulation**
     view.
 
-Met forcing is synthesized to gridMET shape because the sandbox can't reach
-THREDDS; the docker container's ``state_runner --days 365`` produces the
-identical artefact from real gridMET 4 km daily forcing. Gold parquets are
-saved under ``examples/demo_outputs/ri_year_cumulative_dashboard/gold/``
-for fast re-render.
+Met forcing is synthesized to gridMET shape for a deterministic year-long run.
+The note here used to say the sandbox could not reach THREDDS; that was three
+reader defects rather than a network limit, and ``GridMETReader`` now reaches the
+live server, so ``state_runner --days 365`` produces the same artefact from real
+gridMET 4 km forcing.
+
+Terrain, soils, land cover and conductor ARE measured here - 3DEP elevation and
+slope, SSURGO texture and hydrologic soil group, NLCD class/canopy/impervious,
+HIFLD line bearing - wherever a reader reaches a cell; see
+``examples/real_support.py``. Gold parquets are saved under
+``examples/demo_outputs/ri_year_cumulative_dashboard/gold/`` for fast re-render.
 """
 
 from __future__ import annotations
@@ -315,9 +321,14 @@ h1 {{ border-bottom: 2px solid #444; padding-bottom: .35em; }}
     <li><b>Damage models</b>: Miner's-rule fatigue for wind / ice / snow /
         line slap, ISO 9223-style mass loss for corrosion.</li>
   </ul>
-  <p>The docker container's <code>state_runner --days 365</code> produces
-  identical artefacts from real gridMET 4 km daily forcing; this page is
-  the locally-rendered preview.</p>
+  <p><b>Met</b> is synthesized to gridMET shape so a year-long run is
+  deterministic; <code>state_runner --days 365</code> produces the same
+  artefacts from real gridMET 4 km forcing. <b>Terrain, soils, land cover and
+  conductor are measured</b>, not synthesized: 3DEP elevation and slope, SSURGO
+  texture and hydrologic soil group, NLCD class / canopy / impervious, and HIFLD
+  line bearing, wherever a reader reaches a cell. Set
+  <code>HZRD_DEMO_REAL_SUPPORT=0</code> to fall back to the swept synthetic
+  support.</p>
 </div>
 <section>
   <h2>Per-hazard pages</h2>
