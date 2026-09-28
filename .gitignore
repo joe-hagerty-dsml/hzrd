@@ -28,3 +28,20 @@ htmlcov/
 
 # Large regenerable gold-layer parquet outputs (exceed GitHub's 100MB file limit)
 examples/demo_outputs/**/gold/*.parquet
+
+# Full-state RI dashboards: regenerable, and far too heavy to version. These
+# five directories are ~750 MB per run, with individual pages reaching 37 MB
+# because the per-hazard views embed a year of res-8 cells. Regenerate with
+# the matching examples/render_ri_*.py script; note the dependency order,
+# which is not obvious from the scripts:
+#
+#   render_ri_year_cumulative_dashboard.py -> gold/*.parquet -> render_ri_unified_dashboard.py
+#   render_ri_full_dashboard.py            -> gold/*.parquet -> render_ri_clipped_dashboard.py
+#
+# The light, reviewable suites (all_hazards, spinup_windows, key_drivers_*)
+# stay tracked: ~8 MB total, and their diffs are worth seeing.
+examples/demo_outputs/ri_year_cumulative_dashboard/
+examples/demo_outputs/ri_full_dashboard/
+examples/demo_outputs/ri_unified_dashboard/
+examples/demo_outputs/ri_state_demo/
+examples/demo_outputs/ri_clipped_dashboard/
