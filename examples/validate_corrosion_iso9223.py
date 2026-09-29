@@ -5,27 +5,36 @@ first-year rate for carbon steel, in micrometres per year - so unlike the
 domain-relative index it is comparable against a measured mass loss, an ISO
 corrosivity category, or an asset-life calculation.
 
-It still cannot be validated against observations, and this script exists to
-demonstrate why with numbers rather than assert it.
+When this script was first written the two dominant drivers were CONSTANTS -
+chloride and sulfur deposition hard-coded at 2.55 and 0.42 mg/m2/day in every
+cell on every day - and the exposed rate could express **3.5 % of the real
+corrosivity span**, one ISO category, with no marine, industrial or urban
+gradient. Measured NADP deposition is now wired in, and this script re-measures
+that number.
 
-**The two dominant drivers are constants.** ISO 9223's dose-response is driven by
-sulfur dioxide deposition and chloride deposition, with humidity and temperature
-as modifiers. In this platform both deposition fields are hard-coded - 2.0 and
-1.0 mg/m2/day of chloride, 0.5 and 0.3 of sulfur, the same value in every cell on
-every day - which ``state_runner`` marks as "constant chemistry until the NADP
-reader lands". So the exposed rate varies only through humidity and temperature,
-and carries no marine gradient, no industrial gradient, and no urban gradient:
-precisely the things that determine atmospheric corrosivity.
-
-So this script reports two things:
+It reports three things:
 
 1. **Conformance.** Does the implementation reproduce the standard? Checked
    against ISO 9223's own described environments and category bounds. This is
    verification against a document, not validation against nature, and it is the
    strongest claim available for a standards-based model.
-2. **Reachable range.** How much of the real corrosivity span can the platform
-   currently express, given its chemistry is pinned? That number is the size of
-   the gap that ingesting measured deposition would close.
+2. **Reachable range, then and now.** How much of the corrosivity span the
+   platform can express with the old pinned chemistry against measured NADP
+   deposition sampled at every county centroid in the lower 48.
+3. **The gradient NADP actually supplies**, coastal against interior - the
+   spatial signal that was entirely absent before and that any future
+   validation against measured mass loss would have to work through.
+
+What this still does NOT do is validate against observed corrosion. Publicly
+available measured mass-loss data (ISO CORRAG, ICP Materials) is not
+machine-readable at scale, so the rate remains unvalidated against nature. What
+changed is that it is now worth validating: before, there was no spatial signal
+for an observation to disagree with.
+
+And NADP measures **wet deposition only**, while ISO 9223's inputs are wet plus
+dry. Sea salt and SO2 arrive largely dry, so these values understate total
+deposition most where corrosivity is highest - the categories below are a floor,
+not an estimate.
 
 Usage::
 
@@ -35,20 +44,27 @@ Usage::
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.corrosivity import kernels as C
+from hazard_platform.sources import nadp
 
 OUTPUT = Path(__file__).parent / "demo_outputs" / "corrosion_validation"
 
-#: The platform's hard-coded chemistry, from examples/generate_all_hazards.py
-#: and orchestration/state_runner.py. Weighted as the loading kernels weight
-#: them, so these are what actually reach the dose-response.
-PLATFORM_CHLORIDE_MG_M2_DAY = 0.35 * 2.0 + 0.30 * 1.0 + 0.10 * 3.0 + 0.25 * 5.0
-PLATFORM_SULFUR_MG_M2_DAY = 0.60 * 0.5 + 0.40 * 0.3
+#: The chemistry this platform had BEFORE NADP: constants, weighted as the
+#: loading kernels weight them, so these are what actually reached the
+#: dose-response. Kept as the comparison point.
+PINNED_CHLORIDE_MG_M2_DAY = 0.35 * 2.0 + 0.30 * 1.0 + 0.10 * 3.0 + 0.25 * 5.0
+PINNED_SULFUR_MG_M2_DAY = 0.60 * 0.5 + 0.40 * 0.3
+
+#: Annual NADP surface to sample. Matches state_runner.
+NADP_YEAR = 2019
+
+CACHE = Path(__file__).parent / "demo_outputs" / "cache" / "validation"
 
 #: ISO 9223's described environment types, with deposition ranges from the
 #: standard's own classification tables. The categories are what ISO assigns to
@@ -89,43 +105,119 @@ def conformance() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def reachable_range() -> dict[str, float]:
-    """How much of the corrosivity span survives the pinned chemistry."""
-    rh_lo, rh_hi = HUMIDITY_SPAN
-    t_lo, t_hi = TEMPERATURE_SPAN
-    cl_lo, cl_hi = CHLORIDE_SPAN
-    s_lo, s_hi = SULFUR_SPAN
+def _county_deposition() -> pd.DataFrame:
+    """Measured NADP deposition at every county centroid in the lower 48."""
+    gaz = pd.read_csv(CACHE / "gaz_counties_2023.csv", dtype={"fips": str})
+    chloride = nadp.fetch_deposition_grid(
+        nadp.CHLORIDE, NADP_YEAR, cache_dir=CACHE / "nadp",
+    )
+    sulfate = nadp.fetch_deposition_grid(
+        nadp.SULFATE, NADP_YEAR, cache_dir=CACHE / "nadp",
+    )
+    lats = gaz["lat"].to_numpy(dtype=float)
+    lons = gaz["lon"].to_numpy(dtype=float)
+    out = gaz[["fips", "state", "name", "lat", "lon"]].copy()
+    out["chloride_mg_m2_day"] = nadp.chloride_mg_m2_day(
+        chloride.sample_points(lats, lons),
+    )
+    out["so2_mg_m2_day"] = nadp.sulfur_dioxide_mg_m2_day(
+        sulfate.sample_points(lats, lons),
+    )
+    return out.dropna(subset=["chloride_mg_m2_day", "so2_mg_m2_day"])
 
-    # What the platform can express: chemistry pinned, met free.
-    grid = [
-        _rate(PLATFORM_SULFUR_MG_M2_DAY, PLATFORM_CHLORIDE_MG_M2_DAY, rh, t)
-        for rh in np.linspace(rh_lo, rh_hi, 25)
-        for t in np.linspace(t_lo, t_hi, 25)
-    ]
-    platform_lo, platform_hi = float(min(grid)), float(max(grid))
 
-    # What is physically reachable when chemistry varies too.
-    full = [
+def reachable_range(deposition: pd.DataFrame) -> dict[str, float]:
+    """Corrosivity span expressible with pinned chemistry against measured.
+
+    Humidity and temperature sweep their plausible ranges in both cases, so
+    the only difference is whether deposition varies. That isolates what
+    ingesting NADP actually bought.
+    """
+    rh_grid = np.linspace(*HUMIDITY_SPAN, 15)
+    t_grid = np.linspace(*TEMPERATURE_SPAN, 15)
+
+    def _span(
+        chloride_values: Sequence[float], sulfur_values: Sequence[float],
+    ) -> tuple[list[float], float, float]:
+        rates = [
+            _rate(s_d, cl, rh, t)
+            for cl, s_d in zip(chloride_values, sulfur_values, strict=True)
+            for rh in rh_grid
+            for t in t_grid
+        ]
+        return rates, float(min(rates)), float(max(rates))
+
+    pinned, pinned_lo, pinned_hi = _span(
+        [PINNED_CHLORIDE_MG_M2_DAY], [PINNED_SULFUR_MG_M2_DAY],
+    )
+    # Sub-sample counties so the grid stays tractable; the extremes are what
+    # matter and a few hundred counties already span them.
+    step = max(1, len(deposition) // 300)
+    sampled = deposition.iloc[::step]
+    measured, measured_lo, measured_hi = _span(
+        sampled["chloride_mg_m2_day"].tolist(),
+        sampled["so2_mg_m2_day"].tolist(),
+    )
+
+    # The physical span, if deposition covered ISO's full classification.
+    physical = [
         _rate(s_d, cl, rh, t)
-        for s_d in np.linspace(s_lo, s_hi, 12)
-        for cl in np.linspace(cl_lo, cl_hi, 12)
-        for rh in np.linspace(rh_lo, rh_hi, 6)
-        for t in np.linspace(t_lo, t_hi, 6)
+        for s_d in np.linspace(*SULFUR_SPAN, 10)
+        for cl in np.linspace(*CHLORIDE_SPAN, 10)
+        for rh in np.linspace(*HUMIDITY_SPAN, 5)
+        for t in np.linspace(*TEMPERATURE_SPAN, 5)
     ]
-    full_lo, full_hi = float(min(full)), float(max(full))
+    phys_lo, phys_hi = float(min(physical)), float(max(physical))
+    full = phys_hi - phys_lo
+
+    def _cats(rates: Sequence[float]) -> int:
+        return len({C.corrosivity_category(np.array([r]))[0] for r in rates})
 
     return {
-        "platform_min_um_yr": platform_lo,
-        "platform_max_um_yr": platform_hi,
-        "physical_min_um_yr": full_lo,
-        "physical_max_um_yr": full_hi,
-        "reachable_fraction_of_span": (platform_hi - platform_lo) / (full_hi - full_lo),
-        "platform_categories": len({
-            C.corrosivity_category(np.array([r]))[0] for r in grid
-        }),
-        "physical_categories": len({
-            C.corrosivity_category(np.array([r]))[0] for r in full
-        }),
+        "pinned_min_um_yr": pinned_lo, "pinned_max_um_yr": pinned_hi,
+        "pinned_fraction_of_span": (pinned_hi - pinned_lo) / full,
+        "pinned_categories": _cats(pinned),
+        "measured_min_um_yr": measured_lo, "measured_max_um_yr": measured_hi,
+        "measured_fraction_of_span": (measured_hi - measured_lo) / full,
+        "measured_categories": _cats(measured),
+        "physical_min_um_yr": phys_lo, "physical_max_um_yr": phys_hi,
+        "physical_categories": _cats(physical),
+        "counties_sampled": float(len(sampled)),
+        "counties_with_deposition": float(len(deposition)),
+    }
+
+
+def marine_gradient(deposition: pd.DataFrame) -> dict[str, float]:
+    """The spatial signal NADP supplies that the constants could not.
+
+    Coastal against interior chloride. This is the gradient that determines
+    atmospheric corrosivity in practice, and with pinned chemistry it was
+    exactly 1.0 by construction.
+    """
+    coastal = deposition[deposition["state"].isin(
+        ("FL", "LA", "TX", "NC", "SC", "GA", "MS", "AL", "VA", "MD", "DE",
+         "NJ", "NY", "CT", "RI", "MA", "NH", "ME", "CA", "OR", "WA"),
+    )]
+    interior = deposition[deposition["state"].isin(
+        ("KS", "NE", "SD", "ND", "IA", "MO", "OK", "CO", "WY", "MT", "UT",
+         "NV", "AZ", "NM", "ID", "MN", "WI", "IL", "IN", "OH", "KY", "TN",
+         "AR", "WV", "PA", "MI", "VT"),
+    )]
+    return {
+        "coastal_chloride_mean": float(coastal["chloride_mg_m2_day"].mean()),
+        "interior_chloride_mean": float(interior["chloride_mg_m2_day"].mean()),
+        "coastal_interior_ratio": float(
+            coastal["chloride_mg_m2_day"].mean()
+            / interior["chloride_mg_m2_day"].mean(),
+        ),
+        "chloride_p99_over_p01": float(
+            deposition["chloride_mg_m2_day"].quantile(0.99)
+            / max(deposition["chloride_mg_m2_day"].quantile(0.01), 1e-9),
+        ),
+        "so2_p99_over_p01": float(
+            deposition["so2_mg_m2_day"].quantile(0.99)
+            / max(deposition["so2_mg_m2_day"].quantile(0.01), 1e-9),
+        ),
     }
 
 
@@ -145,28 +237,43 @@ def main() -> int:
     agree = bool(table["agrees"].all())
     print(f"\n  all environments land in the category ISO describes: {agree}")
 
-    span = reachable_range()
-    print("\nReachable range given the platform's PINNED chemistry\n")
-    print(f"  chloride reaching the dose-response: "
-          f"{PLATFORM_CHLORIDE_MG_M2_DAY:.2f} mg/m2/day, constant everywhere")
-    print(f"  sulfur reaching the dose-response:   "
-          f"{PLATFORM_SULFUR_MG_M2_DAY:.2f} mg/m2/day, constant everywhere")
-    n_cat = span["platform_categories"]
-    plural = "y" if n_cat == 1 else "ies"
-    print(f"  platform can express: {span['platform_min_um_yr']:7.2f} - "
-          f"{span['platform_max_um_yr']:7.2f} um/yr "
-          f"({n_cat} ISO categor{plural})")
-    print(f"  physically reachable: {span['physical_min_um_yr']:7.2f} - "
-          f"{span['physical_max_um_yr']:7.2f} um/yr "
-          f"({span['physical_categories']} ISO categories)")
-    print(f"  => the platform can express "
-          f"{span['reachable_fraction_of_span']:.1%} of the corrosivity span")
-    print("\n  Outcome validation is therefore blocked, not merely unattempted:")
-    print("  the rate's two dominant drivers are constants, so there is no")
-    print("  spatial signal to test against measured mass loss. Ingesting real")
-    print("  deposition (NADP publishes measured wet deposition per site) is the")
-    print("  prerequisite, and is what would make this rate worth validating.")
+    deposition = _county_deposition()
+    span = reachable_range(deposition)
+    gradient = marine_gradient(deposition)
 
+    print("\nReachable corrosivity span: PINNED chemistry vs MEASURED NADP\n")
+    print(f"  counties with NADP coverage: "
+          f"{span['counties_with_deposition']:.0f} "
+          f"({span['counties_sampled']:.0f} sampled for the sweep)")
+    print(f"  pinned    {span['pinned_min_um_yr']:7.2f} - "
+          f"{span['pinned_max_um_yr']:7.2f} um/yr  "
+          f"{span['pinned_categories']:.0f} categor"
+          f"{'y' if span['pinned_categories'] == 1 else 'ies'}  "
+          f"= {span['pinned_fraction_of_span']:5.1%} of the span")
+    print(f"  measured  {span['measured_min_um_yr']:7.2f} - "
+          f"{span['measured_max_um_yr']:7.2f} um/yr  "
+          f"{span['measured_categories']:.0f} categories  "
+          f"= {span['measured_fraction_of_span']:5.1%} of the span")
+    print(f"  physical  {span['physical_min_um_yr']:7.2f} - "
+          f"{span['physical_max_um_yr']:7.2f} um/yr  "
+          f"{span['physical_categories']:.0f} categories")
+
+    print("\nThe spatial gradient NADP supplies (was 1.00 by construction)\n")
+    print(f"  coastal chloride mean  {gradient['coastal_chloride_mean']:7.3f} mg/m2/day")
+    print(f"  interior chloride mean {gradient['interior_chloride_mean']:7.3f} mg/m2/day")
+    print(f"  coastal / interior     {gradient['coastal_interior_ratio']:7.2f}x")
+    print(f"  chloride p99 / p01     {gradient['chloride_p99_over_p01']:7.1f}x")
+    print(f"  SO2      p99 / p01     {gradient['so2_p99_over_p01']:7.1f}x")
+
+    print("\n  Still NOT validated against observed corrosion: public measured")
+    print("  mass-loss data is not machine-readable at scale. What changed is")
+    print("  that there is now a spatial signal for an observation to disagree")
+    print("  with. And NADP is WET deposition only, so these categories are a")
+    print("  floor - sea salt and SO2 arrive largely dry.")
+
+    (OUTPUT / "reachable_range.json").write_text(json.dumps(span, indent=2))
+    (OUTPUT / "marine_gradient.json").write_text(json.dumps(gradient, indent=2))
+    deposition.to_csv(OUTPUT / "county_deposition.csv", index=False)
     table.to_csv(OUTPUT / "conformance.csv", index=False)
     (OUTPUT / "reachable_range.json").write_text(json.dumps(span, indent=2))
     print(f"\nwritten: {OUTPUT}")
