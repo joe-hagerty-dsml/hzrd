@@ -82,6 +82,7 @@ from numpy.typing import NDArray
 
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 from hazard_platform.foundation.terrain import kernels as _terrain_kernels
 
@@ -536,13 +537,13 @@ def thermal_sag_index(
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Numerically stable logistic function."""
-    arr = np.asarray(z, dtype=np.float64)
-    return np.where(
-        arr >= 0,
-        1.0 / (1.0 + np.exp(-np.clip(arr, -700, 700))),
-        np.exp(np.clip(arr, -700, 700)) / (1.0 + np.exp(np.clip(arr, -700, 700))),
-    )
+    """Logistic sigmoid, two-branch form clipped to +-700.
+
+    Wrapper around :func:`foundation.numerics.kernels.logistic_stable`. This
+    hazard shipped with the stable form, which is NOT bitwise equal to the
+    plain ``logistic`` ten other hazards use.
+    """
+    return _numerics_kernels.logistic_stable(z)
 
 
 def min_max_normalize(
@@ -550,36 +551,10 @@ def min_max_normalize(
 ) -> NDArray[np.float64]:
     """Min-max normalize, over the whole array or along one axis.
 
-    ``axis=None`` (the default) is the whole-array form the domain-wide
-    normalization before the hazard index needs. ``axis=-1`` normalizes
-    each series against its own range, which is what a
-    ``(n_cells, n_days)`` panel needs so that one cell's extremes cannot
-    move another cell's normalized values.
-
-    Both paths are bitwise identical per series: min and max are exact
-    selections, and the subtract/divide that follow are single IEEE
-    operations.
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`;
+    ``axis=-1`` is the per-series form a ``(n_cells, n_days)`` panel needs.
     """
-    if axis is None:
-        valid = x[~np.isnan(x)]
-        if len(valid) == 0:
-            return np.full_like(x, np.nan)
-        x_min, x_max = np.min(valid), np.max(valid)
-        denom = x_max - x_min
-        if denom < 1e-10:
-            return np.where(np.isnan(x), np.nan, 0.5)
-        return (x - x_min) / denom
-
-    arr = np.asarray(x, dtype=np.float64)
-    nan_mask = np.isnan(arr)
-    x_min = np.where(nan_mask, np.inf, arr).min(axis=axis, keepdims=True)
-    x_max = np.where(nan_mask, -np.inf, arr).max(axis=axis, keepdims=True)
-    denom = x_max - x_min
-    degenerate = denom < 1e-10
-    scaled = (arr - x_min) / np.where(degenerate, 1.0, denom)
-    out = np.where(degenerate, np.where(nan_mask, np.nan, 0.5), scaled)
-    all_nan = nan_mask.all(axis=axis, keepdims=True)
-    return np.where(all_nan, np.nan, out)
+    return _numerics_kernels.min_max_normalize(x, axis=axis)
 
 
 # ===========================================================================
