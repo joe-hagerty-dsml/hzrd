@@ -123,6 +123,17 @@ PREDICTORS = (
     "cwd_180d",
 )
 
+#: The five normalized terms the composite index is a weighted sum of. Carried
+#: into the sample so the shipped weights can be fitted against outcomes rather
+#: than only scored; see examples/fit_drought_weights.py.
+COMPONENTS = (
+    "component_cwd_medium_n",
+    "component_spei_long_n",
+    "component_dryness_persistence_n",
+    "component_chronic_n",
+    "component_shrink_swell_n",
+)
+
 #: Baselines. `neg_precip_90d` is the single-variable test: dryness alone.
 BASELINES = ("neg_antecedent_precipitation_90d", "month_climatology")
 
@@ -264,7 +275,10 @@ def to_usdm_weeks(gold: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
     """
     gold = gold.copy()
     gold["date"] = pd.to_datetime(gold["date"])
-    numeric = [c for c in (*PREDICTORS, "antecedent_precipitation_90d") if c in gold]
+    numeric = [
+        c for c in (*PREDICTORS, *COMPONENTS, "antecedent_precipitation_90d")
+        if c in gold
+    ]
     daily = gold.groupby("date")[numeric].mean().sort_index()
 
     rows = []
