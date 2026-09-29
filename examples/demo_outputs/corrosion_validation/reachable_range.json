@@ -1,0 +1,9 @@
+{
+  "platform_min_um_yr": 1.874871527631916,
+  "platform_max_um_yr": 10.932661564423727,
+  "physical_min_um_yr": 1.8128562515824655,
+  "physical_max_um_yr": 260.7397324736786,
+  "reachable_fraction_of_span": 0.034982038824824174,
+  "platform_categories": 1,
+  "physical_categories": 5
+}

@@ -1,0 +1,30 @@
+{
+  "states": [
+    "TX",
+    "OK",
+    "TN",
+    "AR",
+    "MO",
+    "KY",
+    "NC",
+    "SC",
+    "KS",
+    "IL"
+  ],
+  "counties": 120,
+  "start": "2010-01-01",
+  "end": "2020-12-31",
+  "score_from": "2012-01-01",
+  "cold_months": [
+    11,
+    12,
+    1,
+    2,
+    3
+  ],
+  "event_types": [
+    "Ice Storm"
+  ],
+  "zone_name_match_fraction": 0.8115279996958666,
+  "case_control_per_group": 60
+}

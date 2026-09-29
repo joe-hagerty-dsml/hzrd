@@ -75,3 +75,8 @@ examples/demo_outputs/cache/sources/
 # the row-level sample is not, being regenerable from the two.
 examples/demo_outputs/cache/validation/
 examples/demo_outputs/drought_validation/sample.parquet
+
+# Ice- and corrosion-validation row-level samples: regenerable from the
+# committed score tables plus the refetchable inputs, same rule as the drought
+# sample above. The Storm Events annual CSVs live under cache/validation/.
+examples/demo_outputs/ice_validation/sample.parquet

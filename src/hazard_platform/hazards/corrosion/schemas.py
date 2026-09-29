@@ -30,6 +30,10 @@ HAZARD_DAILY_CORROSION = register(
         # Core chemistry / wetness
         StructField("chloride_loading", DoubleType(), True),
         StructField("sulfur_loading", DoubleType(), True),
+        # ISO 9223:2012 first-year corrosion rate and corrosivity
+        # category - absolute micrometres per year, unlike the index.
+        StructField("corrosion_rate_um_yr", DoubleType(), True),
+        StructField("iso9223_category", StringType(), True),
         StructField("marine_chloride_loading", DoubleType(), True),
         StructField("time_of_wetness", DoubleType(), True),
         StructField("wet_dry_cycles", DoubleType(), True),
