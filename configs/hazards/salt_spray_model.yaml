@@ -1,0 +1,133 @@
+salt_spray_model:
+  model_version: "1.0.0"
+  config_version: "1.0"
+
+  # CALIBRATION STATUS — read before interpreting outputs as physical
+  # quantities.
+  #
+  #   - generation.whitecap_exponent (~3.41) is the ONE literature-anchored
+  #     number here (Monahan & O'Muircheartaigh). Trust its shape.
+  #   - deposition.max_*_flux_mg_m2_day are NOMINAL scales, so the emitted
+  #     chloride fluxes and ESDD are RELATIVE magnitudes, not measured
+  #     mg/m2/day or mg/cm2. Do not read esdd_mg_cm2 against IEC 60815
+  #     site-severity classes until those fluxes are calibrated against
+  #     deposition observations.
+  #   - coast_bearing_deg is expected from a real coastline geometry. Where
+  #     state_runner proxies it, that proxy is the dominant uncertainty —
+  #     the onshore gate is the model's most consequential term, so a wrong
+  #     bearing is worse than a wrong distance.
+  #   - transport.base_length_km is order-of-magnitude.
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 55.0
+    precip_max_mm: 500.0
+    wind_max_mps: 90.0
+    radiation_max_wm2: 1400.0
+
+  # Whitecap source function. The exponent is why a handful of windy days
+  # dominates a cell's annual salt budget: a 25 m/s gale generates ~3600x
+  # the aerosol of a 5 m/s breeze. NOTE the pipeline feeds this the
+  # SUSTAINED site wind, never the gust — the relation is calibrated on
+  # sustained 10 m wind and a gust inflates the source by the gust factor
+  # cubed.
+  generation:
+    whitecap_coefficient: 3.84e-6
+    whitecap_exponent: 3.41
+    whitecap_threshold_mps: 3.0
+    # Above 1 this narrows the onshore acceptance lobe, reflecting that
+    # aerosol transport concentrates downwind rather than spreading over a
+    # half-plane.
+    onshore_exponent: 2.0
+    fetch_reference_km: 50.0
+    default_fetch_km: 50.0
+    default_open_water_fraction: 0.6
+
+  # Inland transport. The decay length stretches with wind speed, so the
+  # inland reach of a salt event is a property of the storm rather than a
+  # fixed geometric constant — which is what a static exp(-lambda*d)
+  # exposure cannot express.
+  transport:
+    base_length_km: 2.0
+    wind_reference_mps: 10.0
+    shelter_weight: 0.5
+    coastal_lambda_per_km: 0.05
+    default_distance_to_coast_km: 5.0
+    default_coast_bearing_deg: 180.0
+    default_wind_exposure: 0.5
+
+  # Deposition and washoff. The washoff threshold is what makes the model
+  # non-monotonic in rainfall: rain below it wets the surface without
+  # running off, dissolving salt into a conductive film rather than
+  # removing it. The worst rainfall for surface contamination is the
+  # drizzle just under this threshold — neither zero nor a downpour.
+  deposition:
+    max_dry_flux_mg_m2_day: 40.0
+    max_wet_flux_mg_m2_day: 60.0
+    dry_wind_reference_mps: 10.0
+    scavenging_reference_mm: 3.0
+    washoff_threshold_mm: 1.0
+    washoff_reference_mm: 8.0
+    washoff_max_efficiency: 0.9
+    # Background loss to wind re-entrainment and settling. Small, but it
+    # MUST be non-zero: washoff alone is not a sufficient recovery term,
+    # because a dry cell never gets the rain that drives it and would
+    # ratchet to its cap permanently.
+    background_decay_fraction: 0.01
+    max_surface_load_mg_m2: 2000.0
+
+  # Units the downstream consumers expect. The chloride_* outputs match the
+  # chem_df schema hazards.corrosion consumes, so this table can replace
+  # the constant chemistry stub that currently feeds it.
+  chemistry:
+    chloride_to_nacl: 1.65
+    concentration_reference_mg_l: 20.0
+    esdd_reference_mg_cm2: 0.1
+    flashover_wetness_exponent: 1.5
+
+  # Surface wetness decides whether deposited salt actually conducts —
+  # dry salt is an insulator, and a clean wet surface conducts nothing.
+  surface:
+    rh_wet_threshold_pct: 80.0
+    precip_wet_threshold_mm: 0.2
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills.
+    time_of_wetness_window_days: 30
+    canopy_weight: 0.2
+    default_canopy_fraction: 0.2
+
+  event:
+    event_alignment_threshold: 0.5
+    event_window_days: 30
+    deposition_window_days: 30
+
+  favorability:
+    w_airborne: 0.3
+    w_load: 0.45
+    w_wetness: 0.25
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    c1_load: 0.28
+    c2_favorability: 0.18
+    c3_flashover: 0.22
+    c4_deposition: 0.14
+    c5_chronic: 0.10
+    c6_anomaly: 0.08
+    sigmoid_scale: 0.18
+    sigmoid_center: 0.38
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0
+
+  # Panel batching only — affects run time and peak memory, never results.
+  execution:
+    max_cells_per_panel: 1024

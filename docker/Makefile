@@ -9,7 +9,7 @@ IMAGE       ?= hzrd:latest
 CACHE_VOL   ?= hzrd-cache
 OUT_VOL     ?= hzrd-out
 STATE       ?= RI
-DAYS        ?= 30
+DAYS        ?= 365
 END_DATE    ?= 2020-12-31
 HOST_OUT    ?= $(PWD)/out
 

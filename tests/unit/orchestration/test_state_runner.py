@@ -73,6 +73,92 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(runner, "_build_canonical_grid", _capture_build)
     monkeypatch.setattr(runner, "GridMETReader", _StubReader)
 
+    # Stub the transmission fetch too. Without this the runner reaches out to
+    # HIFLD over the network, which makes the unit suite non-hermetic and, with
+    # no cache and no connectivity, stalls for the full fetch timeout before
+    # falling back. The synthetic line runs roughly north-south through the
+    # middle of Rhode Island, so the overlay has something real to match and
+    # the measured bearing is nowhere near the 90 degree default it replaces.
+    def _stub_transmission(_bbox, **_kwargs):
+        return {
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": {
+                    "ID": "TEST-1", "TYPE": "AC; OVERHEAD",
+                    "STATUS": "IN SERVICE", "OWNER": "TEST",
+                    "VOLTAGE": 115.0, "VOLT_CLASS": "100-161",
+                },
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-71.45, 41.40], [-71.45, 41.90]],
+                },
+            }],
+        }
+
+    monkeypatch.setattr(runner, "_tx_fetch", _stub_transmission)
+
+    # Stub the 3DEP elevation fetch for the same reason: left live, this test
+    # pulls a 4 MB raster over the network on every run. The synthetic surface
+    # tilts east so slope is non-zero and the overlay has something to measure.
+    def _stub_dem(min_lon, min_lat, max_lon, max_lat, **_kwargs):
+        from hazard_platform.sources.elevation import RasterWindow
+
+        rows = cols = 60
+        ramp = np.tile(np.linspace(0.0, 120.0, cols), (rows, 1))
+        return RasterWindow(ramp, min_lon, min_lat, max_lon, max_lat)
+
+    monkeypatch.setattr(runner, "_dep_fetch", _stub_dem)
+
+    # And the SSURGO lookup, for the third time in this test - every real-data
+    # source added has silently made it non-hermetic until stubbed. The synthetic
+    # soil is deliberately group D with low clay: that is the combination the
+    # clay-derived proxy gets wrong, so the overlay is doing visible work.
+    def _stub_soils(cells, **_kwargs):
+        return pd.DataFrame({
+            "h3_index": list(cells["h3_index"]),
+            "mukey": "999999",
+            "hydgrp": "D",
+            "drainagecl": "Poorly drained",
+            "clay_pct": 4.0,
+            "silt_pct": 30.0,
+            "sand_pct": 66.0,
+            "awc_mm": 300.0,
+            "hsg_runoff_index": 1.0,
+            "has_soil_data": True,
+        })
+
+    monkeypatch.setattr(runner, "_sda_cell_soils", _stub_soils)
+
+    # And the NLCD fetch - the fourth real-data source, and the fourth time
+    # this test would otherwise start pulling rasters over the network. The
+    # synthetic cover is half evergreen forest and half dense urban, which are
+    # the two extremes of roughness (z0 1.1 m against 1.2 m) and of canopy
+    # (90 % against 2 %), so the overlay has something visible to change.
+    def _stub_nlcd(min_lon, min_lat, max_lon, max_lat, *, layer, **_kwargs):
+        from hazard_platform.sources import landcover as nlcd_mod
+        from hazard_platform.sources.raster import RasterWindow
+
+        rows = cols = 60
+        palette = [255, 255, 255] + [0] * (256 * 3 - 3)
+        for idx, cls in enumerate(nlcd_mod.PALETTE_CLASS_ORDER, start=1):
+            rgb = nlcd_mod.NLCD_LEGEND_RGB[cls]
+            if rgb is not None:
+                palette[3 * idx: 3 * idx + 3] = list(rgb)
+        if layer == nlcd_mod.LANDCOVER_LAYER:
+            values = np.full((rows, cols), 0, dtype=np.uint8)
+            values[:, : cols // 2] = nlcd_mod.PALETTE_CLASS_ORDER.index(42) + 1
+            values[:, cols // 2:] = nlcd_mod.PALETTE_CLASS_ORDER.index(24) + 1
+        elif layer == nlcd_mod.CANOPY_LAYER:
+            values = np.full((rows, cols), 85, dtype=np.uint8)
+            values[:, cols // 2:] = 4
+        else:
+            values = np.full((rows, cols), 2, dtype=np.uint8)
+            values[:, cols // 2:] = 92
+        return RasterWindow(values, min_lon, min_lat, max_lon, max_lat), palette
+
+    monkeypatch.setattr(runner, "_nlcd_fetch", _stub_nlcd)
+
     cache = SourceCache(root=tmp_path / "cache")
     out = tmp_path / "out"
 
@@ -87,11 +173,14 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
         render_viz=False,
     )
 
-    # 7 hazard parquets land under out/RI/<hazard>.parquet
+    # 13 hazard parquets land under out/RI/<hazard>.parquet
     written = sorted(p.name for p in (out / "RI").glob("*.parquet"))
     assert written == [
-        "corrosion.parquet", "drought.parquet", "ice.parquet", "snow.parquet",
-        "soil.parquet", "thermal.parquet", "wind.parquet",
+        "corrosion.parquet", "drought.parquet", "flood.parquet",
+        "frost_heave.parquet", "galloping.parquet", "ice.parquet",
+        "salt_spray.parquet", "snow.parquet", "soil.parquet",
+        "thermal.parquet", "thermal_sag.parquet", "wet_dry.parquet",
+        "wind.parquet", "wind_fatigue.parquet",
     ]
     # Each parquet has a real number of rows + the canonical envelope.
     wind = pd.read_parquet(out / "RI" / "wind.parquet")
@@ -99,3 +188,145 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
     assert "hazard_index" in wind.columns
     assert "h3_index_res9" in wind.columns
     assert "date" in wind.columns
+
+
+@pytest.mark.unit
+def test_decorate_and_write_streams_and_releases(tmp_path: Path) -> None:
+    """Each gold must land on disk and be dropped from the caller's dict.
+
+    The regression guard for a state-year OOM: the previous path computed all
+    sixteen golds, decorated them into a SECOND dict, then wrote. At 3.28 M
+    rows per hazard that reached 25 GB RSS with 1 GB of system memory left, and
+    it had written nothing when it died, because writing came last.
+    """
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    golds = {
+        "wind": pd.DataFrame({
+            "h3_index_res9": ["a", "b"], "date": ["2024-01-01", "2024-01-02"],
+            "hazard_index": [0.2, 0.4],
+        }),
+        "ice": pd.DataFrame({
+            "h3_index_res9": ["a", "b"], "date": ["2024-01-01", "2024-01-02"],
+            "ice_hazard_index": [0.1, 0.3],
+        }),
+    }
+    written = _decorate_and_write(golds, tmp_path, add_cumulative=False)
+
+    assert sorted(written) == ["ice", "wind"]
+    assert (tmp_path / "wind.parquet").exists()
+    assert (tmp_path / "ice.parquet").exists()
+    # Released: the caller's dict is empty, so nothing is held after writing.
+    assert not golds
+
+
+@pytest.mark.unit
+def test_decorate_and_write_keeps_what_a_later_step_needs(tmp_path: Path) -> None:
+    """``keep`` is how rendering still gets every frame."""
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    golds = {
+        "wind": pd.DataFrame({"h3_index_res9": ["a"], "hazard_index": [0.2]}),
+        "ice": pd.DataFrame({"h3_index_res9": ["a"], "ice_hazard_index": [0.1]}),
+    }
+    _decorate_and_write(
+        golds, tmp_path, add_cumulative=False, keep=("wind",),
+    )
+    assert list(golds) == ["wind"]
+    assert (tmp_path / "ice.parquet").exists()
+
+
+@pytest.mark.unit
+def test_a_write_failure_still_leaves_the_earlier_hazards_on_disk(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """Incremental output is the point: one bad hazard must not cost the run."""
+    import pandas as pd
+
+    from hazard_platform.orchestration.state_runner import _decorate_and_write
+
+    good = pd.DataFrame({"h3_index_res9": ["a"], "hazard_index": [0.2]})
+
+    class _Exploding(pd.DataFrame):
+        @property
+        def _constructor(self):
+            return _Exploding
+
+        def to_parquet(self, *a, **k):
+            raise OSError("disk full")
+
+    golds = {"wind": good, "ice": _Exploding({"h3_index_res9": ["a"]})}
+    with pytest.raises(OSError, match="disk full"):
+        _decorate_and_write(golds, tmp_path, add_cumulative=False)
+    assert (tmp_path / "wind.parquet").exists()
+
+
+@pytest.mark.unit
+def test_iter_hazards_retains_only_the_parent_golds(monkeypatch) -> None:
+    """The property that makes a state-year fit: retention is O(1), not O(16).
+
+    Checked by reading the generator's own ``parents`` dict between yields,
+    rather than by measuring memory, which would be flaky. Holding all sixteen
+    golds peaked at 25 GB RSS on Rhode Island at res 8 over 365 days; keeping
+    only wind and ice is what bounds it.
+    """
+    import pandas as pd
+
+    from hazard_platform.orchestration import state_runner as sr
+
+    calls: list[str] = []
+
+    def _stub(name: str):
+        def _run(_met, _sup, parents):
+            calls.append(name)
+            # Each dependent must find its parents already present.
+            if name in ("salt_spray", "wind_fatigue", "thermal_sag"):
+                assert "wind" in parents, f"{name} ran before wind"
+            if name == "galloping":
+                assert {"wind", "ice"} <= set(parents), "galloping ran too early"
+            return pd.DataFrame({"h3_index_res9": ["a"], f"{name}_col": [1.0]})
+        return _run
+
+    names = [n for n, _ in sr._HAZARD_SEQUENCE]
+    monkeypatch.setattr(
+        sr, "_HAZARD_SEQUENCE", tuple((n, _stub(n)) for n in names),
+    )
+
+    gen = sr._iter_hazards(pd.DataFrame(), {})
+    retained: list[int] = []
+    for _name, gold in gen:
+        held = gen.gi_frame.f_locals["parents"]
+        retained.append(len(held))
+        assert set(held) <= set(sr.PARENT_GOLDS), (
+            f"retaining a non-parent gold: {sorted(set(held) - set(sr.PARENT_GOLDS))}"
+        )
+        del gold
+
+    assert calls == names, "hazards did not run in the declared order"
+    assert max(retained) <= len(sr.PARENT_GOLDS), retained
+
+
+@pytest.mark.unit
+def test_run_hazards_dict_form_still_returns_every_gold() -> None:
+    """The dict wrapper must stay equivalent, since callers and tests use it."""
+    import pandas as pd
+
+    from hazard_platform.orchestration import state_runner as sr
+
+    names = [n for n, _ in sr._HAZARD_SEQUENCE]
+    seq = tuple(
+        (n, (lambda nm: lambda _m, _s, _p: pd.DataFrame({nm: [1.0]}))(n))
+        for n in names
+    )
+    original = sr._HAZARD_SEQUENCE
+    sr._HAZARD_SEQUENCE = seq
+    try:
+        got = sr._run_hazards(pd.DataFrame(), {})
+    finally:
+        sr._HAZARD_SEQUENCE = original
+    assert sorted(got) == sorted(names)
+

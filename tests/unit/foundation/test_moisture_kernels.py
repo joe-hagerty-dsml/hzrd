@@ -132,3 +132,46 @@ class TestDryingRateProxy:
         )
         assert out[0] > out[1]
         assert np.all((out >= 0.0) & (out <= 1.0))
+
+
+@pytest.mark.unit
+class TestWetDryCycleCountPanels:
+    """Time differencing must run along the last axis, not the first.
+
+    ``flips[1:] = w[1:] != w[:-1]`` reads correctly for a single series
+    but silently compares cell *i* against cell *i-1* when handed a
+    ``(n_cells, n_steps)`` panel, which is exactly the shape the
+    panelized hazard pipelines pass.
+    """
+
+    def test_one_row_panel_matches_the_flat_series(self) -> None:
+        rng = np.random.default_rng(17)
+        w = (rng.random(60) < 0.5).astype(np.float64)
+        np.testing.assert_array_equal(
+            kernels.wet_dry_cycle_count(w[None, :], window=7)[0],
+            kernels.wet_dry_cycle_count(w, window=7),
+        )
+
+    def test_rows_are_independent(self) -> None:
+        rng = np.random.default_rng(18)
+        panel = (rng.random((4, 50)) < 0.5).astype(np.float64)
+        got = kernels.wet_dry_cycle_count(panel, window=7)
+        assert got.shape == panel.shape
+        for i in range(panel.shape[0]):
+            np.testing.assert_array_equal(
+                got[i], kernels.wet_dry_cycle_count(panel[i], window=7),
+            )
+
+    def test_a_constant_row_next_to_a_flipping_row_stays_zero(self) -> None:
+        """The first-axis bug would leak the flipping row into this one."""
+        panel = np.vstack([
+            np.zeros(20),
+            np.tile([0.0, 1.0], 10),
+        ])
+        got = kernels.wet_dry_cycle_count(panel, window=5)
+        assert np.nansum(got[0]) == 0.0
+        assert np.nansum(got[1]) > 0.0
+
+    def test_empty_panel_keeps_its_shape(self) -> None:
+        got = kernels.wet_dry_cycle_count(np.zeros((3, 0)), window=5)
+        assert got.shape == (3, 0)

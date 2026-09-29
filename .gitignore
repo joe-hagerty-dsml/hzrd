@@ -16,6 +16,7 @@ metastore_db/
 derby.log
 .databricks/
 output/
+out/
 *.delta/
 .coverage
 htmlcov/
@@ -24,3 +25,62 @@ htmlcov/
 .pytest_cache/
 *.log
 .DS_Store
+
+# Large regenerable gold-layer parquet outputs (exceed GitHub's 100MB file limit)
+examples/demo_outputs/**/gold/*.parquet
+
+# Full-state RI dashboards: regenerable, and far too heavy to version. These
+# five directories are ~750 MB per run, with individual pages reaching 37 MB
+# because the per-hazard views embed a year of res-8 cells. Regenerate with
+# the matching examples/render_ri_*.py script; note the dependency order,
+# which is not obvious from the scripts:
+#
+#   render_ri_year_cumulative_dashboard.py -> gold/*.parquet -> render_ri_unified_dashboard.py
+#   render_ri_full_dashboard.py            -> gold/*.parquet -> render_ri_clipped_dashboard.py
+#
+# The light, reviewable suites (all_hazards, spinup_windows, key_drivers_*)
+# stay tracked: ~8 MB total, and their diffs are worth seeing.
+examples/demo_outputs/ri_year_cumulative_dashboard/
+examples/demo_outputs/ri_full_dashboard/
+examples/demo_outputs/ri_unified_dashboard/
+examples/demo_outputs/ri_state_demo/
+examples/demo_outputs/ri_clipped_dashboard/
+
+# Derived conductor layer: regenerable from the committed HIFLD extract by
+# examples/validate_conductor_alignment.py, so the input is versioned and the
+# output is not.
+examples/demo_outputs/conductor_cells_ri.parquet
+
+# 3DEP elevation rasters: 4 MB each and refetchable in ~2 s from the public
+# ImageServer, so the tests that use one skip rather than version it. The much
+# smaller HIFLD transmission extract IS committed, because it is 400 KB and
+# makes the real-conductor tests runnable offline.
+examples/demo_outputs/cache/dep_elevation_*.tif
+
+# NLCD land cover / canopy / impervious rasters: 880 KB each and refetchable
+# in ~1 s from the MRLC WMS, so the real-land-cover tests skip rather than
+# version them. Same rule as the 3DEP rasters above.
+examples/demo_outputs/cache/nlcd_*.tif
+
+# Reader cache that examples/real_support.py fills, via SourceCache. Everything
+# under here is refetched on demand from 3DEP / MRLC / SDA / HIFLD, and the
+# extracts worth versioning are already committed one level up as
+# cache/hifld_transmission_ri.geojson and cache/ssurgo_*_ri_land.json. Without
+# this rule a dashboard run adds ~7 MB of duplicated rasters to the tree.
+examples/demo_outputs/cache/sources/
+
+# Drought-validation inputs: 81 MB of gridMET micro-bbox netCDF plus the USDM
+# and gazetteer responses, all refetchable by examples/validate_drought_usdm.py.
+# The RESULT (scores.csv, config.json) is versioned - it is the finding - and
+# the row-level sample is not, being regenerable from the two.
+examples/demo_outputs/cache/validation/
+examples/demo_outputs/drought_validation/sample.parquet
+
+# Ice- and corrosion-validation row-level samples: regenerable from the
+# committed score tables plus the refetchable inputs, same rule as the drought
+# sample above. The Storm Events annual CSVs live under cache/validation/.
+examples/demo_outputs/ice_validation/sample.parquet
+
+# NADP annual deposition grids: 2 MB each, refetchable from the NADP file
+# library, same rule as the other gridded inputs.
+examples/demo_outputs/cache/validation/nadp/

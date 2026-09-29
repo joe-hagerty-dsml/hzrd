@@ -7,10 +7,11 @@ import uuid
 
 import numpy as np
 import pandas as pd
-from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
-from hazard_platform.hazards.snow.config import SnowHazardModelConfig
+from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.snow import kernels
+from hazard_platform.hazards.snow.config import SnowHazardModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -52,25 +53,37 @@ class SnowHazardPipeline:
         """
         logger.info("Starting snow hazard pipeline (run_id=%s)", self.run_id)
         cfg = self.config
+        if len(met_df) == 0:
+            return pd.DataFrame()
         support_lookup = self._build_support_lookup(support_df)
-        cells = met_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
+        met = _panels.sort_for_panels(met_df)
+        blocks = _panels.build_cell_panels(
+            met,
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
 
-        all_results = []
-        for cell in cells:
-            cell_met = met_df[met_df["h3_index_res9"] == cell].copy()
-            cell_met = cell_met.sort_values("date").reset_index(drop=True)
-            if len(cell_met) == 0:
-                continue
-            support = support_lookup.get(cell)
-            if support is None:
-                continue
-            all_results.append(self._process_cell(cell, cell_met, support))
-
+        all_results = [
+            self._process_panel(block, met, support_lookup) for block in blocks
+        ]
         if not all_results:
             return pd.DataFrame()
 
-        result = pd.concat(all_results, ignore_index=True)
+        result = (
+            all_results[0]
+            if len(all_results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(all_results, ignore_index=True),
+            )
+        )
+        if len(all_results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
         result = self._apply_global_normalization(result)
         result = self._compute_hazard_index(result)
 
@@ -102,29 +115,62 @@ class SnowHazardPipeline:
             }
         return lookup
 
-    def _process_cell(self, cell: str, cell_met: pd.DataFrame, support: dict) -> pd.DataFrame:
+    def _process_panel(
+        self,
+        panel: _panels.CellPanel,
+        met: pd.DataFrame,
+        support_lookup: dict[str, dict],
+    ) -> pd.DataFrame:
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
+
+        Each kernel below is the call the per-cell version made, handed a
+        2-D panel instead of a 1-D series: elementwise kernels broadcast,
+        rolling kernels reduce along the time (last) axis, and the
+        climatology kernels have explicit ``*_panel`` counterparts.
+        ``min_max_normalize`` is given ``axis=-1`` so each cell is still
+        normalized against its own range rather than the panel's.
+        """
         cfg = self.config
-        n = len(cell_met)
-        dates = pd.to_datetime(cell_met["date"])
+        n_cells, n_days = panel.n_cells, panel.n_days
+        shape = (n_cells, n_days)
+
+        def _met(name: str, default: float) -> np.ndarray:
+            if name in met.columns:
+                return panel.gather(met[name].to_numpy(dtype=np.float64))
+            return np.full(shape, default, dtype=np.float64)
 
         # Extract arrays
-        t_min = cell_met.get("temperature_min_c", pd.Series(np.full(n, -2.0))).values.astype(np.float64)
-        t_max = cell_met.get("temperature_max_c", pd.Series(np.full(n, 5.0))).values.astype(np.float64)
-        precip = cell_met.get("precipitation_mm", pd.Series(np.zeros(n))).values.astype(np.float64)
-        rh = cell_met.get("relative_humidity_mean_pct", pd.Series(np.full(n, 75.0))).values.astype(np.float64)
-        wind = cell_met.get("wind_speed_mps", pd.Series(np.full(n, 5.0))).values.astype(np.float64)
+        t_min = _met("temperature_min_c", -2.0)
+        t_max = _met("temperature_max_c", 5.0)
+        precip = _met("precipitation_mm", 0.0)
+        rh = _met("relative_humidity_mean_pct", 75.0)
+        wind = _met("wind_speed_mps", 5.0)
 
         # Validation
-        t_min = kernels.validate_temperature(t_min, cfg.validation.temp_min_c, cfg.validation.temp_max_c)
-        t_max = kernels.validate_temperature(t_max, cfg.validation.temp_min_c, cfg.validation.temp_max_c)
+        t_min = kernels.validate_temperature(
+            t_min, cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        t_max = kernels.validate_temperature(
+            t_max, cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        # NaN comparisons are False, so NaN pairs are left alone exactly
+        # as the per-cell version left them.
         swap = t_min > t_max
         if np.any(swap):
-            t_min[swap], t_max[swap] = t_max[swap], t_min[swap].copy()
+            t_min, t_max = np.where(swap, t_max, t_min), np.where(swap, t_min, t_max)
         precip = kernels.validate_precipitation(precip, cfg.validation.precip_max_mm)
         wind = kernels.validate_wind(wind, cfg.validation.wind_max_mps)
         rh = np.clip(np.nan_to_num(rh, nan=50.0), 0.0, 100.0)
 
-        coverage = ~np.isnan(cell_met.get("temperature_min_c", pd.Series(dtype=float)).values)
+        # Coverage reflects the raw observation, before validation
+        # substitutes anything, so it is read straight off the frame.
+        if "temperature_min_c" not in met.columns:
+            raise ValueError(
+                "met_df must provide 'temperature_min_c' to derive coverage_flag",
+            )
+        coverage = ~np.isnan(
+            panel.gather(met["temperature_min_c"].to_numpy(dtype=np.float64)),
+        )
         t_mean = 0.5 * (t_min + t_max)
 
         # S3: Wet snow temperature band
@@ -133,7 +179,9 @@ class SnowHazardPipeline:
 
         # S4: Phase partition + liquid equivalent
         pc = cfg.phase
-        snow_frac = kernels.snow_phase_fraction(t_mean, pc.rain_threshold_c, pc.snow_threshold_c)
+        snow_frac = kernels.snow_phase_fraction(
+            t_mean, pc.rain_threshold_c, pc.snow_threshold_c,
+        )
         p_liq = kernels.liquid_equivalent(precip, snow_frac, pc.snow_water_ratio)
 
         # S5: Wet snow precipitation
@@ -156,63 +204,78 @@ class SnowHazardPipeline:
 
         # S9: Snow accretion baseline
         bc = cfg.baseline
-        p_ws_norm = kernels.min_max_normalize(p_ws)
+        p_ws_norm = kernels.min_max_normalize(p_ws, axis=-1)
         s_base = kernels.snow_baseline(
             p_ws_norm, eta_stick, w_ret, rho_f,
             bc.w_precip, bc.w_sticking, bc.w_retention, bc.w_density,
         )
 
         # S10: Temporal operators
-        cum_3 = kernels.rolling_sum(s_base, 3)
-        cum_7 = kernels.rolling_sum(s_base, 7)
-        cum_30 = kernels.rolling_sum(s_base, 30)
-        exc_7 = kernels.rolling_exceedance_count(s_base, 7, cfg.temporal.exceedance_threshold)
+        # Partial windows during spin-up: a plain trailing window is NaN
+        # for its first k-1 days, the composite index reads that as zero,
+        # and the index then STEPS on the day the window fills.
+        cum_3 = kernels.rolling_sum_partial(s_base, 3)
+        cum_7 = kernels.rolling_sum_partial(s_base, 7)
+        cum_30 = kernels.rolling_sum_partial(s_base, 30)
+        exc_7 = kernels.rolling_exceedance_count_partial(
+            s_base, 7, cfg.temporal.exceedance_threshold,
+        )
 
-        # S11: Climatology
-        months = dates.dt.month.values.astype(np.int32)
-        clim_mean = kernels.monthly_climatology(s_base, months)
-        clim_std = kernels.monthly_climatology_std(s_base, months)
-        clim_mean_ts = np.array([clim_mean.get(m, 0.0) for m in months])
-        s_anom = kernels.anomaly(s_base, months, clim_mean)
-        s_anom_norm = kernels.normalized_anomaly(s_anom, months, clim_std)
-        pct = kernels.empirical_percentile_rank(s_base)
+        # S11: Climatology. Every cell in a panel shares one date axis,
+        # so the month vector is shared too.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        clim_mean = kernels.monthly_climatology_panel(s_base, months)
+        clim_std = kernels.monthly_climatology_std_panel(s_base, months)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
+        s_anom = kernels.anomaly_panel(s_base, months, clim_mean)
+        s_anom_norm = kernels.normalized_anomaly_panel(s_anom, months, clim_std)
+        pct = kernels.empirical_percentile_rank_panel(s_base)
 
         # S12: Chronic functional
         d_snow = kernels.chronic_snow_functional(s_base, cfg.chronic.kappa)
 
+        flat = panel.flatten
+        support = [support_lookup[c] for c in panel.cells]
+
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
+
         return pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": dates.dt.strftime("%Y-%m-%d"),
-            "timestamp": dates,
-            "min_temperature": np.round(t_min, 2),
-            "max_temperature": np.round(t_max, 2),
-            "mean_temperature": np.round(t_mean, 2),
-            "precipitation": np.round(precip, 2),
-            "humidity": np.round(rh, 1),
-            "wind_speed": np.round(wind, 2),
-            "wet_snow_temp_band": np.round(wb, 4),
-            "snow_fraction": np.round(snow_frac, 4),
-            "liquid_equivalent_precipitation": np.round(p_liq, 3),
-            "wet_snow_precipitation": np.round(p_ws, 3),
-            "sticking_efficiency": np.round(eta_stick, 4),
-            "wetness_retention": np.round(w_ret, 4),
-            "snow_density_factor": np.round(rho_f, 4),
-            "snow_baseline": np.round(s_base, 6),
-            "cumulative_snow_exposure_3d": np.round(cum_3, 4),
-            "cumulative_snow_exposure_7d": np.round(cum_7, 4),
-            "cumulative_snow_exposure_30d": np.round(cum_30, 4),
-            "chronic_snow_functional": np.round(d_snow, 4),
-            "snow_exceedance_count_7d": np.round(exc_7, 0),
-            "snow_climatology_mean": np.round(clim_mean_ts, 6),
-            "snow_anomaly": np.round(s_anom, 6),
-            "snow_anomaly_normalized": np.round(s_anom_norm, 4),
-            "snow_percentile": np.round(pct, 2),
-            "coverage_flag": coverage,
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
+            "min_temperature": np.round(flat(t_min), 2),
+            "max_temperature": np.round(flat(t_max), 2),
+            "mean_temperature": np.round(flat(t_mean), 2),
+            "precipitation": np.round(flat(precip), 2),
+            "humidity": np.round(flat(rh), 1),
+            "wind_speed": np.round(flat(wind), 2),
+            "wet_snow_temp_band": np.round(flat(wb), 4),
+            "snow_fraction": np.round(flat(snow_frac), 4),
+            "liquid_equivalent_precipitation": np.round(flat(p_liq), 3),
+            "wet_snow_precipitation": np.round(flat(p_ws), 3),
+            "sticking_efficiency": np.round(flat(eta_stick), 4),
+            "wetness_retention": np.round(flat(w_ret), 4),
+            "snow_density_factor": np.round(flat(rho_f), 4),
+            "snow_baseline": np.round(flat(s_base), 6),
+            "cumulative_snow_exposure_3d": np.round(flat(cum_3), 4),
+            "cumulative_snow_exposure_7d": np.round(flat(cum_7), 4),
+            "cumulative_snow_exposure_30d": np.round(flat(cum_30), 4),
+            "chronic_snow_functional": np.round(flat(d_snow), 4),
+            "snow_exceedance_count_7d": np.round(flat(exc_7), 0),
+            "snow_climatology_mean": np.round(flat(clim_mean_ts), 6),
+            "snow_anomaly": np.round(flat(s_anom), 6),
+            "snow_anomaly_normalized": np.round(flat(s_anom_norm), 4),
+            "snow_percentile": np.round(flat(pct), 2),
+            "coverage_flag": flat(coverage).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:

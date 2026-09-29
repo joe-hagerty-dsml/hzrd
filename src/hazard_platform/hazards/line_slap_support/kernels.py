@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -32,8 +33,14 @@ from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """``σ(z) = 1 / (1 + exp(-z))`` with overflow guards."""
-    return 1.0 / (1.0 + np.exp(-np.clip(z, -500.0, 500.0)))
+    """Logistic sigmoid, clipped to +-500.
+
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
+    """
+    return _numerics_kernels.logistic(z)
 
 
 def line_slap_probability(
@@ -119,15 +126,30 @@ def rolling_exceedance_count(
 def cumulative_line_slap_opportunity(
     ls_int: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """``LS_cum,k(x,t) = Σ LS_int(x,t-i)``."""
-    return rolling_sum(ls_int, window)
+    """``LS_cum,k(x,t) = Σ LS_int(x,t-i)``.
+
+    Accumulated over PARTIAL windows during spin-up. The 7-day total feeds
+    the composite support index, and a plain trailing window is NaN for its
+    first ``window - 1`` samples - which the composite reads as zero
+    opportunity, stepping the index on the day the window fills.
+    """
+    return _temporal_rolling.rolling_sum_partial(
+        np.asarray(ls_int, dtype=np.float64), window=window,
+    )
 
 
 def persistence_favorable(
     ls_prob: NDArray[np.float64], window: int, threshold: float,
 ) -> NDArray[np.float64]:
-    """Persistence of line-slap-favorable conditions."""
-    return rolling_exceedance_count(ls_prob, window, threshold)
+    """Persistence of line-slap-favorable conditions.
+
+    Counted over PARTIAL windows during spin-up, as with
+    :func:`cumulative_line_slap_opportunity`.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        np.asarray(ls_prob, dtype=np.float64),
+        window=window, threshold=threshold,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -218,15 +240,11 @@ def chronic_line_slap_functional(
 
 
 def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Global min-max normalization. NaNs preserved; constant → 0.5."""
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, np.nan)
-    lo, hi = float(np.min(valid)), float(np.max(valid))
-    denom = hi - lo
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return (x - lo) / denom
+    """Domain-wide min-max normalization to [0, 1].
+
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
+    """
+    return _numerics_kernels.min_max_normalize(x)
 
 
 def line_slap_hazard_index(

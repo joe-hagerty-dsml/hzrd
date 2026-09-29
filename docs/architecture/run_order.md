@@ -35,12 +35,12 @@ reuse the same topology; mode is selected per run via config.
 
 6. Future hazards (post-refactor)
    ├── Flood Support              (Hydrology, Terrain, Phase, Forecast)
-   ├── Frost Heave                (Hydrology, Energy, Soil, Phase)
-   ├── Wet-Dry Cycling            (Moisture, Climatology)
-   ├── Salt Spray                 (Terrain, Wind, Moisture)
-   ├── Wind-Induced Fatigue       (Wind + Climatology)
-   ├── Thermal Sag                (Thermal + Wind + Forecast)
-   └── Galloping                  (Wind + Ice + Wet Snow)
+   ├── Frost Heave                (Hydrology, Energy, Soil, Phase, Terrain)
+   ├── Wet-Dry Cycling            (Moisture, Hydrology, Soil, Energy)
+   ├── Salt Spray                 (Terrain, Moisture; needs Wind gold)
+   ├── Wind-Induced Fatigue       (Terrain, Energy; needs Wind gold)
+   ├── Thermal Sag                (Energy, Terrain; needs Wind gold)
+   └── Galloping Support          (needs Wind gold AND Ice gold)
 
 7. Future asset-level physical models
    └── consume hazards + foundation outputs

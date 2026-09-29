@@ -66,7 +66,10 @@ from generate_all_hazards import (  # noqa: E402
     build_h3_grid,
     synthesize_met,
 )
-from render_key_drivers_dashboard import RUNNERS  # noqa: E402
+from render_key_drivers_dashboard import (  # noqa: E402
+    RUNNERS,
+    _resolve_manifest_aliases,
+)
 
 OUT = Path(__file__).parent / "demo_outputs" / "key_drivers_advanced"
 
@@ -218,6 +221,14 @@ Tall orange segment = strong coupling with other drivers.</p></section>
 Elasticity = (x/H)·∂H/∂x. The canonical formula at the top is the symbolic
 model; the bars below compare its symbolic derivatives with the numerical
 end-to-end derivatives from the live hazard pipeline.</p>
+<p class="note"><b>Reading a zero elasticity.</b> A parameter can reach the
+index only through a <i>domain-wide min-max normalization</i>, and min-max is
+invariant to an additive shift &mdash; so perturbing that whole column leaves
+every normalized value unchanged and the numerical elasticity is exactly 0.
+Corrosion&rsquo;s chloride and sulfur loadings are the clearest case. It does not
+mean the parameter is irrelevant: it moves the <i>relative ranking</i> between
+cells rather than the domain-mean H measured here, and its analytical
+derivative is still non-zero.</p>
 {body}
 </body></html>
 """)
@@ -301,8 +312,14 @@ def render_dashboard_index(out_dir: Path, per_hazard) -> Path:
 <p class="note">Each per-hazard page contains: canonical sympy formula with
 LaTeX-typeset partial derivatives, numerical-vs-analytical tornado, Sobol
 S₁/Sₜ bars, response curves + 2D surface, parametric UQ violin + variance
-donut, and the structural-uncertainty ensemble (for the hazards with a
-catalogued variant set: wind, drought, ice, corrosion).</p>
+donut, and the structural-uncertainty ensemble (for the eleven hazards with a
+catalogued variant set: wind, drought, ice, corrosion, flood, frost_heave,
+wet_dry, salt_spray, wind_fatigue, thermal_sag, galloping).</p>
+<p class="note"><b>Coverage: 14 of the 16 hazard models.</b> Snow Shedding and
+Line Slap are absent because their precursor builders synthesize their own
+forcing instead of consuming a met frame &mdash; a met perturbation cannot reach
+them &mdash; and one pipeline run takes minutes against the hundreds a sweep
+needs. They are also the only two hazards without an analytical model.</p>
 </body></html>
 """)
     return p
@@ -313,7 +330,7 @@ def main() -> int:
 
     print("Building tiny grid + 14-day winter met...")
     grid = build_h3_grid(25)
-    met = synthesize_met(grid, n_days=14)
+    met = _resolve_manifest_aliases(synthesize_met(grid, n_days=14))
     print(f"  -> {len(grid)} cells × 14 days = {len(met):,} met rows")
 
     per_hazard = {}

@@ -330,9 +330,400 @@ def _corrosion() -> AnalyticalModel:
     )
 
 
+# FLOOD: runoff response on total water input, routed by terrain.
+#
+#   W   = P * (1 + m*T_max/20)       (warmth adds snowmelt to the rain)
+#   C   = c0 + cs*(1 - AWC/250)      (less storage -> sheds a larger fraction)
+#   TWI = ln(FA / (tan(slope) + eps))  (foundation.terrain form, exactly)
+#   H_F = beta * W * C * (1 + g*TWI/12) / (1 + slope/15)
+#
+# Written over *perturbable pipeline inputs only*, per the platform
+# convention: melt and saturation are pipeline-derived, so they enter
+# through the inputs that drive them (T_max for melt, AWC for storage)
+# rather than as free symbols. TWI is the literal foundation.terrain
+# expression in flow accumulation and slope.
+def _flood() -> AnalyticalModel:
+    P = sp.Symbol("P", nonnegative=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    AWC = sp.Symbol("AWC", positive=True)
+    FA = sp.Symbol("FA", positive=True)
+    slope = sp.Symbol("s", nonnegative=True)
+
+    # Total water input: rain plus a temperature-driven melt contribution.
+    W = P * (1 + sp.Rational(1, 2) * Tmax / 20)
+    # Runoff coefficient: rises as available storage falls.
+    C = sp.Rational(1, 4) + sp.Rational(35, 100) * (1 - AWC / 250)
+    # Foundation TWI, verbatim.
+    TWI = sp.log(FA / (sp.tan(slope * sp.pi / 180) + sp.Rational(1, 100)))
+
+    beta = sp.Rational(1, 100)
+    gamma = sp.Rational(1, 2)
+    H = beta * W * C * (1 + gamma * TWI / 12) / (1 + slope / 15)
+    return AnalyticalModel(
+        hazard_key="flood",
+        formula=H,
+        symbols={
+            "precipitation_mm": P,
+            "temperature_max_c": Tmax,
+            "awc_mm": AWC,
+            "flow_accumulation": FA,
+            "slope_deg": slope,
+        },
+        description=(
+            "Runoff response on total water input, terrain-routed. "
+            "beta*W*C*(1+gamma*TWI/12)/(1+slope/15), where "
+            "W = P*(1+m*T_max/20) folds snowmelt into rain, "
+            "C = c0+cs*(1-AWC/250) is the storage-driven runoff coefficient, "
+            "and TWI = ln(FA/(tan(slope)+eps)) is the foundation.terrain form."
+        ),
+    )
+
+
+def _frost_heave() -> AnalyticalModel:
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    P = sp.Symbol("P", nonnegative=True)
+    silt = sp.Symbol("f_{silt}", nonnegative=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    # Frost susceptibility, verbatim from foundation.soil_state.
+    FS = sp.Rational(85, 100) * silt + sp.Rational(30, 100) * clay
+    # Water availability: saturating in precipitation against storage, so
+    # a wetter day helps with diminishing returns rather than linearly.
+    W = P / (P + AWC / 10)
+    # Freezing intensity in degree-days/day; positive means freezing.
+    D = -(Tmin + Tmax) / 2
+    # The segregation-potential rate window: lensing peaks at a MODERATE
+    # freezing intensity. This Gaussian is what makes dH/dT change sign -
+    # colder helps up to the optimum and hurts past it - which no other
+    # hazard in the roster does, and which the numeric pipeline reproduces.
+    # Deliberately not equal to the manifest baseline D: sitting exactly
+    # on the optimum would make dH/dT identically zero and the temperature
+    # elasticities degenerate. The baseline sits just past it, on the
+    # too-cold side.
+    d_opt = sp.Rational(3, 1)
+    sigma = sp.Rational(3, 1)
+    rate_term = sp.exp(-((D - d_opt) ** 2) / (2 * sigma ** 2))
+
+    beta = sp.Rational(1, 2)
+    H = beta * FS * W * rate_term
+    return AnalyticalModel(
+        hazard_key="frost_heave",
+        formula=H,
+        symbols={
+            "temperature_min_c": Tmin,
+            "temperature_max_c": Tmax,
+            "precipitation_mm": P,
+            "silt_fraction": silt,
+            "clay_fraction": clay,
+            "awc_mm": AWC,
+        },
+        description=(
+            "Ice-lens growth as susceptibility x water supply x a rate "
+            "window. beta*FS*W*exp(-(D-d_opt)^2/(2*sigma^2)), where "
+            "FS = 0.85*silt+0.30*clay is the foundation frost "
+            "susceptibility, W = P/(P+AWC/10) is saturating water "
+            "availability, and D = -(T_min+T_max)/2 is freezing "
+            "intensity. The Gaussian is the Konrad-Morgenstern "
+            "segregation potential: heave peaks at a moderate freezing "
+            "rate, so dH/dT_min changes sign at D = d_opt."
+        ),
+    )
+
+
+def _wet_dry() -> AnalyticalModel:
+    P = sp.Symbol("P", nonnegative=True)
+    Tmin = sp.Symbol("T_{min}", real=True)
+    Tmax = sp.Symbol("T_{max}", real=True)
+    clay = sp.Symbol("f_{clay}", nonnegative=True)
+    AWC = sp.Symbol("AWC", positive=True)
+
+    # Shrink-swell susceptibility: the foundation.soil_state form, but with
+    # a SMOOTH POSITIVE PART. The manifest samples clay down to 0, which
+    # takes the raw (clay - threshold)/scale negative - and a negative base
+    # raised to the fractional exponent below is complex, which the
+    # ensemble would silently drop as non-finite (and which would give the
+    # linear variants negative hazard). This is the differentiable
+    # equivalent of the pipeline's clip to [0, 1].
+    excess = clay - sp.Rational(1, 5)
+    SS = (excess + sp.sqrt(excess ** 2 + sp.Rational(1, 1000))) / 2 / sp.Rational(3, 10)
+    # Evaporative demand, Hargreaves-shaped.
+    Tmean = (Tmin + Tmax) / 2
+    E = sp.sqrt(Tmax - Tmin) * (Tmean + sp.Rational(89, 5)) / 20
+    # Swing amplitude in [0, 1): the IMBALANCE between supply and demand,
+    # saturating against what the store can buffer. Squared rather than
+    # absolute so it stays differentiable and so either direction of
+    # imbalance drives a swing - a soil cycles hard whether the water or
+    # the demand dominates. AWC enters the reference, not the numerator: a
+    # deeper store absorbs the same imbalance into a smaller swing.
+    imbalance = (P - E) ** 2
+    buffer_ref = (sp.Rational(5, 1) + AWC / 50) ** 2
+    A = imbalance / (imbalance + buffer_ref)
+    # Amplitude-weighted damage. The exponent is the distinguishing
+    # feature: it makes H superlinear in the swing, so dH/dP and dH/dclay
+    # both grow with the swing rather than staying constant the way a
+    # cycle-count model's would.
+    m = sp.Rational(5, 2)
+    beta = sp.Rational(60, 1)
+    H = beta * (SS * A) ** m
+    return AnalyticalModel(
+        hazard_key="wet_dry",
+        formula=H,
+        symbols={
+            "precipitation_mm": P,
+            "temperature_min_c": Tmin,
+            "temperature_max_c": Tmax,
+            "clay_fraction": clay,
+            "awc_mm": AWC,
+        },
+        description=(
+            "Amplitude-weighted cyclic fatigue of soil moisture swings. "
+            "beta*(SS*A)^m, where SS = (clay-0.2)/0.3 is the foundation "
+            "shrink-swell susceptibility, A = (P-E)^2/(P+E+AWC/10)^2 is "
+            "the supply/demand imbalance the store must absorb, and "
+            "m = 2.5 makes damage superlinear in the swing. The exponent "
+            "is the point: at m = 1 this collapses to a weighted cycle "
+            "count, which ranks cells differently."
+        ),
+    )
+
+
+def _salt_spray() -> AnalyticalModel:
+    U = sp.Symbol("U", nonnegative=True)
+    theta = sp.Symbol(r"\theta_w", real=True)
+    d = sp.Symbol("d", nonnegative=True)
+    P = sp.Symbol("P", nonnegative=True)
+    bearing = sp.Symbol(r"\theta_c", real=True)
+
+    # Whitecap source, Monahan & O'Muircheartaigh. The exponent is the one
+    # literature-anchored number in the model and the reason dH/dU is so
+    # steep: a handful of windy days dominates the annual salt budget.
+    W = sp.Rational(384, 100000000) * sp.Max(U - 3, 0) ** sp.Rational(341, 100)
+    # Onshore gate: squared cosine of the angle between the wind bearing and
+    # the bearing to the coast. This is what makes salt delivery an
+    # INTERSECTION of strong wind and onshore flow rather than a property of
+    # location, so dH/dtheta_w is large near the lobe edge and zero once the
+    # wind has swung offshore.
+    A = sp.Max(sp.cos((theta - bearing) * sp.pi / 180), 0) ** 2
+    # Inland transport, with the decay length stretching with wind speed.
+    L = 2 * (1 + U / 10)
+    C = W * A * sp.exp(-d / L)
+    # Net surface retention: rain scavenges salt down but also washes it
+    # off, so the response is NON-MONOTONIC in P with a maximum at light
+    # rain. dH/dP therefore changes sign - no other hazard here does that
+    # for precipitation.
+    scavenge = 1 + P / (P + 3)
+    washoff = 1 - sp.Rational(9, 10) * sp.Max(P - 1, 0) / (sp.Max(P - 1, 0) + 8)
+    H = 40 * C * scavenge * washoff
+    return AnalyticalModel(
+        hazard_key="salt_spray",
+        formula=H,
+        symbols={
+            "wind_speed_mps": U,
+            "wind_direction_deg": theta,
+            "distance_to_coast_km": d,
+            "precipitation_mm": P,
+            "coast_bearing_deg": bearing,
+        },
+        description=(
+            "Marine aerosol generation, transport and retention. "
+            "40*W*A*exp(-d/L)*scavenge*washoff, where "
+            "W ~ max(U-3,0)^3.41 is the Monahan whitecap source, "
+            "A = max(cos(theta_w - theta_c),0)^2 is the onshore gate, "
+            "L = 2*(1+U/10) is the wind-stretched decay length, and the "
+            "scavenge/washoff pair makes H non-monotonic in P with a "
+            "maximum at light rain. Two sign changes no other hazard has: "
+            "dH/dP flips, and dH/dtheta_w vanishes once the wind is "
+            "offshore however hard it blows."
+        ),
+    )
+
+
+def _wind_fatigue() -> AnalyticalModel:
+    U = sp.Symbol("U", nonnegative=True)
+    d = sp.Symbol("d", positive=True)
+    z0 = sp.Symbol("z_0", positive=True)
+    zeta = sp.Symbol(r"\zeta", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+
+    # Turbulence intensity from roughness (neutral log law), and the
+    # suppression it causes. This is why dH/dz_0 is NEGATIVE - rough terrain
+    # protects, the opposite of the Wind Loading model's sign.
+    TI = 1 / sp.log(10 / z0)
+    S = 1 / (1 + (TI / sp.Rational(15, 100)) ** 3)
+    # Excitation window over speed, centred on the aeolian band. A Gaussian
+    # about 4 m/s stands in for the band, which is what makes dH/dU change
+    # sign: more wind helps up to the band and hurts past it.
+    W = sp.exp(-((U - 4) ** 2) / (2 * 3 ** 2))
+    # Strouhal shedding frequency, and the tension rise on cooling.
+    f = sp.Rational(185, 1000) * U / d
+    F_T = 1 + sp.Rational(1, 100) * (15 - T)
+    # Amplitude and clamp bending strain.
+    amplitude = sp.Rational(1, 2) * W * S * F_T * (1 - zeta)
+    eps = 500 * amplitude * d * f
+    # Cycles scale with frequency, and the S-N curve is steep. No endurance
+    # limit here: a Max() cut-off would make the derivative zero almost
+    # everywhere and the elasticities uninformative, so the analytical twin
+    # is the power law ALONE and the pipeline owns the limit.
+    # The leading constant only puts H on the same order as the other
+    # hazards' baselines so the Key Drivers magnitudes are comparable.
+    H = 4 * (eps / 200) ** 5 * (f / 20)
+    return AnalyticalModel(
+        hazard_key="wind_fatigue",
+        formula=H,
+        symbols={
+            "wind_speed_mps": U,
+            "conductor_diameter_m": d,
+            "z0_m": z0,
+            "damping_index": zeta,
+            "temperature_mean_c": T,
+        },
+        description=(
+            "Aeolian-vibration fatigue. (eps/200)^5 * (f/20) / 1000, where "
+            "eps = 500*A*d*f is the clamp bending strain, "
+            "A = 0.5*W*S*F_T*(1-zeta) the amplitude, "
+            "W = exp(-(U-4)^2/18) the aeolian excitation window, "
+            "S = 1/(1+(TI/0.15)^3) the turbulence suppression with "
+            "TI = 1/ln(10/z_0), and f = 0.185*U/d the Strouhal frequency. "
+            "Two signs that invert the Wind Loading model: dH/dU changes "
+            "sign at the top of the band, and dH/dz_0 is NEGATIVE - rough "
+            "terrain protects. The pipeline's endurance limit is "
+            "deliberately omitted here; a cut-off would zero the "
+            "derivatives almost everywhere."
+        ),
+    )
+
+
+def _thermal_sag() -> AnalyticalModel:
+    Ta = sp.Symbol("T_a", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Q = sp.Symbol("Q", nonnegative=True)
+    I = sp.Symbol("I", nonnegative=True)  # noqa: E741 - matches the physics
+    L = sp.Symbol("L", positive=True)
+    Hh = sp.Symbol("H_h", positive=True)
+
+    d = sp.Rational(28, 1000)
+    # Heat in: Joule plus absorbed sunlight, per unit length.
+    q_in = I ** 2 * sp.Rational(7, 100000) + sp.Rational(1, 2) * Q * d
+    # Cooling conductance per degree. The U^0.6 term is the whole point:
+    # it rises fastest near zero, so dH/dU is LARGE and NEGATIVE at low
+    # wind and nearly flat at high wind. Wind is protective here, which
+    # inverts the sign the Wind Loading model carries.
+    conductance = d * (
+        sp.Rational(36, 10) + sp.Rational(21, 10) * (U / d) ** sp.Rational(6, 10)
+    )
+    t_cond = Ta + q_in / conductance
+    # Thermal elongation and the parabolic catenary sag.
+    elong = sp.Rational(23, 1000000) * (t_cond - 20)
+    s0 = sp.Rational(25, 1000)
+    sag = L * sp.sqrt(sp.Rational(3, 8) * ((sp.Rational(8, 3)) * s0 ** 2 + elong))
+    # Clearance against a 7 m design minimum, through a logistic.
+    margin = Hh - sag - 7
+    H = 1 / (1 + sp.exp(margin / sp.Rational(1, 2)))
+    return AnalyticalModel(
+        hazard_key="thermal_sag",
+        formula=H,
+        symbols={
+            "temperature_max_c": Ta,
+            "wind_speed_mps": U,
+            "radiation_wm2": Q,
+            "current_a": I,
+            "span_m": L,
+            "attachment_height_m": Hh,
+        },
+        description=(
+            "Conductor heat balance -> thermal elongation -> catenary sag "
+            "-> clearance violation. sigmoid(-(H_h - S - 7)/0.5) with "
+            "S = L*sqrt(3/8*(8/3*s0^2 + alpha*(T_c-20))) and "
+            "T_c = T_a + (I^2*R + 0.5*Q*d)/(d*(3.6 + 2.1*(U/d)^0.6)). "
+            "Two things no air-temperature model has: dH/dU is NEGATIVE "
+            "(wind is protective, inverting the Wind Loading sign) and "
+            "steepest near calm because of the 0.6 exponent; and dH/dL is "
+            "large, so geometry not temperature decides violations."
+        ),
+    )
+
+
+def _galloping() -> AnalyticalModel:
+    T = sp.Symbol("T", real=True)
+    U = sp.Symbol("U", nonnegative=True)
+    Phi = sp.Symbol("phi", real=True)      # wind direction
+    Beta = sp.Symbol("beta", real=True)    # line bearing
+    W = sp.Symbol("W", nonnegative=True)   # ice load index
+    L = sp.Symbol("L", positive=True)
+    Sg = sp.Symbol("s", positive=True)     # sag fraction
+    P = sp.Symbol("P", positive=True)      # phase spacing
+    E = sp.Symbol("E", nonnegative=True)   # wind exposure
+
+    # Deposit SHAPE. Gaussian on temperature about the wet-growth optimum,
+    # times a wind bias (stronger wind drives a more eccentric windward
+    # crescent). dH/dT is therefore NON-MONOTONIC and changes sign at -1 C:
+    # no other cold-weather hazard in the platform does that.
+    ecc = sp.exp(-(T + 1) ** 2 / 18) * U / (U + 5)
+    # Den Hartog. The (W/1)*exp(-W/2) factor is the crux: it peaks at W = 2
+    # and decays, so the stability margin is most negative at MODERATE ice
+    # and positive at both trace and heavy loads. dH/dW changes sign - a
+    # heavier deposit can be safer, which is why ranking on the Ice hazard
+    # index gets the galloping order wrong.
+    margin = 1 - 6 * ecc * (W * sp.exp(-W / 2))
+    instab = 1 / (1 + sp.exp(margin / sp.Rational(2, 5)))
+    # Only the crosswind component changes the angle of attack.
+    cross = U * sp.Abs(sp.sin((Phi - Beta) * sp.pi / 180))
+    # Smooth analogue of the plateau excitation window in
+    # kernels.galloping_wind_window. The plateau's interior derivative is
+    # exactly zero, so the product of logistics is used here to keep the
+    # BAND EDGES - where the sensitivity actually lives - differentiable.
+    # Smooth band, times a ramp that vanishes at zero crosswind - without
+    # the ramp a logistic edge still returns ~0.22 with the wind blowing
+    # straight along the line, understating exactly the orientation effect
+    # this hazard is here to capture. Matches the shifted lower tail in
+    # kernels.galloping_wind_window.
+    window = (1 - sp.exp(-cross / 2)) * (
+        1 / (1 + sp.exp(-(cross - 5) / 4))
+    ) * (1 / (1 + sp.exp(-(20 - cross) / 4)))
+    # Smooth analogue of the clipped presence ratio min(W/0.5, 1).
+    presence = 1 - sp.exp(-2 * W)
+    onset = instab * window * presence * (1 - sp.Rational(2, 5) * (1 - E))
+    # Amplitude is a SPAN property (the cap in the kernel is dropped here to
+    # stay differentiable); contact is a SPACING property.
+    amp = sp.Rational(1, 10) * onset * L * sp.sqrt(Sg)
+    H = 1 / (1 + sp.exp(-(amp - P) / sp.Rational(4, 5)))
+    return AnalyticalModel(
+        hazard_key="galloping",
+        formula=H,
+        symbols={
+            "temperature_mean_c": T,
+            "wind_speed_mps": U,
+            "wind_direction_deg": Phi,
+            "line_bearing_deg": Beta,
+            "ice_load_index": W,
+            "span_m": L,
+            "sag_fraction": Sg,
+            "phase_spacing_m": P,
+            "wind_exposure": E,
+        },
+        description=(
+            "Ice deposit shape -> Den Hartog stability margin -> crosswind "
+            "excitation -> amplitude -> phase contact. "
+            "sigmoid((0.1*onset*L*sqrt(s) - P)/0.8) with "
+            "onset = sigmoid(-margin/0.4)*window(U*|sin(phi-beta)|)"
+            "*(1-exp(-2W))*(1-0.4*(1-E)) and "
+            "margin = 1 - 6*e(T,U)*W*exp(-W/2). "
+            "Two sign changes no other hazard has: dH/dW flips sign because "
+            "W*exp(-W/2) peaks at W=2, so a HEAVIER ice load can be safer; "
+            "and dH/dU flips because the crosswind window is a band, so a "
+            "gale is safer than a moderate breeze. dH/dbeta is nonzero at "
+            "fixed weather - orientation alone removes the hazard."
+        ),
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
+        _flood(), _frost_heave(), _wet_dry(), _salt_spray(),
+        _wind_fatigue(), _thermal_sag(), _galloping(),
     )
 }
 

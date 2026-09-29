@@ -50,6 +50,30 @@ class IcingEfficiencyConfig(BaseModel):
     wind_max_mps: float = Field(default=20.0, gt=0)
 
 
+class AccretionConfig(BaseModel):
+    """Absolute ice accretion (Jones model), in physical units.
+
+    Separate from the dimensionless ``BaselineConfig`` on purpose: the baseline
+    feeds the composite index, this feeds an ice load in kg/m that can be
+    compared against a design value or a measured accretion.
+    """
+
+    #: Hours the day's freezing precipitation is spread over. Daily forcing
+    #: cannot resolve this; see foundation.accretion. Longer durations accrete
+    #: MORE for a fixed depth (liquid water content is sublinear in rate), and
+    #: the whole 1-24 h range spans only about a factor of 1.5.
+    accretion_hours: float = Field(default=12.0, gt=0)
+    #: Fleet-typical ACSR conductor. An asset attribute standing in for a
+    #: registry that is not wired yet, so the LOAD is only as real as this is;
+    #: radial thickness does not depend on it.
+    conductor_diameter_mm: float = Field(default=28.0, gt=0)
+    #: Degree-day ablation. Thermal only - mechanical shedding is what the
+    #: Snow Shedding and Line Slap models handle - so this overestimates how
+    #: long a deposit persists.
+    melt_mm_per_degree_day: float = Field(default=1.5, ge=0)
+    melt_threshold_c: float = Field(default=0.0)
+
+
 class BaselineConfig(BaseModel):
     """Icing baseline favorability weights (Section 8)."""
 
@@ -94,6 +118,20 @@ class HazardIndexConfig(BaseModel):
     sigmoid_center: float = Field(default=0.5)
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
 class IceHazardModelConfig(BaseModel):
     """Complete ice accretion hazard model configuration."""
 
@@ -104,7 +142,9 @@ class IceHazardModelConfig(BaseModel):
     wetness: WetnessRetentionConfig = Field(default_factory=WetnessRetentionConfig)
     efficiency: IcingEfficiencyConfig = Field(default_factory=IcingEfficiencyConfig)
     baseline: BaselineConfig = Field(default_factory=BaselineConfig)
+    accretion: AccretionConfig = Field(default_factory=AccretionConfig)
     temporal: TemporalConfig = Field(default_factory=TemporalConfig)
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     chronic: ChronicConfig = Field(default_factory=ChronicConfig)
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

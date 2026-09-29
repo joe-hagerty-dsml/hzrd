@@ -37,10 +37,13 @@ flowchart TD
     LSLAP[Line Slap Support]
     DROUGHT[Dryness & Drought]
     SAT[Soil Saturation]
-    FLOOD[Flood Support*]
-    FROST[Frost Heave*]
-    WDC[Wet-Dry Cycling*]
-    SALT[Salt Spray*]
+    FLOOD[Flood Support]
+    FROST[Frost Heave]
+    WDC[Wet-Dry Cycling]
+    SALT[Salt Spray]
+    FATIGUE[Wind-Induced Fatigue]
+    TSAG[Thermal Sag]
+    GALLOP[Galloping Support]
 
     %% Dependencies
     T --> WIND
@@ -108,6 +111,22 @@ flowchart TD
     T --> SALT
     WIND --> SALT
     M --> SALT
+
+    T --> FATIGUE
+    E --> FATIGUE
+    WIND --> FATIGUE
+
+    E --> TSAG
+    T --> TSAG
+    WIND --> TSAG
+
+    %% Galloping is the only hazard with TWO upstream hazards: it is a
+    %% coincidence of ice on the conductor and wind in the excitation band.
+    E --> GALLOP
+    P --> GALLOP
+    T --> GALLOP
+    WIND --> GALLOP
+    ICE --> GALLOP
 ```
 
 `*` = future hazards.
@@ -125,10 +144,13 @@ flowchart TD
 | Line Slap Support  | Terrain, Forecast                                 | Shedding, Wet Snow, Ice, Wind |
 | Drought            | Hydrology, Energy, Soil, Climatology, Forecast    | —                        |
 | Soil Saturation    | Hydrology, Soil, Climatology, Forecast            | —                        |
-| Flood Support*     | Hydrology, Terrain, Phase, Forecast               | —                        |
-| Frost Heave*       | Hydrology, Energy, Soil, Phase                    | —                        |
-| Wet-Dry Cycling*   | Moisture, Climatology                             | —                        |
-| Salt Spray*        | Terrain, Moisture                                 | Wind                     |
+| Flood Support      | Hydrology, Terrain, Phase, Energy Balance          | —                        |
+| Frost Heave        | Hydrology, Energy, Soil, Phase, Terrain, Temporal | Freezing front, ice lensing, thaw weakening |
+| Wet-Dry Cycling    | Moisture, Hydrology, Soil, Energy, Temporal       | Amplitude-weighted cycle fatigue, desiccation cracking |
+| Salt Spray         | Terrain, Moisture, Energy, Temporal               | Wind (gold) -> feeds Corrosion chem |
+| Wind-Induced Fatigue | Terrain, Energy, Temporal, Climatology           | Wind (gold); aeolian band, rough terrain protects |
+| Thermal Sag        | Energy, Terrain, Temporal, Climatology            | Wind (gold); wind is protective, geometry decides |
+| Galloping Support  | Energy, Phase, Terrain, Temporal, Climatology      | Wind **and** Ice (golds); coincidence hazard, non-monotonic in ice load |
 
 ## Foundation inter-engine deps
 
