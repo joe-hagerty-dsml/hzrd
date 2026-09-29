@@ -34,6 +34,18 @@ from hazard_platform.hazards.drought.config import DroughtHazardModelConfig
 logger = logging.getLogger(__name__)
 
 
+#: Internal name -> persisted name for the five normalized terms the composite
+#: index is a weighted sum of. Kept in one place so the pipeline, the schema and
+#: the weight-fitting script cannot disagree about what the components are.
+_COMPONENT_COLUMNS: dict[str, str] = {
+    "_cwd_med_n": "component_cwd_medium_n",
+    "_spei_long_n": "component_spei_long_n",
+    "_dry_n": "component_dryness_persistence_n",
+    "_chronic_n": "component_chronic_n",
+    "_ss_n": "component_shrink_swell_n",
+}
+
+
 class DroughtHazardPipeline:
     """Orchestrates the Drought hazard model on per-cell daily data."""
 
@@ -467,7 +479,13 @@ class DroughtHazardPipeline:
         result["drought_hazard_index"] = np.round(
             np.clip(idx, clip.index_min, clip.index_max), 6,
         )
-        result = result.drop(
-            columns=["_cwd_med_n", "_spei_long_n", "_dry_n", "_chronic_n", "_ss_n"],
-        )
+        # Persist the five normalized components the composite is built from.
+        # They were dropped as internals, which made the shipped weights
+        # impossible to check against outcomes: without the inputs there is
+        # nothing to re-fit, and validation could only score the finished index.
+        # Exposing them is what let the weights be optimised - see
+        # examples/fit_drought_weights.py.
+        for internal, public in _COMPONENT_COLUMNS.items():
+            result[public] = np.round(result[internal], 6)
+        result = result.drop(columns=list(_COMPONENT_COLUMNS))
         return result

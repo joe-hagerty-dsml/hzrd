@@ -66,6 +66,15 @@ HAZARD_DAILY_DROUGHT = register(
         StructField("drought_anomaly", DoubleType(), True),
         StructField("drought_percentile", DoubleType(), True),
         StructField("drought_hazard_index", DoubleType(), True),
+        # The five normalized terms the index is a weighted sum of,
+        # persisted so the weights can be fitted against outcomes.
+        # DOMAIN-RELATIVE: pooled min-max across the panel, so these are
+        # comparable within a run and not between runs.
+        StructField("component_cwd_medium_n", DoubleType(), True),
+        StructField("component_spei_long_n", DoubleType(), True),
+        StructField("component_dryness_persistence_n", DoubleType(), True),
+        StructField("component_chronic_n", DoubleType(), True),
+        StructField("component_shrink_swell_n", DoubleType(), True),
         # Coverage / metadata
         StructField("coverage_flag", BooleanType(), True),
         StructField("source_forcing", StringType(), False),

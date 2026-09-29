@@ -1,0 +1,24 @@
+{
+  "ridge": 0.0005,
+  "out_of_fold_year": {
+    "shipped_auc_mean": 0.7813089927030652,
+    "fitted_auc_mean": 0.7759972072308535,
+    "fitted_auc_std": 0.08176046924138894,
+    "folds": 9,
+    "weight_spread_max": 0.0732152832232284
+  },
+  "out_of_fold_state": {
+    "shipped_auc_mean": 0.8356565162135459,
+    "fitted_auc_mean": 0.8282245822498296,
+    "fitted_auc_std": 0.09008791495363928,
+    "folds": 10,
+    "weight_spread_max": 0.08907994051346857
+  },
+  "fitted_weights": {
+    "w_cwd_medium": 0.1884,
+    "w_spei_long": 0.3857,
+    "w_dryness_persistence": 0.1492,
+    "w_chronic": 0.1268,
+    "w_shrink_swell": 0.1499
+  }
+}
