@@ -331,7 +331,25 @@ CASES = [
     HazardCase("ice", IceHazardPipeline, ("ice_hazard_index",)),
     HazardCase("snow", SnowHazardPipeline, ("snow_hazard_index",)),
     HazardCase(
-        "drought", DroughtHazardPipeline, ("drought_hazard_index",),
+        "drought", DroughtHazardPipeline,
+        # The component_* terms are the normalized inputs the composite is a
+        # weighted sum of, persisted so the weights can be fitted against
+        # observed outcomes. FOUR of the five are listed because they come from
+        # _apply_global_normalization, which pools min/max across the panel and
+        # so depends on the cell set exactly as the index does.
+        #
+        # component_spei_long_n is deliberately ABSENT: it comes from
+        # spei_to_unit_interval, a fixed transform of a climatology-referenced
+        # z-score, so it is run-invariant. Worth noticing that the fitted
+        # weights put the most weight on precisely that term - the one
+        # component whose value does not depend on what else was in the run.
+        (
+            "drought_hazard_index",
+            "component_cwd_medium_n",
+            "component_dryness_persistence_n",
+            "component_chronic_n",
+            "component_shrink_swell_n",
+        ),
         support=_drought_support,
     ),
     HazardCase("soil", SoilHazardPipeline, ("hazard_index",), support=_soil_support),
