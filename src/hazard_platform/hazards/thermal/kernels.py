@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
@@ -363,21 +364,22 @@ def chronic_baseline_functional(
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Logistic sigmoid."""
-    z_clipped = np.clip(z, -500, 500)
-    return 1.0 / (1.0 + np.exp(-z_clipped))
+    """Logistic sigmoid, clipped to +-500.
+
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
+    """
+    return _numerics_kernels.logistic(z)
 
 
 def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Min-max normalize to [0,1]."""
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, np.nan)
-    x_min, x_max = np.min(valid), np.max(valid)
-    denom = x_max - x_min
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return (x - x_min) / denom
+    """Domain-wide min-max normalization to [0, 1].
+
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
+    """
+    return _numerics_kernels.min_max_normalize(x)
 
 
 def thermal_hazard_index(

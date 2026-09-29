@@ -80,20 +80,58 @@ Order:
 
 ## Phase D — Cleanup + validation
 
-**D1.** Run the no-duplicated-function test suite
-(`tests/integration/test_no_duplicated_logic.py`) and remove any remaining
-stragglers.
+Phase D was left open while Phase E proceeded, even though Phase E's own
+precondition below says "only after Phase D passes". D1, D3 and D5 were closed
+retrospectively; what follows records what was actually found, because "gate
+passed" and "gate was never run" look identical in a checklist.
 
-**D2.** Verify on Rhode Island mock domain — full pipeline bronze → silver
-→ foundation → hazards.
+**D1 — DONE.** `tests/integration/test_no_duplicated_logic.py`. The duplication
+it found was not a handful of stragglers: **`sigmoid` was defined in all sixteen
+hazard kernel modules and `min_max_normalize` in sixteen as well**, and the
+copies had diverged — four distinct `sigmoid` bodies and five distinct
+`min_max_normalize` bodies. Two of the `sigmoid` variants are not bitwise equal
+(a two-branch stable form against the plain one), so hazards were computing
+their indices with materially different code while appearing to share a
+function name. Both forms now live in `foundation/numerics/kernels.py` as
+`logistic` and `logistic_stable`, each hazard delegates to the one it shipped
+with, and 192 bitwise comparisons confirm no output moved. 32 duplicated
+definitions removed.
 
-**D3.** Compile and smoke-test CONUS domain config
-(`configs/domain/conus.yaml`), even if full data isn't wired yet.
+The test keeps two separate guards, because one is not enough: a body-hash scan
+with a ≥3-statement threshold catches copied logic generally, but a re-inlined
+`sigmoid` is only two statements and slips under it — which is exactly how the
+sixteen copies looked. So the primitives additionally get a structural check
+that their body *is* a delegation. What remains duplicated is listed in the
+test's `ALLOWED` map with a reason each, and a stale-entry check stops that map
+becoming a permanent excuse.
 
-**D4.** Update top-level `README.md` with new architecture diagram + run
-order.
+**D2 — DONE.** The Rhode Island pipeline runs end to end and is exercised by the
+suite and by all nine dashboards.
 
-**D5.** Update `databricks.yml` to include foundation jobs.
+**D3 — DONE.** `configs/domain/conus.yaml` plus
+`tests/integration/test_conus_smoke.py`. Two things the config records rather
+than hides: it runs at **H3 res 5, not 9** (res 9 over CONUS is ~80 million
+cells before any met is joined), and `state_fips` is `"00"` — not a real FIPS
+code — because the field is single-valued and CONUS is not one state, so
+anything keying off it will fail visibly instead of silently running as
+whichever state looked plausible. The grid builds: 55,338 cells in 0.6 s.
+
+**D4 — DONE.** `README.md` carries the architecture and run order.
+
+**D5 — DONE.** `databricks.yml` now defines `foundation_static`,
+`foundation_climatology_rebuild` and `foundation_daily_core`, bundled and
+ordered as `docs/architecture/run_order.md` specifies, with the 3c→3h task DAG
+encoded in `depends_on` and validated by
+`tests/integration/test_databricks_bundle.py`.
+
+**Carried forward, not done.** The `jobs/run_foundation_*.py` scripts these jobs
+invoke are development harnesses: each synthesizes its silver-shaped inputs from
+the mock generators instead of reading the silver Unity Catalog tables, and
+writes parquet rather than Delta. Deploying the bundle therefore gives you
+scheduled jobs that compute on mock inputs. Replacing the input assembly with a
+Spark read and the write with `hazard_platform.catalog.publisher` is per-script
+and remains open, as does sub-hex (~70 m) targeting and the assimilation engine,
+which is still a skeleton.
 
 ## Phase E — Remaining hazards (after refactor complete)
 

@@ -45,6 +45,7 @@ from numpy.typing import NDArray
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.phase import kernels as _phase_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 from hazard_platform.foundation.terrain import kernels as _terrain_kernels
@@ -65,8 +66,14 @@ def validate_range(
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Logistic sigmoid with overflow guards."""
-    return 1.0 / (1.0 + np.exp(-np.clip(z, -500.0, 500.0)))
+    """Logistic sigmoid, clipped to +-500.
+
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
+    """
+    return _numerics_kernels.logistic(z)
 
 
 # ===========================================================================
@@ -821,16 +828,11 @@ def empirical_percentile_rank_panel(
 
 
 def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Global min-max. NaN preserved; constant -> 0.5."""
-    arr = np.asarray(x, dtype=np.float64)
-    valid = arr[~np.isnan(arr)]
-    if len(valid) == 0:
-        return np.full_like(arr, np.nan)
-    lo, hi = float(np.min(valid)), float(np.max(valid))
-    denom = hi - lo
-    if denom < 1e-10:
-        return np.where(np.isnan(arr), np.nan, 0.5)
-    return (arr - lo) / denom
+    """Domain-wide min-max normalization to [0, 1].
+
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
+    """
+    return _numerics_kernels.min_max_normalize(x)
 
 
 def flood_hazard_index(
