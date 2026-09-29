@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from pyspark.sql.types import (
-    BooleanType, DoubleType, StringType, StructField, StructType, TimestampType,
+    BooleanType,
+    DoubleType,
+    StringType,
+    StructField,
+    StructType,
+    TimestampType,
 )
+
 from hazard_platform.schemas._registry import register
 
 HAZARD_DAILY_ICE = register(
@@ -31,6 +37,12 @@ HAZARD_DAILY_ICE = register(
         StructField("wetness_retention", DoubleType(), True),
         StructField("icing_efficiency", DoubleType(), True),
         StructField("icing_baseline", DoubleType(), True),
+        # Absolute accretion (Jones model) - millimetres and kg/m, unlike the
+        # domain-relative index, so these are comparable across runs and
+        # against a design value.
+        StructField("radial_ice_mm", DoubleType(), True),
+        StructField("standing_radial_ice_mm", DoubleType(), True),
+        StructField("ice_load_kg_m", DoubleType(), True),
         # Temporal
         StructField("cumulative_icing_exposure_3d", DoubleType(), True),
         StructField("cumulative_icing_exposure_7d", DoubleType(), True),

@@ -71,8 +71,21 @@ def generate_mock_landcover(
     )
     cum_weights = np.cumsum(weights)
 
+    # The correlated field is approximately NORMAL (mean 0.44, sd 0.13, range
+    # 0.05-0.87 over Rhode Island), not uniform, so using it directly as a
+    # quantile against the cumulative weights does not reproduce the weights:
+    # water (5 % intended) and emergent wetlands (9 %) came out as exactly
+    # zero cells, because the field never reaches either tail, while deciduous
+    # forest took 35 % against 18 % intended - a 17-point error on the largest
+    # class. Rank-transforming to uniform fixes the shares and costs nothing
+    # spatially, because a rank transform is monotone: it relabels values
+    # without moving any cell relative to its neighbours, so the correlation
+    # length is preserved.
+    ranks = np.argsort(np.argsort(primary_field))
+    uniform_field = (ranks + 0.5) / len(ranks)
+
     nlcd_classes = np.array(available_classes)[
-        np.searchsorted(cum_weights, primary_field).clip(0, len(available_classes) - 1)
+        np.searchsorted(cum_weights, uniform_field).clip(0, len(available_classes) - 1)
     ]
 
     # Properties based on assigned class

@@ -206,8 +206,10 @@ def warming_rate(t_surface_c: np.ndarray) -> np.ndarray:
     """Daily forward-difference warming rate in C/day; first sample 0."""
     ts = np.asarray(t_surface_c, dtype=np.float64)
     out = np.zeros(ts.shape, dtype=np.float64)
-    if ts.size > 1:
-        out[1:] = ts[1:] - ts[:-1]
+    # Difference along the time (last) axis, so a panel differences each
+    # cell against itself. Identical to the 1-D form for one series.
+    if ts.shape[-1] > 1:
+        out[..., 1:] = ts[..., 1:] - ts[..., :-1]
     return out
 
 
@@ -312,7 +314,8 @@ def freeze_thaw_transition_support(
     ts = np.asarray(t_surface_c, dtype=np.float64)
     proximity = np.exp(-(ts ** 2) / (2.0 * sigma_c ** 2))
     rate = np.zeros(ts.shape, dtype=np.float64)
-    if ts.size > 1:
-        rate[1:] = np.abs(ts[1:] - ts[:-1])
+    # Along the time (last) axis; see warming_rate.
+    if ts.shape[-1] > 1:
+        rate[..., 1:] = np.abs(ts[..., 1:] - ts[..., :-1])
     rate_norm = np.clip(rate / max(sigma_c, 1e-6), 0.0, 1.0)
     return np.clip(proximity * rate_norm, 0.0, 1.0)

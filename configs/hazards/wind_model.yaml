@@ -25,6 +25,10 @@ wind_hazard_model:
     rho_kg_m3: 1.225
 
   temporal:
+    # Trailing windows accumulate over PARTIAL windows during spin-up
+    # (foundation.temporal.rolling.*_partial). A plain window is NaN for
+    # its first k-1 days, the composite index reads that as zero, and the
+    # index then STEPS on the day the window fills.
     windows_days: [3, 7, 30, 90, 365]
 
   extreme:

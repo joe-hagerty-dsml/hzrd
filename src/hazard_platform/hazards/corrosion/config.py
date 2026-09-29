@@ -5,6 +5,24 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
+class Iso9223Config(BaseModel):
+    """ISO 9223:2012 dose-response for an absolute corrosion RATE.
+
+    Distinct from the dimensionless loadings that feed the composite index. The
+    standard's inputs are ANNUAL AVERAGES and its output is a FIRST-YEAR rate,
+    so the window below is a year by definition - evaluating the function on a
+    single day's humidity would return "the annual rate implied if today lasted
+    a year", which is not a daily increment and is comparable to nothing.
+    """
+
+    #: Averaging window in days. 365 because the standard says so, not as a
+    #: tunable smoothing choice.
+    annual_window_days: int = Field(default=365, ge=28)
+    #: Partial windows are used during spin-up so the rate ramps in rather than
+    #: appearing as a step on day 365.
+    enabled: bool = True
+
+
 class ValidationConfig(BaseModel):
     """Data quality bounds for corrosion model inputs."""
 
@@ -106,6 +124,20 @@ class HazardIndexConfig(BaseModel):
     sigmoid_center: float = Field(default=0.5)
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
 class CorrosionHazardModelConfig(BaseModel):
     """Complete atmospheric corrosion hazard model configuration."""
 
@@ -114,6 +146,7 @@ class CorrosionHazardModelConfig(BaseModel):
     tow: TOWConfig = Field(default_factory=TOWConfig)
     chloride: ChlorideConfig = Field(default_factory=ChlorideConfig)
     sulfur: SulfurConfig = Field(default_factory=SulfurConfig)
+    iso9223: Iso9223Config = Field(default_factory=Iso9223Config)
     marine: MarineConfig = Field(default_factory=MarineConfig)
     wet_dry: WetDryConfig = Field(default_factory=WetDryConfig)
     temperature: TemperatureConfig = Field(default_factory=TemperatureConfig)
@@ -123,3 +156,4 @@ class CorrosionHazardModelConfig(BaseModel):
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
     outlier_percentile_low: float = Field(default=1.0, ge=0, le=50)
     outlier_percentile_high: float = Field(default=99.0, ge=50, le=100)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

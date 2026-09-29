@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.soil_state import kernels as _soil_state_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
@@ -48,8 +49,14 @@ def validate_range(
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Logistic sigmoid with overflow guards."""
-    return 1.0 / (1.0 + np.exp(-np.clip(z, -500.0, 500.0)))
+    """Logistic sigmoid, clipped to +-500.
+
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
+    """
+    return _numerics_kernels.logistic(z)
 
 
 # ===========================================================================
@@ -90,8 +97,12 @@ def climatic_water_deficit(
 def antecedent_precipitation(
     precip_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.hydrology.kernels.antecedent_precipitation`."""
-    return _hydro_kernels.antecedent_precipitation(
+    """Wrapper around ``hydrology.kernels.antecedent_precipitation_partial``.
+
+    The *partial* variant, so the 30- and 90-day antecedent totals are
+    defined from day one rather than after one and three months.
+    """
+    return _hydro_kernels.antecedent_precipitation_partial(
         np.asarray(precip_mm, dtype=np.float64), window=window,
     )
 
@@ -99,8 +110,13 @@ def antecedent_precipitation(
 def wetness_persistence(
     saturation: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Wrapper around :func:`foundation.hydrology.kernels.wetness_persistence`."""
-    return _hydro_kernels.wetness_persistence(
+    """Wrapper around ``hydrology.kernels.wetness_persistence_partial``.
+
+    The *partial* variant. This one propagates widely: dryness persistence is
+    its complement, and shrink-swell exposure multiplies that, so a NaN here
+    blanked three index terms through the whole spin-up.
+    """
+    return _hydro_kernels.wetness_persistence_partial(
         np.asarray(saturation, dtype=np.float64), window=window,
     )
 
@@ -124,11 +140,18 @@ def soil_dryness_persistence(
 def cumulative_cwd(
     cwd_mm: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """Trailing windowed sum of daily CWD (mm).
+    """Trailing windowed sum of daily CWD (mm), over PARTIAL windows.
 
-    Thin wrapper around :func:`foundation.temporal.rolling.rolling_sum`.
+    Thin wrapper around
+    :func:`foundation.temporal.rolling.rolling_sum_partial`.
+
+    The *partial* variant is required rather than preferred. The 30-day
+    deficit feeds the composite index, and the 90-day one feeds SPEI: a plain
+    trailing window is NaN for its first ``window - 1`` samples, so the
+    long-window drought signals were undefined for the first *six months* of
+    any record and the index stepped as each window filled.
     """
-    return _temporal_rolling.rolling_sum(
+    return _temporal_rolling.rolling_sum_partial(
         np.asarray(cwd_mm, dtype=np.float64), window=window,
     )
 
@@ -153,10 +176,22 @@ def windowed_deficit(
     Negative means surplus; positive means deficit (when sign convention
     is flipped). Implementation keeps the natural ``P - PET`` sign so
     larger values = wetter. SPEI then negates so larger values = drier.
+
+    Accumulated over PARTIAL windows during spin-up, with the head **scaled**
+    to the full window at the observed rate
+    (:func:`foundation.temporal.rolling.rolling_sum_partial_scaled`).
+
+    Both halves of that matter. Partial windows are needed because the plain
+    form left ``spei_90d`` undefined for three months and ``spei_365d`` for a
+    year, and SPEI is the largest single term in the drought index. The
+    scaling is needed because this is the one quantity here that gets
+    **z-scored**: an unscaled partial sum ramps, and a within-month z-score
+    of a ramp is a monthly sawtooth that reset SPEI across its whole range
+    and moved the index 0.20 at a month boundary.
     """
     p = np.asarray(precip_mm, dtype=np.float64)
     pet = np.asarray(et0_mm, dtype=np.float64)
-    return _temporal_rolling.rolling_sum(p - pet, window=window)
+    return _temporal_rolling.rolling_sum_partial_scaled(p - pet, window=window)
 
 
 def monthly_mean(
@@ -360,16 +395,11 @@ def empirical_percentile_rank(
 
 
 def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Global min-max. NaN preserved; constant → 0.5."""
-    arr = np.asarray(x, dtype=np.float64)
-    valid = arr[~np.isnan(arr)]
-    if len(valid) == 0:
-        return np.full_like(arr, np.nan)
-    lo, hi = float(np.min(valid)), float(np.max(valid))
-    denom = hi - lo
-    if denom < 1e-10:
-        return np.where(np.isnan(arr), np.nan, 0.5)
-    return (arr - lo) / denom
+    """Domain-wide min-max normalization to [0, 1].
+
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
+    """
+    return _numerics_kernels.min_max_normalize(x)
 
 
 def spei_to_unit_interval(
@@ -427,3 +457,107 @@ def drought_hazard_index(
         + w[4] * safe(shrink_swell_exposure_n)
     )
     return sigmoid(scale * (z - center))
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)
+
+
+def spei_panel(
+    deficit_window: NDArray[np.float64],
+    months: NDArray[np.int32],
+    *,
+    min_obs_for_std: int = 2,
+    clip_min: float = -5.0,
+    clip_max: float = 5.0,
+) -> NDArray[np.float64]:
+    """Panel form of :func:`spei`, row-for-row identical.
+
+    ``monthly_mean`` / ``monthly_std`` are the dict-keyed reductions the
+    series version uses; their panel counterparts in
+    :mod:`foundation.climatology.kernels` reduce per row for bit-exact
+    agreement, and carry the same defaults (mean 0.0 for an empty month,
+    std 1.0 when undersampled). Everything after them is elementwise, so
+    the whole function is exact.
+    """
+    arr = np.atleast_2d(np.asarray(deficit_window, dtype=np.float64))
+    clim_mean = _climatology_kernels.monthly_climatology_panel(arr, months)
+    clim_std = _climatology_kernels.monthly_climatology_std_panel(
+        arr, months, min_obs=min_obs_for_std,
+    )
+    mu = _climatology_kernels.monthly_climatology_series_panel(clim_mean, months)
+    sigma = np.maximum(
+        _climatology_kernels.monthly_climatology_series_panel(clim_std, months),
+        1e-6,
+    )
+    out = -(arr - mu) / sigma
+    return np.clip(out, clip_min, clip_max)

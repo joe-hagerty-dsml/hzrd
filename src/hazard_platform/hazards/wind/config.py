@@ -96,6 +96,20 @@ class HazardIndexConfig(BaseModel):
     e_fatigue: float = Field(default=0.15, description="Fatigue weight")
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
 class WindHazardModelConfig(BaseModel):
     """Complete wind loading hazard model configuration."""
 
@@ -112,3 +126,4 @@ class WindHazardModelConfig(BaseModel):
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
     outlier_percentile_low: float = Field(default=1.0, ge=0, le=50)
     outlier_percentile_high: float = Field(default=99.0, ge=50, le=100)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

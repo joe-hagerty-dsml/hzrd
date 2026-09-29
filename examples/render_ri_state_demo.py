@@ -1,10 +1,13 @@
-"""Full-RI visual demo at 70 m hex granularity across all 9 hazards.
+"""Full-RI visual demo at 70 m hex granularity across all 16 hazards.
 
 Builds the canonical Rhode Island hex grid at H3 res-10 (~70 m hex bin),
 samples it down to a viz-tractable count, synthesizes 30 days of
-gridMET-style winter met (a real gridMET fetch would slot in here in the
-docker container), runs every hazard model on that real-shaped grid, and
-writes a self-contained Plotly HTML dashboard.
+gridMET-style winter met (deterministic by design; ``GridMETReader`` reaches the
+live THREDDS server for real met), runs every hazard model on that real-shaped
+grid, and writes a self-contained Plotly HTML dashboard.
+
+Terrain, soils, land cover and conductor come from the real readers wherever they
+reach a cell - see ``examples/real_support.py``.
 
 Output: examples/demo_outputs/ri_state_demo/{*.html, index.html}
 """
@@ -24,7 +27,7 @@ from hazard_platform.spatial.domain import build_fine_grid
 from hazard_platform.viz import interactive as viz
 
 # Reuse the proven generate_all_hazards.py runner registry — it already
-# covers all 9 hazards including the precursor-builder support pipelines
+# covers all 16 hazards including the precursor-builder support pipelines
 # (snow shedding, line slap). examples/ isn't a package, so add it to path.
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_all_hazards import (  # noqa: E402
@@ -117,7 +120,7 @@ def _render_full_dashboard(
     compare = viz.multi_hazard_compare(
         {spec.label: golds[spec.key] for spec in HAZARDS if spec.key in golds},
         value_col_by_hazard={spec.label: spec.index_col for spec in HAZARDS if spec.key in golds},
-        title="Rhode Island — all 9 hazards over 30 winter days",
+        title="Rhode Island — all 16 hazards over 30 winter days",
     )
     (out_dir / "multi_hazard_compare.html").write_text("")  # placeholder
     compare.write_html(out_dir / "multi_hazard_compare.html", include_plotlyjs="cdn")
@@ -152,7 +155,7 @@ a:hover {{ text-decoration: underline; }}
 </style></head><body>
 <h1>Rhode Island — full-state hazard demo · 70 m hex</h1>
 <div class="lead">
-<p><strong>9 hazard models</strong> running over the canonical RI domain at
+<p><strong>16 hazard models</strong> running over the canonical RI domain at
 <strong>H3 res-10 (~70 m hex bin)</strong>, 30 days of winter forcing,
 all on the production foundation engines (terrain, climatology, hydrology,
 phase, energy balance, moisture, soil state, spatial topology, resolution

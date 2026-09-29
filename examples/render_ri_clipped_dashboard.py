@@ -192,7 +192,7 @@ def render_dashboard_index(
         {spec.label: golds[spec.key] for spec in HAZARDS if spec.key in golds},
         value_col_by_hazard={spec.label: spec.index_col
                               for spec in HAZARDS if spec.key in golds},
-        title="Rhode Island (clipped) — all 9 hazards over 30 winter days",
+        title="Rhode Island (clipped) — all 16 hazards over 30 winter days",
         height=500,
     )
     cards = []
@@ -235,7 +235,7 @@ section {{ margin-bottom: 2em; }}
 </style></head><body>
 <h1>Rhode Island · clipped to state polygon</h1>
 <div class="lead">
-  <p>All 9 hazard models run on a hex grid <strong>clipped to the actual RI
+  <p>All 16 hazard models run on a hex grid <strong>clipped to the actual RI
   state polygon</strong> (Census GENZ source), H3 res-8 (~870 m hex bin),
   {n_cells:,} cells inside the state. The state border is overlaid as a black
   outline on every map. Geometry is EPSG:4326 lat/lon, basemap (Carto Positron)

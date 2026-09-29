@@ -1,0 +1,202 @@
+"""Configuration for the Salt Spray / Marine Aerosol hazard model.
+
+Thresholds that belong to shared physics live in ``configs/foundation/``
+and reach this model through the foundation kernels; only salt-spray
+parameters are declared here.
+
+**Calibration status.** Order-of-magnitude values, not site-calibrated
+constants. The whitecap exponent is literature-anchored (Monahan &
+O'Muircheartaigh, ~3.4) but the deposition fluxes are nominal, so the
+emitted chloride fluxes and ESDD are *relative* magnitudes rather than
+measured mg/m2/day. See the model YAML for the same caveat.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class ValidationConfig(BaseModel):
+    """Physical plausibility bounds on the raw inputs."""
+
+    temp_min_c: float = -60.0
+    temp_max_c: float = 55.0
+    precip_max_mm: float = 500.0
+    wind_max_mps: float = 90.0
+    radiation_max_wm2: float = 1400.0
+
+
+class GenerationConfig(BaseModel):
+    """Whitecap source function.
+
+    ``exponent`` near 3.4 is the Monahan & O'Muircheartaigh scaling and is
+    the most physically anchored number in this model. It is also the
+    reason a handful of windy days dominate a cell's annual salt budget:
+    at this exponent a 25 m/s gale generates ~3600x the aerosol of a
+    5 m/s breeze.
+    """
+
+    whitecap_coefficient: float = Field(default=3.84e-6, gt=0)
+    whitecap_exponent: float = Field(default=3.41, gt=0)
+    whitecap_threshold_mps: float = Field(default=3.0, ge=0)
+    # Above 1 this narrows the onshore acceptance lobe, reflecting that
+    # aerosol transport concentrates downwind rather than spreading over a
+    # half-plane.
+    onshore_exponent: float = Field(default=2.0, gt=0)
+    fetch_reference_km: float = Field(default=50.0, gt=0)
+    default_fetch_km: float = Field(default=50.0, ge=0)
+    default_open_water_fraction: float = Field(default=0.6, ge=0, le=1.0)
+
+
+class TransportConfig(BaseModel):
+    """Inland transport of airborne salt.
+
+    ``base_length_km`` is the decay length in calm conditions; it stretches
+    with wind speed, so the inland reach of a salt event is a property of
+    the storm rather than a fixed geometric constant.
+    """
+
+    base_length_km: float = Field(default=2.0, gt=0)
+    wind_reference_mps: float = Field(default=10.0, gt=0)
+    shelter_weight: float = Field(default=0.5, ge=0, le=1.0)
+    coastal_lambda_per_km: float = Field(default=0.05, gt=0)
+    default_distance_to_coast_km: float = Field(default=5.0, ge=0)
+    default_coast_bearing_deg: float = Field(default=180.0)
+    default_wind_exposure: float = Field(default=0.5, ge=0, le=1.0)
+
+
+class DepositionConfig(BaseModel):
+    """Dry and wet deposition fluxes, and washoff.
+
+    The washoff threshold is what makes the model non-monotonic in
+    rainfall: rain below it wets the surface without running off, so it
+    dissolves salt into a conductive film rather than removing it. The
+    worst rainfall for surface contamination is the drizzle just under
+    this threshold, not zero and not a downpour.
+    """
+
+    max_dry_flux_mg_m2_day: float = Field(default=40.0, gt=0)
+    max_wet_flux_mg_m2_day: float = Field(default=60.0, gt=0)
+    dry_wind_reference_mps: float = Field(default=10.0, gt=0)
+    scavenging_reference_mm: float = Field(default=3.0, gt=0)
+    washoff_threshold_mm: float = Field(default=1.0, ge=0)
+    washoff_reference_mm: float = Field(default=8.0, gt=0)
+    washoff_max_efficiency: float = Field(default=0.9, ge=0, le=1.0)
+    # Background loss to wind re-entrainment and settling. Small, but it
+    # must be non-zero: washoff alone is not a sufficient recovery term
+    # because a dry cell never gets the rain that drives it.
+    background_decay_fraction: float = Field(default=0.01, ge=0, lt=1.0)
+    max_surface_load_mg_m2: float = Field(default=2000.0, gt=0)
+
+
+class ChemistryConfig(BaseModel):
+    """Conversion to the units downstream consumers expect.
+
+    The emitted ``chloride_*`` columns match the schema
+    ``hazards.corrosion`` already consumes, so this model can replace the
+    constant chemistry stub that feeds it. ESDD is the IEC 60815
+    contamination measure used for insulator selection.
+    """
+
+    chloride_to_nacl: float = Field(default=1.65, gt=0)
+    concentration_reference_mg_l: float = Field(default=20.0, gt=0)
+    esdd_reference_mg_cm2: float = Field(default=0.1, gt=0)
+    flashover_wetness_exponent: float = Field(default=1.5, gt=0)
+
+
+class SurfaceConfig(BaseModel):
+    """Surface wetness, which decides whether deposited salt conducts."""
+
+    rh_wet_threshold_pct: float = Field(default=80.0, ge=0, le=100)
+    precip_wet_threshold_mm: float = Field(default=0.2, ge=0)
+    time_of_wetness_window_days: int = Field(default=30, ge=2)
+    canopy_weight: float = Field(default=0.2, ge=0, le=1.0)
+    default_canopy_fraction: float = Field(default=0.2, ge=0, le=1.0)
+
+
+class EventConfig(BaseModel):
+    """Onshore-event screening windows."""
+
+    event_alignment_threshold: float = Field(default=0.5, ge=0, le=1.0)
+    event_window_days: int = Field(default=30, ge=2)
+    deposition_window_days: int = Field(default=30, ge=2)
+
+
+class FavorabilityConfig(BaseModel):
+    """Daily favorability composite weights."""
+
+    w_airborne: float = Field(default=0.3, ge=0)
+    w_load: float = Field(default=0.45, ge=0)
+    w_wetness: float = Field(default=0.25, ge=0)
+
+
+class ChronicConfig(BaseModel):
+    """Chronic accumulation functional."""
+
+    kappa: float = Field(default=1.5, gt=0)
+
+
+class HazardIndexConfig(BaseModel):
+    """Composite hazard-index weights and logistic shape.
+
+    Accumulated surface load carries the most weight - it is the state that
+    determines insulator and hardware condition. Flashover keeps its own
+    weight because it scores an immediate electrical risk rather than slow
+    degradation.
+    """
+
+    c1_load: float = Field(default=0.28, ge=0)
+    c2_favorability: float = Field(default=0.18, ge=0)
+    c3_flashover: float = Field(default=0.22, ge=0)
+    c4_deposition: float = Field(default=0.14, ge=0)
+    c5_chronic: float = Field(default=0.10, ge=0)
+    c6_anomaly: float = Field(default=0.08, ge=0)
+    sigmoid_scale: float = Field(default=0.18, gt=0)
+    sigmoid_center: float = Field(default=0.38)
+
+
+class ClimatologyConfig(BaseModel):
+    """Monthly climatology + anomaly parameters."""
+
+    min_obs_for_std: int = Field(default=2, ge=1)
+
+
+class ClippingConfig(BaseModel):
+    """Output clipping bounds."""
+
+    index_min: float = 0.0
+    index_max: float = 1.0
+
+
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
+class SaltSprayHazardModelConfig(BaseModel):
+    """Top-level Salt Spray / Marine Aerosol model configuration."""
+
+    model_version: str = "1.0.0"
+    config_version: str = "1.0"
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    generation: GenerationConfig = Field(default_factory=GenerationConfig)
+    transport: TransportConfig = Field(default_factory=TransportConfig)
+    deposition: DepositionConfig = Field(default_factory=DepositionConfig)
+    chemistry: ChemistryConfig = Field(default_factory=ChemistryConfig)
+    surface: SurfaceConfig = Field(default_factory=SurfaceConfig)
+    event: EventConfig = Field(default_factory=EventConfig)
+    favorability: FavorabilityConfig = Field(default_factory=FavorabilityConfig)
+    chronic: ChronicConfig = Field(default_factory=ChronicConfig)
+    hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
+    clipping: ClippingConfig = Field(default_factory=ClippingConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

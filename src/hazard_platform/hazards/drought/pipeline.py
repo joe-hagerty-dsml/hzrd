@@ -25,8 +25,9 @@ import uuid
 
 import numpy as np
 import pandas as pd
-from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
+from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.drought import kernels
 from hazard_platform.hazards.drought.config import DroughtHazardModelConfig
 
@@ -70,28 +71,37 @@ class DroughtHazardPipeline:
         """
         logger.info("Starting drought hazard pipeline (run_id=%s)", self.run_id)
         cfg = self.config
-        support_lookup = self._build_support_lookup(support_df)
-        hydrology_lookup = self._build_hydrology_lookup(hydrology_df)
-        cells = met_df["h3_index_res9"].unique()
-        logger.info("Processing %d cells", len(cells))
-
-        results: list[pd.DataFrame] = []
-        for cell in cells:
-            cell_met = met_df[met_df["h3_index_res9"] == cell].copy()
-            cell_met = cell_met.sort_values("date").reset_index(drop=True)
-            if len(cell_met) == 0:
-                continue
-            support = support_lookup.get(cell)
-            if support is None:
-                logger.warning("No support for cell %s; skipping", cell)
-                continue
-            hydrology = hydrology_lookup.get(cell)
-            results.append(self._process_cell(cell, cell_met, support, hydrology))
-
-        if not results:
+        if len(met_df) == 0:
             return pd.DataFrame()
+        support_lookup = self._build_support_lookup(support_df)
+        met = _panels.sort_for_panels(met_df)
+        blocks = _panels.build_cell_panels(
+            met,
+            max_cells_per_panel=cfg.execution.max_cells_per_panel,
+            keep_cells=support_lookup,
+        )
+        if not blocks:
+            return pd.DataFrame()
+        logger.info(
+            "Processing %d cells in %d panel(s)",
+            sum(b.n_cells for b in blocks), len(blocks),
+        )
+        hydrology = self._align_hydrology(met, hydrology_df)
 
-        result = pd.concat(results, ignore_index=True)
+        results = [
+            self._process_panel(block, met, support_lookup, hydrology)
+            for block in blocks
+        ]
+        result = (
+            results[0]
+            if len(results) == 1
+            else _panels.restore_panel_order(
+                pd.concat(results, ignore_index=True),
+            )
+        )
+        if len(results) == 1:
+            result = result.drop(columns=["_panel_cell_rank"])
+
         result = self._apply_global_normalization(result)
         result = self._compute_hazard_index(result)
 
@@ -135,14 +145,55 @@ class DroughtHazardPipeline:
             }
         return out
 
-    def _build_hydrology_lookup(
-        self, hydrology_df: pd.DataFrame | None,
-    ) -> dict[str, pd.DataFrame]:
+    def _align_hydrology(
+        self, met: pd.DataFrame, hydrology_df: pd.DataFrame | None,
+    ) -> dict | None:
+        """Join upstream hydrology onto the panel-sorted met frame in one pass.
+
+        Returns ``None`` when nothing usable was supplied. Otherwise the
+        dict carries flat ``saturation`` / ``p_eff`` arrays aligned to
+        ``met``, plus the set of cells that actually have upstream rows.
+        Cells outside that set fall back to the precipitation proxy,
+        exactly as when no frame is supplied at all - the per-cell
+        version made the same distinction with a per-cell dict lookup.
+        """
         if hydrology_df is None or len(hydrology_df) == 0:
-            return {}
+            return None
+
+        hydro = hydrology_df.copy()
+        hydro["date"] = pd.to_datetime(hydro["date"])
+        keys = ["h3_index_res9", "date"]
+        # Left-join keeps met's row order, so the result indexes 1:1 with
+        # the panels built from it.
+        joined = met[keys].merge(
+            hydro.drop_duplicates(subset=keys), on=keys, how="left",
+        )
+        precip = (
+            met["precipitation_mm"].to_numpy(dtype=np.float64)
+            if "precipitation_mm" in met.columns
+            else np.zeros(len(met), dtype=np.float64)
+        )
+        saturation = np.clip(
+            np.nan_to_num(
+                joined["saturation_ratio"].to_numpy(dtype=np.float64)
+                if "saturation_ratio" in joined.columns
+                else np.zeros(len(met)),
+                nan=0.0,
+            ),
+            0.0, 1.0,
+        )
+        if "effective_precipitation_mm" in joined.columns:
+            p_eff = np.nan_to_num(
+                joined["effective_precipitation_mm"].to_numpy(dtype=np.float64),
+                nan=0.0,
+            )
+        else:
+            # The per-cell merge defaulted the column to raw precip.
+            p_eff = np.nan_to_num(precip, nan=0.0)
         return {
-            cell: g.sort_values("date").reset_index(drop=True)
-            for cell, g in hydrology_df.groupby("h3_index_res9", sort=False)
+            "saturation": saturation,
+            "p_eff": p_eff,
+            "cells": set(hydro["h3_index_res9"].unique()),
         }
 
     def _extract_arrays(self, cell_met: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -178,71 +229,100 @@ class DroughtHazardPipeline:
         )
         return {"t_min": t_min, "t_max": t_max, "t_mean": t_mean, "precip": precip}
 
-    def _resolve_hydrology(
+    def _resolve_hydrology_panel(
         self,
-        n: int, dates: pd.Series, precip: np.ndarray,
-        hydrology: pd.DataFrame | None,
+        panel: _panels.CellPanel,
+        precip: np.ndarray,
+        hydrology: dict | None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Align upstream saturation + P_eff if present; else fall back.
+        """Panel form of the saturation / effective-precip resolution.
 
-        Returns ``(saturation_ratio, p_eff_mm)``. Without hydrology output,
-        saturation is proxied as ``min(rolling_mean(precip / 5mm), 1)``
-        — a coarse stand-in just so dryness-persistence has signal; the
-        SPEI / CWD core does NOT depend on it.
+        Returns ``(saturation_ratio, p_eff_mm)`` panels. Cells with
+        upstream rows take the joined values; the rest fall back to the
+        coarse ``min(rolling_mean(precip / 5mm), 1)`` proxy, which only
+        feeds dryness-persistence - the SPEI / CWD core does not depend
+        on it.
         """
         cfg = self.config
-        if hydrology is not None and len(hydrology) > 0:
-            aligned = pd.DataFrame({"date": dates.values}).merge(
-                hydrology, on="date", how="left",
-            )
-            sat = np.clip(
-                np.nan_to_num(
-                    aligned.get(
-                        "saturation_ratio", pd.Series(np.zeros(n)),
-                    ).values.astype(np.float64),
-                    nan=0.0,
-                ),
-                0.0, 1.0,
-            )
-            p_eff = np.nan_to_num(
-                aligned.get(
-                    "effective_precipitation_mm", pd.Series(precip),
-                ).values.astype(np.float64),
-                nan=0.0,
-            )
-            return sat, p_eff
-
-        # Fallback: proxy saturation as a coarse rolling-mean fraction of
-        # precip relative to a 5mm/day reference, capped at 1.
         proxy = np.minimum(precip / 5.0, 1.0)
-        sat = kernels.wetness_persistence(
+        fallback_sat = kernels.wetness_persistence(
             proxy, window=max(cfg.persistence.window_days, 2),
         )
-        sat = np.where(np.isnan(sat), 0.0, sat)
-        return sat, precip
+        fallback_sat = np.where(np.isnan(fallback_sat), 0.0, fallback_sat)
+        if hydrology is None:
+            return fallback_sat, precip
 
-    def _process_cell(
+        has_upstream = np.array(
+            [c in hydrology["cells"] for c in panel.cells], dtype=bool,
+        )[:, None]
+        sat = np.where(
+            has_upstream, panel.gather(hydrology["saturation"]), fallback_sat,
+        )
+        p_eff = np.where(
+            has_upstream, panel.gather(hydrology["p_eff"]), precip,
+        )
+        return sat, p_eff
+
+    def _process_panel(
         self,
-        cell: str,
-        cell_met: pd.DataFrame,
-        support: dict,
-        hydrology: pd.DataFrame | None,
+        panel: _panels.CellPanel,
+        met: pd.DataFrame,
+        support_lookup: dict[str, dict],
+        hydrology: dict | None,
     ) -> pd.DataFrame:
+        """Run every section for a whole ``(n_cells, n_days)`` panel.
+
+        Each kernel below is the call the per-cell version made, handed a
+        2-D panel instead of a 1-D series: elementwise kernels broadcast,
+        the window kernels reduce along the time (last) axis, and SPEI
+        and the climatology have explicit ``*_panel`` counterparts.
+        """
         cfg = self.config
-        n = len(cell_met)
-        dates = pd.to_datetime(cell_met["date"])
-        arr = self._extract_arrays(cell_met)
-        coverage = ~np.isnan(arr["t_mean"])
+        n_cells, n_days = panel.n_cells, panel.n_days
+        shape = (n_cells, n_days)
+        support = [support_lookup[c] for c in panel.cells]
+
+        def _met(name: str, default: float) -> np.ndarray:
+            if name in met.columns:
+                return panel.gather(met[name].to_numpy(dtype=np.float64))
+            return np.full(shape, default, dtype=np.float64)
+
+        def per_cell(key: str, default: float) -> np.ndarray:
+            return np.array(
+                [float(s.get(key, default)) for s in support], dtype=np.float64,
+            )[:, None]
+
+        # Validation (was _extract_arrays)
+        t_min = kernels.validate_range(
+            _met("temperature_min_c", np.nan),
+            cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        t_max = kernels.validate_range(
+            _met("temperature_max_c", np.nan),
+            cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+        )
+        if "temperature_mean_c" in met.columns:
+            t_mean = kernels.validate_range(
+                _met("temperature_mean_c", np.nan),
+                cfg.validation.temp_min_c, cfg.validation.temp_max_c,
+            )
+        else:
+            t_mean = 0.5 * (t_min + t_max)
+        precip = np.maximum(
+            kernels.validate_range(
+                _met("precipitation_mm", 0.0), 0.0, cfg.validation.precip_max_mm,
+            ),
+            0.0,
+        )
+        coverage = ~np.isnan(t_mean)
 
         # Section 2: ET0 + CWD
-        ra = np.full(n, support["ra_mj_m2_day"], dtype=np.float64)
-        et0 = kernels.reference_et_hargreaves(
-            arr["t_mean"], arr["t_min"], arr["t_max"], ra,
+        ra = np.broadcast_to(
+            per_cell("ra_mj_m2_day", cfg.et.default_ra_mj_m2_day), shape,
         )
+        et0 = kernels.reference_et_hargreaves(t_mean, t_min, t_max, ra)
         et0 = np.nan_to_num(et0, nan=0.0)
-        saturation, p_eff = self._resolve_hydrology(
-            n, dates, arr["precip"], hydrology,
-        )
+        saturation, p_eff = self._resolve_hydrology_panel(panel, precip, hydrology)
         cwd = kernels.climatic_water_deficit(et0, p_eff)
 
         # Section 4: Cumulative CWD windows
@@ -252,31 +332,24 @@ class DroughtHazardPipeline:
         cwd_365 = kernels.cumulative_cwd(cwd, cfg.cwd.annual_window_days)
 
         # Section 3: Antecedent precipitation + soil dryness persistence
-        ap_30 = kernels.antecedent_precipitation(
-            arr["precip"], cfg.cwd.short_window_days,
-        )
-        ap_90 = kernels.antecedent_precipitation(
-            arr["precip"], cfg.cwd.medium_window_days,
-        )
+        ap_30 = kernels.antecedent_precipitation(precip, cfg.cwd.short_window_days)
+        ap_90 = kernels.antecedent_precipitation(precip, cfg.cwd.medium_window_days)
         dryness = kernels.soil_dryness_persistence(
             saturation, window=cfg.persistence.window_days,
         )
 
-        # Section 5: SPEI-style z-score on windowed P-PET
-        months = dates.dt.month.values.astype(np.int32)
-        d_short = kernels.windowed_deficit(
-            arr["precip"], et0, cfg.spei.short_window_days,
-        )
-        d_long = kernels.windowed_deficit(
-            arr["precip"], et0, cfg.spei.long_window_days,
-        )
-        spei_90 = kernels.spei(
+        # Section 5: SPEI-style z-score on windowed P-PET. Every cell in
+        # a panel shares one date axis, so the month vector is shared.
+        months = panel.dates.month.to_numpy().astype(np.int32)
+        d_short = kernels.windowed_deficit(precip, et0, cfg.spei.short_window_days)
+        d_long = kernels.windowed_deficit(precip, et0, cfg.spei.long_window_days)
+        spei_90 = kernels.spei_panel(
             d_short, months,
             min_obs_for_std=cfg.spei.min_obs_for_std,
             clip_min=cfg.clipping.spei_min,
             clip_max=cfg.clipping.spei_max,
         )
-        spei_365 = kernels.spei(
+        spei_365 = kernels.spei_panel(
             d_long, months,
             min_obs_for_std=cfg.spei.min_obs_for_std,
             clip_min=cfg.clipping.spei_min,
@@ -284,7 +357,7 @@ class DroughtHazardPipeline:
         )
 
         # Section 6: Shrink-swell exposure
-        clay = np.full(n, support["clay_fraction"], dtype=np.float64)
+        clay = np.broadcast_to(per_cell("clay_fraction", 0.20), shape)
         sus = kernels.shrink_swell_susceptibility(
             clay,
             clay_threshold=cfg.shrink_swell.clay_threshold,
@@ -311,44 +384,52 @@ class DroughtHazardPipeline:
             desiccation, kappa=cfg.chronic.kappa,
         )
 
-        # Section 9: Climatology + anomaly + percentile on the desiccation series
-        clim_mean = kernels.monthly_climatology(desiccation, months)
-        clim_mean_ts = np.array([clim_mean.get(int(m), 0.0) for m in months])
-        anom = kernels.anomaly(desiccation, months, clim_mean)
-        pct = kernels.empirical_percentile_rank(desiccation)
+        # Section 9: Climatology + anomaly + percentile on desiccation
+        clim_mean = kernels.monthly_climatology_panel(desiccation, months)
+        clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
+        anom = kernels.anomaly_panel(desiccation, months, clim_mean)
+        pct = kernels.empirical_percentile_rank_panel(desiccation)
+
+        flat = panel.flatten
+
+        def cell_col(key: str, default: object) -> np.ndarray:
+            return np.repeat(
+                np.array([s.get(key, default) for s in support]), n_days,
+            )
 
         return pd.DataFrame({
-            "h3_index_res9": cell,
-            "grid_cell_id": support.get("grid_cell_id", ""),
-            "h3_res7": support.get("h3_res7", ""),
-            "h3_res8": support.get("h3_res8", ""),
-            "centroid_lat": support.get("centroid_lat", 0.0),
-            "centroid_lon": support.get("centroid_lon", 0.0),
-            "date": dates.dt.strftime("%Y-%m-%d"),
-            "timestamp": dates,
-            "min_temperature": np.round(arr["t_min"], 2),
-            "max_temperature": np.round(arr["t_max"], 2),
-            "mean_temperature": np.round(arr["t_mean"], 2),
-            "precipitation": np.round(arr["precip"], 2),
-            "et0_mm": np.round(et0, 3),
-            "cwd_mm": np.round(cwd, 3),
-            "cwd_30d": np.round(cwd_30, 3),
-            "cwd_90d": np.round(cwd_90, 3),
-            "cwd_180d": np.round(cwd_180, 3),
-            "cwd_365d": np.round(cwd_365, 3),
-            "antecedent_precipitation_30d": np.round(ap_30, 3),
-            "antecedent_precipitation_90d": np.round(ap_90, 3),
-            "spei_90d": np.round(spei_90, 4),
-            "spei_365d": np.round(spei_365, 4),
-            "soil_dryness_persistence_30d": np.round(dryness, 4),
-            "desiccation_favorability": np.round(desiccation, 4),
-            "shrink_swell_susceptibility": np.round(sus, 4),
-            "shrink_swell_exposure": np.round(ss_exposure, 4),
-            "chronic_drought_functional": np.round(chronic, 4),
-            "drought_climatology_mean": np.round(clim_mean_ts, 6),
-            "drought_anomaly": np.round(anom, 6),
-            "drought_percentile": np.round(pct, 2),
-            "coverage_flag": coverage,
+            "h3_index_res9": np.repeat(panel.cells, n_days),
+            "grid_cell_id": cell_col("grid_cell_id", ""),
+            "h3_res7": cell_col("h3_res7", ""),
+            "h3_res8": cell_col("h3_res8", ""),
+            "centroid_lat": cell_col("centroid_lat", 0.0),
+            "centroid_lon": cell_col("centroid_lon", 0.0),
+            "date": np.tile(panel.dates.strftime("%Y-%m-%d").to_numpy(), n_cells),
+            "timestamp": np.tile(panel.dates.to_numpy(), n_cells),
+            "min_temperature": np.round(flat(t_min), 2),
+            "max_temperature": np.round(flat(t_max), 2),
+            "mean_temperature": np.round(flat(t_mean), 2),
+            "precipitation": np.round(flat(precip), 2),
+            "et0_mm": np.round(flat(et0), 3),
+            "cwd_mm": np.round(flat(cwd), 3),
+            "cwd_30d": np.round(flat(cwd_30), 3),
+            "cwd_90d": np.round(flat(cwd_90), 3),
+            "cwd_180d": np.round(flat(cwd_180), 3),
+            "cwd_365d": np.round(flat(cwd_365), 3),
+            "antecedent_precipitation_30d": np.round(flat(ap_30), 3),
+            "antecedent_precipitation_90d": np.round(flat(ap_90), 3),
+            "spei_90d": np.round(flat(spei_90), 4),
+            "spei_365d": np.round(flat(spei_365), 4),
+            "soil_dryness_persistence_30d": np.round(flat(dryness), 4),
+            "desiccation_favorability": np.round(flat(desiccation), 4),
+            "shrink_swell_susceptibility": np.round(flat(sus), 4),
+            "shrink_swell_exposure": np.round(flat(ss_exposure), 4),
+            "chronic_drought_functional": np.round(flat(chronic), 4),
+            "drought_climatology_mean": np.round(flat(clim_mean_ts), 6),
+            "drought_anomaly": np.round(flat(anom), 6),
+            "drought_percentile": np.round(flat(pct), 2),
+            "coverage_flag": flat(coverage).astype(bool),
+            "_panel_cell_rank": np.repeat(panel.cell_rank, n_days),
         })
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:

@@ -1,4 +1,4 @@
-"""Generate interactive visualizations for all 9 hazard models.
+"""Generate interactive visualizations for all 16 hazard models.
 
 Runs every hazard pipeline end-to-end on a small H3 grid centered in Rhode
 Island with synthetic winter met forcing, then renders a per-hazard
@@ -6,15 +6,19 @@ visualization suite (choropleth + time series + distribution + dashboard) plus
 a cross-hazard comparison, writing self-contained Plotly ``.html`` files to
 ``examples/demo_outputs/all_hazards/``.
 
-The 9 models:
+The 16 models:
 
     Wind, Drought, Ice, Wet Snow, Soil Saturation, Thermal, Corrosion,
-    Snow Shedding, Line Slap.
+    Snow Shedding, Line Slap, Flood Support, Frost Heave Support,
+    Wet-Dry Cycling, Salt Spray, Wind-Induced Fatigue, Thermal Sag,
+    Galloping Support.
 
 The first seven consume a shared synthetic met frame (Corrosion also a
 chemistry frame). Snow Shedding and Line Slap are "support" models driven via
 their precursor builder pipelines, which synthesize their own precursors over
-the same date range from the grid.
+the same date range from the grid. Salt Spray, Wind-Induced Fatigue and
+Thermal Sag each consume the Wind hazard's gold; Galloping consumes both the
+Wind and the Ice golds.
 
 Usage::
 
@@ -34,20 +38,59 @@ import h3
 import numpy as np
 import pandas as pd
 
+# examples/ must be importable whether this module is run directly or
+# imported by one of the render_* scripts.
+sys.path.insert(0, str(Path(__file__).parent))
+import real_support
+
 from hazard_platform.config.loader import load_domain_config
 
 # --- pipelines -------------------------------------------------------------
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import ThermalSagHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
 from hazard_platform.viz import interactive as viz
 
 START_DATE = datetime.date(2020, 1, 1)
 DOMAIN_CONFIG = Path("configs/domain/rhode_island.yaml")
+
+
+# ---------------------------------------------------------------------------
+# Measured support
+# ---------------------------------------------------------------------------
+# Loaded once per distinct grid, not once per hazard: sixteen hazards share one
+# grid, and each reader would otherwise refetch its raster sixteen times.
+_REAL_CACHE: dict[tuple[int, str], real_support.RealLayers] = {}
+
+
+def _with_real(s: pd.DataFrame) -> pd.DataFrame:
+    """Overlay measured terrain, soils, land cover and conductor onto a sweep.
+
+    Every support builder ends with this, so a dashboard reflects what Rhode
+    Island measurably is wherever a reader reaches. With no network and no
+    cache the readers return empty and the sweep survives untouched, which is
+    what keeps these scripts runnable offline. See ``examples/real_support.py``
+    for which columns are measured and which stay swept by design.
+    """
+    if not real_support.enabled() or "h3_index_res9" not in s.columns:
+        return s
+    key = (len(s), str(s["h3_index_res9"].iloc[0]))
+    layers = _REAL_CACHE.get(key)
+    if layers is None:
+        layers = real_support.load(s)
+        _REAL_CACHE[key] = layers
+    return real_support.overlay(s, layers)
 
 
 # ---------------------------------------------------------------------------
@@ -115,14 +158,26 @@ def synthesize_met(grid: pd.DataFrame, n_days: int) -> pd.DataFrame:
 
 
 def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
-    chem = met[["h3_index_res9", "date"]].copy()
-    chem["chloride_dry_mg_m2_day"] = 2.0
-    chem["chloride_wet_mg_m2_day"] = 1.0
-    chem["chloride_total_mg_m2_day"] = 3.0
-    chem["chloride_concentration_mg_l"] = 5.0
-    chem["sulfur_dry_mg_m2_day"] = 0.5
-    chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
-    return chem
+    """Deposition chemistry, measured from NADP where it reaches.
+
+    Delegates to ``state_runner``'s builder so the dashboards and a real state
+    run agree on where chemistry comes from. The constants it falls back to are
+    what made the exposed ISO 9223 corrosion rate nearly degenerate; see
+    ``examples/validate_corrosion_iso9223.py``.
+    """
+    from hazard_platform.orchestration.state_runner import _chem_frame_from_met
+
+    frame = met
+    if {"centroid_lat", "centroid_lon"} - set(met.columns):
+        # The synthetic met frame carries no centroids, but the H3 index IS a
+        # location, so there is no need to thread the grid through just for
+        # this.
+        cells = pd.DataFrame({"h3_index_res9": met["h3_index_res9"].unique()})
+        latlng = [h3.cell_to_latlng(c) for c in cells["h3_index_res9"]]
+        cells["centroid_lat"] = [p[0] for p in latlng]
+        cells["centroid_lon"] = [p[1] for p in latlng]
+        frame = met.merge(cells, on="h3_index_res9", how="left")
+    return _chem_frame_from_met(frame)
 
 
 def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -133,14 +188,112 @@ def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["distance_to_coast_km"] = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
     s["marine_exposure"] = (30.0 / s["distance_to_coast_km"]).clip(upper=1.0)
     s["gust_factor"] = 1.7
-    return s
+    return _with_real(s)
 
 
 def _drought_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     s["clay_fraction"] = np.linspace(0.08, 0.45, len(s))
     s["ra_mj_m2_day"] = 25.0
-    return s
+    return _with_real(s)
+
+
+def _flood_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Terrain gradient from flat valley bottoms to steep sandy ridges."""
+    s = grid.copy()
+    n = len(s)
+    s["elevation_m"] = np.linspace(5.0, 180.0, n)
+    s["reference_elevation_m"] = 90.0
+    s["slope_deg"] = np.linspace(0.4, 22.0, n)
+    s["flow_accumulation"] = np.linspace(180.0, 4.0, n)
+    s["hsg"] = np.select(
+        [np.arange(n) < n / 4, np.arange(n) < n / 2, np.arange(n) < 3 * n / 4],
+        ["D", "C", "B"], default="A",
+    )
+    s["awc_mm"] = np.linspace(200.0, 60.0, n)
+    return _with_real(s)
+
+
+def _frost_heave_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Texture gradient from sandy (frost-immune) to silty (lensing)."""
+    s = grid.copy()
+    n = len(s)
+    # Silt is the dominant frost-susceptibility term, so sweeping it across
+    # the grid makes the hazard gradient visible in the choropleth.
+    s["silt_fraction"] = np.linspace(0.05, 0.75, n)
+    s["clay_fraction"] = np.linspace(0.05, 0.40, n)
+    s["awc_mm"] = np.linspace(80.0, 220.0, n)
+    s["slope_deg"] = np.linspace(0.5, 18.0, n)
+    s["flow_accumulation"] = np.linspace(200.0, 5.0, n)
+    s["z0_m"] = 0.1
+    s["land_cover_modifier"] = 0.0
+    s["drainage_limitation"] = np.linspace(0.8, 0.1, n)
+    s["ra_mj_m2_day"] = 20.0
+    return _with_real(s)
+
+
+def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Clay gradient from non-expansive sand to a strongly swelling clay."""
+    s = grid.copy()
+    n = len(s)
+    # Sweeping clay across the grid puts the susceptibility threshold
+    # (~0.20) inside the domain, so the choropleth shows cells that cycle
+    # harmlessly next to cells that do not.
+    s["clay_fraction"] = np.linspace(0.05, 0.60, n)
+    s["awc_mm"] = np.linspace(90.0, 210.0, n)
+    s["canopy_fraction"] = np.linspace(0.0, 0.8, n)
+    s["ra_mj_m2_day"] = 22.0
+    return _with_real(s)
+
+
+def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Coast-normal transect: shoreline to 30 km inland, coast to the SSW."""
+    s = grid.copy()
+    n = len(s)
+    s["distance_to_coast_km"] = np.linspace(0.2, 30.0, n)
+    # A single coast bearing across the demo grid, so the onshore gate is
+    # driven by the wind direction rather than by geometry.
+    s["coast_bearing_deg"] = 200.0
+    s["fetch_km"] = 80.0
+    s["open_water_fraction"] = 0.7
+    s["wind_exposure"] = np.linspace(0.8, 0.3, n)
+    s["canopy_fraction"] = 0.2
+    return _with_real(s)
+
+
+def _wind_fatigue_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Roughness transect from open water to forest.
+
+    Sweeping z0 is what makes this hazard's choropleth interesting: high
+    roughness *protects* here, so the map runs opposite to Wind Loading's.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["z0_m"] = np.geomspace(0.0002, 1.5, n)
+    s["conductor_diameter_m"] = 0.028
+    s["damping_index"] = np.linspace(0.05, 0.6, n)
+    return _with_real(s)
+
+
+def _thermal_sag_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Span transect from short/high to long/low, kept buildable.
+
+    Attachment height rises with span - a long span on a low structure is
+    not a real configuration and would read as violating before any
+    heating. The sweep still crosses the clearance threshold, because
+    clearance margin shrinks even as both grow.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["span_m"] = np.linspace(120.0, 400.0, n)
+    # Height grows with span but slightly slower, so margin tightens along
+    # the transect rather than staying flat.
+    s["attachment_height_m"] = 11.0 + 0.030 * s["span_m"]
+    s["design_clearance_m"] = 7.0
+    s["conductor_diameter_m"] = 0.028
+    s["line_bearing_deg"] = 90.0
+    s["current_a"] = 600.0
+    return _with_real(s)
 
 
 def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
@@ -151,14 +304,14 @@ def _soil_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["storage_capacity_mm"] = 120.0
     s["surface_wetness_index"] = 0.4
     s["lateral_redistribution_factor"] = 0.2
-    return s
+    return _with_real(s)
 
 
 def _corrosion_support(grid: pd.DataFrame) -> pd.DataFrame:
     s = grid.copy()
     coast_km = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
     s["marine_exposure_index"] = (30.0 / coast_km).clip(upper=1.0)
-    return s
+    return _with_real(s)
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +342,81 @@ def run_wind(ctx: RunContext) -> pd.DataFrame:
 
 def run_drought(ctx: RunContext) -> pd.DataFrame:
     return DroughtHazardPipeline().run(ctx.met, _drought_support(ctx.grid))
+
+
+def run_flood(ctx: RunContext) -> pd.DataFrame:
+    return FloodHazardPipeline().run(ctx.met, _flood_support(ctx.grid))
+
+
+def run_frost_heave(ctx: RunContext) -> pd.DataFrame:
+    """Frost Heave Support over the shared met frame."""
+    return FrostHeaveHazardPipeline().run(ctx.met, _frost_heave_support(ctx.grid))
+
+
+def run_wet_dry(ctx: RunContext) -> pd.DataFrame:
+    """Wet-Dry Cycling over the shared met frame."""
+    return WetDryHazardPipeline().run(ctx.met, _wet_dry_support(ctx.grid))
+
+
+def run_salt_spray(ctx: RunContext) -> pd.DataFrame:
+    """Salt Spray, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return SaltSprayHazardPipeline().run(
+        ctx.met, _salt_spray_support(ctx.grid), wind_gold_df=wind_gold,
+    )
+
+
+def run_wind_fatigue(ctx: RunContext) -> pd.DataFrame:
+    """Wind-Induced Fatigue, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return WindFatigueHazardPipeline().run(
+        ctx.met, _wind_fatigue_support(ctx.grid), wind_gold_df=wind_gold,
+    )
+
+
+def _galloping_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Span/spacing transect from short-taut-wide to long-slack-tight.
+
+    This sweep is the model's claim made visible: onset is nearly uniform
+    along it because the weather is shared, yet contact risk runs from
+    negligible to near-certain. Amplitude grows with span and sag while the
+    phase spacing it has to close SHRINKS, so geometry alone moves the
+    hazard across its whole range.
+
+    Line bearing is also swept, so the crosswind component - and with it the
+    excitation - varies independently of speed.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["span_m"] = np.linspace(120.0, 450.0, n)
+    s["sag_fraction"] = np.linspace(0.015, 0.045, n)
+    s["phase_spacing_m"] = np.linspace(7.0, 2.5, n)
+    s["line_bearing_deg"] = np.linspace(0.0, 180.0, n)
+    s["wind_exposure"] = np.linspace(0.8, 0.3, n)
+    return _with_real(s)
+
+
+def run_galloping(ctx: RunContext) -> pd.DataFrame:
+    """Galloping, the only hazard driven by TWO parent golds.
+
+    It needs the Wind gold for site-adjusted sustained speed and the Ice
+    gold for the deposit that makes the section unstable - with no ice there
+    is no galloping however hard the wind blows.
+    """
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    ice_gold = IceHazardPipeline().run(ctx.met, ctx.grid)
+    return GallopingHazardPipeline().run(
+        ctx.met, _galloping_support(ctx.grid),
+        wind_gold_df=wind_gold, ice_gold_df=ice_gold,
+    )
+
+
+def run_thermal_sag(ctx: RunContext) -> pd.DataFrame:
+    """Thermal Sag, driven by the Wind hazard's own gold output."""
+    wind_gold = WindHazardPipeline().run(ctx.met, _wind_support(ctx.grid))
+    return ThermalSagHazardPipeline().run(
+        ctx.met, _thermal_sag_support(ctx.grid), wind_gold_df=wind_gold,
+    )
 
 
 def run_ice(ctx: RunContext) -> pd.DataFrame:
@@ -274,6 +502,19 @@ HAZARDS: list[HazardSpec] = [
                "snow_shedding_support_index", "Tealgrn"),
     HazardSpec("line_slap", "Line Slap", run_line_slap,
                "line_slap_support_index", "Sunsetdark"),
+    HazardSpec("flood", "Flood Support", run_flood, "flood_hazard_index", "PuBu"),
+    HazardSpec("frost_heave", "Frost Heave Support", run_frost_heave,
+               "frost_heave_hazard_index", "Ice"),
+    HazardSpec("wet_dry", "Wet-Dry Cycling", run_wet_dry,
+               "wet_dry_hazard_index", "BrBG"),
+    HazardSpec("salt_spray", "Salt Spray", run_salt_spray,
+               "salt_spray_hazard_index", "Teal"),
+    HazardSpec("wind_fatigue", "Wind-Induced Fatigue", run_wind_fatigue,
+               "wind_fatigue_hazard_index", "Magma"),
+    HazardSpec("thermal_sag", "Thermal Sag", run_thermal_sag,
+               "thermal_sag_hazard_index", "Hot"),
+    HazardSpec("galloping", "Galloping Support", run_galloping,
+               "galloping_hazard_index", "Purp"),
 ]
 
 
@@ -341,7 +582,7 @@ a {{ color: #2b5797; text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 .note {{ color: #666; font-size: .9em; margin-top: 1.5em; }}
 </style></head><body>
-<h1>hazard-platform — all 9 hazard models</h1>
+<h1>hazard-platform — all 16 hazard models</h1>
 <p><a href="{compare.name}"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
 {body}
 <p class="note">Generated by <code>examples/generate_all_hazards.py</code>. Grid is

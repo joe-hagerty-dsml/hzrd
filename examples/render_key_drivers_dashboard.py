@@ -48,21 +48,33 @@ from generate_all_hazards import (
     _chem_frame,
     _corrosion_support,
     _drought_support,
+    _flood_support,
+    _frost_heave_support,
+    _galloping_support,
+    _salt_spray_support,
     _soil_support,
+    _thermal_sag_support,
+    _wet_dry_support,
+    _wind_fatigue_support,
     _wind_support,
     build_h3_grid,
     synthesize_met,
 )
 
-# Snow Shedding + Line Slap use precursor builders so their perturbation
-# pattern is different; this dashboard covers the 7 met-driven hazards.
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import ThermalSagHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
 
 OUT = Path(__file__).parent / "demo_outputs" / "key_drivers_dashboard"
 
@@ -70,23 +82,162 @@ OUT = Path(__file__).parent / "demo_outputs" / "key_drivers_dashboard"
 # ---------------------------------------------------------------------------
 # Per-hazard runner + matching support frame
 # ---------------------------------------------------------------------------
-def _bind(pipeline_cls, support_builder, *, with_chem=False):
-    def _runner(met, support):
+def _resolve_manifest_aliases(met: pd.DataFrame) -> pd.DataFrame:
+    """Translate manifest column names into the ones the pipelines read.
+
+    A manifest parameter is only a real driver if perturbing it reaches the
+    pipeline. ``KeyDriverAnalysis`` *skips* a parameter whose column is
+    missing, so a name mismatch shows up as a silently absent driver rather
+    than an error - which is exactly how these went unnoticed.
+
+    Two mismatches need bridging here:
+
+    One bridge remains, for ``temperature_mean_c``. Galloping's manifest
+    drives MEAN air temperature, because that is what its analytical model is
+    written in, while the pipeline reads ``temperature_min_c`` /
+    ``temperature_max_c``. A production met frame carries all three, so the
+    parameter resolves - but a perturbation of the mean has to be pushed into
+    min and max or the pipeline never sees it.
+
+    An earlier version of this helper also aliased ``relative_humidity_pct``,
+    which was papering over a real defect rather than bridging a name: four
+    hazards read that column, nothing produced it, and they ran on a constant
+    75 % humidity. Both the pipelines and the manifests now use the canonical
+    ``relative_humidity_mean_pct``, so no alias is needed - see
+    :mod:`hazards.met_columns`.
+    """
+    out = met.copy()
+    if "temperature_min_c" in out.columns and "temperature_max_c" in out.columns:
+        out["temperature_mean_c"] = (
+            out["temperature_min_c"] + out["temperature_max_c"]
+        ) / 2.0
+    return out
+
+
+def _apply_mean_temperature(met: pd.DataFrame) -> pd.DataFrame:
+    """Push a perturbed mean temperature back into min/max, keeping the range."""
+    if "temperature_mean_c" not in met.columns:
+        return met
+    out = met.copy()
+    half = (out["temperature_max_c"] - out["temperature_min_c"]) / 2.0
+    out["temperature_min_c"] = out["temperature_mean_c"] - half
+    out["temperature_max_c"] = out["temperature_mean_c"] + half
+    return out
+
+
+def _synthetic_ice_gold(met: pd.DataFrame, support: pd.DataFrame) -> pd.DataFrame:
+    """Ice gold built from the manifest's ``ice_load_index``.
+
+    Galloping consumes the Ice hazard's gold, but the manifest exposes the
+    ice load as a *support* parameter - so the sweep has to drive it. Running
+    the real Ice pipeline here would leave that parameter inert, which is the
+    opposite of what a driver dashboard is for.
+    """
+    load = dict(zip(support["h3_index_res9"], support["ice_load_index"]))
+    ice = met[["h3_index_res9", "date"]].copy()
+    ice["cumulative_icing_exposure_3d"] = (
+        ice["h3_index_res9"].map(load).astype(float)
+    )
+    return ice
+
+
+# Manifest parameters declared with source "chem" are routed onto the SUPPORT
+# frame by `sensitivity.drivers`, so a runner that builds its own chemistry
+# frame silently ignores them. Corrosion's chloride and sulfur drivers were
+# absent from its ranking for exactly that reason - and chloride is the
+# headline corrosion driver, so the ranking was not just incomplete but
+# misleading. These columns are carried on the support frame and copied onto
+# the chemistry frame, which makes the perturbation land.
+_CHEM_DRIVER_COLUMNS = ("chloride_total_mg_m2_day", "sulfur_dry_mg_m2_day")
+
+
+def _chem_frame_from_support(met: pd.DataFrame, support: pd.DataFrame) -> pd.DataFrame:
+    """Chemistry frame with any driver columns taken from ``support``."""
+    chem = _chem_frame(met)
+    for col in _CHEM_DRIVER_COLUMNS:
+        if col in support.columns:
+            per_cell = dict(zip(support["h3_index_res9"], support[col]))
+            chem[col] = chem["h3_index_res9"].map(per_cell).astype(float)
+    return chem
+
+
+def _corrosion_support_with_chem(grid: pd.DataFrame) -> pd.DataFrame:
+    """Corrosion support plus the chemistry columns its manifest drives."""
+    support = _corrosion_support(grid)
+    support["chloride_total_mg_m2_day"] = 3.0
+    support["sulfur_dry_mg_m2_day"] = 0.5
+    return support
+
+
+def _bind(
+    pipeline_cls, support_builder, *, with_chem: bool = False,
+    mean_temp: bool = False,
+) -> tuple:
+    def _runner(met: pd.DataFrame, support: pd.DataFrame) -> pd.DataFrame:
+        frame = _apply_mean_temperature(met) if mean_temp else met
         if with_chem:
-            chem = _chem_frame(met)
-            return pipeline_cls().run(met, chem, support)
-        return pipeline_cls().run(met, support)
+            chem = _chem_frame_from_support(frame, support)
+            return pipeline_cls().run(frame, chem, support)
+        return pipeline_cls().run(frame, support)
     return _runner, support_builder
 
 
+def _bind_wind_gold(
+    pipeline_cls, support_builder, *, mean_temp: bool = False,
+) -> tuple:
+    """For hazards that consume the Wind gold.
+
+    The gold is passed as ``None`` so the pipeline takes its documented met
+    fallback. That is deliberate: every wind parameter in these manifests is
+    a *met* parameter, so routing wind through a parent gold would make the
+    sweep perturb a column the pipeline then overwrites.
+    """
+    def _runner(met: pd.DataFrame, support: pd.DataFrame) -> pd.DataFrame:
+        frame = _apply_mean_temperature(met) if mean_temp else met
+        return pipeline_cls().run(frame, support, None)
+    return _runner, support_builder
+
+
+def _galloping_runner(met: pd.DataFrame, support: pd.DataFrame) -> pd.DataFrame:
+    frame = _apply_mean_temperature(met)
+    return GallopingHazardPipeline().run(
+        frame, support, None, _synthetic_ice_gold(frame, support),
+    )
+
+
+def _galloping_support_with_ice(grid: pd.DataFrame) -> pd.DataFrame:
+    """Galloping support plus the ice-load column its manifest drives."""
+    support = _galloping_support(grid)
+    support["ice_load_index"] = 2.0
+    return support
+
+
+# Fourteen of the sixteen hazards. Snow Shedding and Line Slap are absent
+# for a measured reason, not an oversight: their precursor builders
+# synthesize their own forcing from the domain mock instead of consuming a
+# met frame, so a met perturbation cannot reach them at all - and one run of
+# either pipeline over a short range takes minutes, against the hundreds of
+# runs a sweep needs (9 points x 3 curves, a 2-D surface, 30 Monte-Carlo
+# draws, Sobol and structural ensembles on top).
 RUNNERS: dict[str, tuple] = {
-    "wind":     _bind(WindHazardPipeline, _wind_support),
-    "drought":  _bind(DroughtHazardPipeline, _drought_support),
-    "ice":      _bind(IceHazardPipeline, lambda g: g.copy()),
-    "snow":     _bind(SnowHazardPipeline, lambda g: g.copy()),
-    "soil":     _bind(SoilHazardPipeline, _soil_support),
-    "thermal":  _bind(ThermalHazardPipeline, lambda g: g.copy()),
-    "corrosion": _bind(CorrosionHazardPipeline, _corrosion_support, with_chem=True),
+    "wind":         _bind(WindHazardPipeline, _wind_support),
+    "drought":      _bind(DroughtHazardPipeline, _drought_support),
+    "ice":          _bind(IceHazardPipeline, lambda g: g.copy()),
+    "snow":         _bind(SnowHazardPipeline, lambda g: g.copy()),
+    "soil":         _bind(SoilHazardPipeline, _soil_support),
+    "thermal":      _bind(ThermalHazardPipeline, lambda g: g.copy()),
+    "corrosion":    _bind(
+        CorrosionHazardPipeline, _corrosion_support_with_chem, with_chem=True,
+    ),
+    "flood":        _bind(FloodHazardPipeline, _flood_support),
+    "frost_heave":  _bind(FrostHeaveHazardPipeline, _frost_heave_support),
+    "wet_dry":      _bind(WetDryHazardPipeline, _wet_dry_support),
+    "salt_spray":   _bind_wind_gold(SaltSprayHazardPipeline, _salt_spray_support),
+    "wind_fatigue": _bind_wind_gold(
+        WindFatigueHazardPipeline, _wind_fatigue_support, mean_temp=True,
+    ),
+    "thermal_sag":  _bind_wind_gold(ThermalSagHazardPipeline, _thermal_sag_support),
+    "galloping":    (_galloping_runner, _galloping_support_with_ice),
 }
 
 
@@ -168,6 +319,13 @@ table.dt th {{ background: #f5f7fa; text-align: left; }}
 <p class="note">Baseline aggregated H = <b>{baseline_H:.4f}</b>.
 Elasticity = (x/H) · ∂H/∂x ; share = |elasticity| / Σ|elasticity| × 100 %.
 UQ samples each parameter from a log-normal multiplier with σ = 10 % around its baseline.</p>
+<p class="note"><b>Reading a zero elasticity.</b> A parameter can reach the
+index only through a <i>domain-wide min-max normalization</i>, and min-max is
+invariant to an additive shift &mdash; so perturbing that whole column leaves
+every normalized value unchanged and the elasticity is exactly 0. Corrosion&rsquo;s
+chloride and sulfur loadings are the clearest case. It does not mean the
+parameter is irrelevant: it means it moves the <i>relative ranking</i> between
+cells rather than the domain-mean H this analysis measures.</p>
 {section_html}
 </body></html>
 """)
@@ -252,6 +410,11 @@ section {{ margin-bottom: 2em; }}
 1D response curves for top-3 drivers, 2D response surface over top-2,
 Monte-Carlo UQ violin + variance-share donut, and the underlying driver
 table. Grid: 25 cells × 14 winter days, synthetic gridMET-shape met.</p>
+<p class="note"><b>Coverage: 14 of the 16 hazard models.</b> Snow Shedding and
+Line Slap are absent because their precursor builders synthesize their own
+forcing instead of consuming a met frame &mdash; a met perturbation cannot reach
+them &mdash; and one pipeline run takes minutes against the hundreds a sweep
+needs.</p>
 </body></html>
 """)
     return p
@@ -265,7 +428,7 @@ def main() -> int:
 
     print("Building tiny grid + 14-day winter met for the sensitivity sweep...")
     grid = build_h3_grid(25)
-    met = synthesize_met(grid, n_days=14)
+    met = _resolve_manifest_aliases(synthesize_met(grid, n_days=14))
     print(f"  -> {len(grid)} cells × 14 days = {len(met):,} met rows")
 
     per_hazard_sens: dict[str, pd.DataFrame] = {}

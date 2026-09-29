@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 from pathlib import Path
 
@@ -149,6 +150,80 @@ def test_url_template_carries_bbox_and_dates(tmp_path: Path, monkeypatch) -> Non
     assert "south=41.095" in captured["url"]
     assert "west=-71.907" in captured["url"]
     assert "east=-71.12" in captured["url"]
-    assert "time_start=2020-12-15" in captured["url"]
-    assert "time_end=2020-12-17" in captured["url"]
-    assert "accept=netcdf4" in captured["url"]
+    # The download covers the WHOLE YEAR, not the requested window, because
+    # the cache key is (var, year, bbox) and says nothing about dates. When the
+    # URL carried the request window instead, a 10-day run cached a 10-day file
+    # and a later 30-day run over the same year and bbox hit that key and
+    # silently reshaped 10 days of weather into a 30-day request - no error, the
+    # hazards just ran on a third of the forcing. Found on a live Rhode Island
+    # run. The download now matches what the key promises.
+    assert "time_start=2020-01-01" in captured["url"]
+    assert "time_end=2020-12-31" in captured["url"]
+    assert "2020-12-15" not in captured["url"]
+    # NetCDF3, not netcdf4: the live server answers a netcdf4 request with
+    # HTTP 500 "-101: NetCDF: HDF error".
+    assert "accept=netcdf&" in captured["url"] or captured["url"].endswith(
+        "accept=netcdf",
+    )
+    # NCSS rejects a request with no variable ("No variables requested"), and
+    # the name is the CF one, not the short name in the path.
+    assert "var=air_temperature" in captured["url"]
+    # Port 8443 is unreachable from many networks; 443 serves the same paths.
+    assert ":8443" not in captured["url"]
+
+
+def test_the_cache_key_matches_what_the_download_covers(tmp_path, monkeypatch) -> None:
+    """Two windows in the same year must share a cache entry AND be valid.
+
+    This is the regression guard for the defect above: sharing the entry is
+    correct only because the entry now holds the whole year. If the URL ever
+    goes back to carrying the request window, the two runs below would share a
+    key while holding different data - and the second would silently get the
+    first one's shorter window.
+    """
+    urls: list[str] = []
+
+    class _FakeResponse:
+        status_code = 200
+
+        def __enter__(self): return self
+        def __exit__(self, *exc): return None
+        def raise_for_status(self): pass
+        def iter_content(self, chunk_size=1): yield b""
+
+    monkeypatch.setattr(
+        "requests.get", lambda url, **kw: (urls.append(url), _FakeResponse())[1],
+    )
+    reader = GridMETReader(cache=SourceCache(root=tmp_path))
+    ri = bbox_for_state("RI")
+    short = ReadRequest(state=ri, start=_dt.date(2020, 12, 22),
+                        end=_dt.date(2020, 12, 31), variables=("tmmx",))
+    long_ = ReadRequest(state=ri, start=_dt.date(2020, 12, 2),
+                        end=_dt.date(2020, 12, 31), variables=("tmmx",))
+
+    assert reader._cache_path("tmmx", 2020, short) == reader._cache_path(
+        "tmmx", 2020, long_,
+    )
+    for request in (short, long_):
+        with contextlib.suppress(Exception):
+            reader._fetch(request)
+    assert urls, "no download attempted"
+    for url in urls:
+        assert "time_start=2020-01-01" in url
+        assert "time_end=2020-12-31" in url
+
+
+def test_coverage_shortfall_is_reported(caplog) -> None:
+    """A short frame must say so rather than pass silently."""
+    reader = GridMETReader(cache=SourceCache(root=Path("/tmp")))
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2020-12-29", "2020-12-30", "2020-12-31"]).date,
+    })
+    request = ReadRequest(
+        state=bbox_for_state("RI"), start=_dt.date(2020, 12, 2),
+        end=_dt.date(2020, 12, 31),
+    )
+    with caplog.at_level("WARNING"):
+        reader._assert_covers(frame, request)
+    assert "coverage short" in caplog.text
+

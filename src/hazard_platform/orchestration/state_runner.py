@@ -37,28 +37,68 @@ import datetime
 import logging
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from hazard_platform.config.loader import load_domain_config
 from hazard_platform.config.models import BoundingBox, DomainConfig
 from hazard_platform.foundation.resolution import build_resolution_crosswalk
+from hazard_platform.foundation.terrain import kernels as _terrain_kernels
+from hazard_platform.foundation.terrain.config import TerrainFoundationConfig
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
 from hazard_platform.hazards.drought.pipeline import DroughtHazardPipeline
+from hazard_platform.hazards.flood.pipeline import FloodHazardPipeline
+from hazard_platform.hazards.frost_heave.pipeline import FrostHeaveHazardPipeline
+from hazard_platform.hazards.galloping.pipeline import GallopingHazardPipeline
 from hazard_platform.hazards.ice.pipeline import IceHazardPipeline
+from hazard_platform.hazards.salt_spray.pipeline import SaltSprayHazardPipeline
 from hazard_platform.hazards.snow.pipeline import SnowHazardPipeline
 from hazard_platform.hazards.soil.pipeline import SoilHazardPipeline
 from hazard_platform.hazards.thermal.pipeline import ThermalHazardPipeline
+from hazard_platform.hazards.thermal_sag.pipeline import ThermalSagHazardPipeline
+from hazard_platform.hazards.wet_dry.pipeline import WetDryHazardPipeline
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+from hazard_platform.hazards.wind_fatigue.pipeline import WindFatigueHazardPipeline
 from hazard_platform.orchestration.state_bbox import (
     StateBBox,
     bbox_for_state,
     recommend_h3_resolution,
 )
 from hazard_platform.sources import GridMETReader
+from hazard_platform.sources import landcover as _nlcd
+from hazard_platform.sources import nadp as _nadp
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
+from hazard_platform.sources.elevation import (
+    cell_terrain as _dep_cell_terrain,
+)
+from hazard_platform.sources.elevation import (
+    fetch_elevation_raster as _dep_fetch,
+)
+from hazard_platform.sources.landcover import (
+    cell_landcover as _nlcd_cell_landcover,
+)
+from hazard_platform.sources.landcover import (
+    fetch_nlcd_raster as _nlcd_fetch,
+)
+from hazard_platform.sources.soils import (
+    cell_soils as _sda_cell_soils,
+)
+from hazard_platform.sources.transmission import (
+    BBox as _TxBBox,
+)
+from hazard_platform.sources.transmission import (
+    assert_complete as _tx_assert_complete,
+)
+from hazard_platform.sources.transmission import (
+    conductor_cells as _tx_conductor_cells,
+)
+from hazard_platform.sources.transmission import (
+    fetch_transmission_lines as _tx_fetch,
+)
 from hazard_platform.spatial.domain import build_fine_grid
 
 logging.basicConfig(
@@ -187,9 +227,391 @@ NLCD_Z0_M = {
     95: 0.03,   # emergent herbaceous wetlands
 }
 
+# Canopy-cover proxy per NLCD class, for foundation.moisture.surface_retention.
+# Forested classes hold surface moisture and damp the drying half of a cycle.
+NLCD_CANOPY_FRACTION: dict[int, float] = {
+    11: 0.0,   # open water
+    21: 0.10,  # developed, open space
+    22: 0.08,  # developed, low intensity
+    23: 0.05,  # developed, medium intensity
+    24: 0.02,  # developed, high intensity
+    31: 0.0,   # barren
+    41: 0.85,  # deciduous forest
+    42: 0.90,  # evergreen forest
+    43: 0.88,  # mixed forest
+    52: 0.40,  # shrub/scrub
+    71: 0.15,  # grassland
+    81: 0.10,  # pasture/hay
+    82: 0.08,  # cultivated crops
+    90: 0.75,  # woody wetlands
+    95: 0.25,  # emergent herbaceous wetlands
+}
+
+
+
+def _conductor_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell conductor attributes for the state, or an empty frame.
+
+    Replaces the constant ``line_bearing_deg = 90.0`` with the measured axis
+    of the transmission lines that actually run through each cell. That
+    constant is load-bearing: galloping, thermal sag and salt spray all
+    resolve wind onto the conductor axis, and on Rhode Island only about a
+    fifth of conductor-carrying cells run within 15 degrees of east-west.
+    Validated in ``examples/validate_conductor_alignment.py``, which measured
+    the constant sending two hazards wrong in OPPOSITE directions: galloping
+    onset identically zero under a westerly wind (a wind parallel to the
+    assumed axis has no crosswind component, so the hazard cannot fire), and
+    thermal sag overstated by ~0.44 m because a parallel wind receives only
+    the 0.35 parallel-wind cooling floor.
+
+    Never fatal. The fetch is cached, but a run with no cache and no network
+    still has to produce hazards, so a failure here logs and returns empty -
+    and the caller falls back to the documented default rather than dying.
+    """
+    cache_path = cache.root / "transmission" / f"hifld_{state.code.lower()}.geojson"
+    try:
+        payload = _tx_fetch(
+            _TxBBox(state.min_lon, state.min_lat, state.max_lon, state.max_lat),
+            cache_path=cache_path,
+        )
+        _tx_assert_complete(payload)
+        cells = _tx_conductor_cells(
+            payload.get("features", []), resolution=h3_resolution,
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "transmission layer unavailable (%s: %s); falling back to the "
+            "default line bearing", type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no transmission conductor found for %s", state.code)
+        return cells
+    logger.info(
+        "transmission: %d cells carry conductor (%.0f km), %d junction cells",
+        len(cells), cells["conductor_km"].sum(),
+        int((cells["bearing_spread_deg"] > 20.0).sum()),
+    )
+    return cells
+
+
+def _terrain_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell elevation and slope from the USGS 3DEP DEM, or empty.
+
+    Slope is the most consequential thing the mock generators invent: it drives
+    flood routing and the topographic wetness index, soil saturation,
+    frost-heave drainage and the shrink-swell term in drought. Measured on
+    Rhode Island, real per-cell slope at res 8 averages **2.65 degrees** while
+    the mock hands out a linspace from 0.5 to 20 - so most of a genuinely flat
+    state was being treated as hill country. (An earlier reading of 1.4 came
+    from a land mask that admitted the Atlantic; see
+    :data:`~hazard_platform.sources.elevation.MASK_EXACT_ZERO_AS_WATER`.)
+
+    Never fatal, for the same reason as :func:`_conductor_layer`: a run with no
+    cache and no network must still produce hazards, on the mock terrain, with
+    a warning rather than a traceback.
+    """
+    cache_path = cache.root / "elevation" / f"dep_{state.code.lower()}.tif"
+    try:
+        window = _dep_fetch(
+            state.min_lon, state.min_lat, state.max_lon, state.max_lat,
+            cache_path=cache_path,
+        )
+        cells = _dep_cell_terrain(window, resolution=h3_resolution)
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "terrain layer unavailable (%s: %s); falling back to mock terrain",
+            type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no land pixels found for %s", state.code)
+        return cells
+    logger.info(
+        "terrain: %d cells from 3DEP, elevation %.0f-%.0f m, slope mean %.2f deg",
+        len(cells), cells["elevation_m"].min(), cells["elevation_m"].max(),
+        cells["slope_deg"].mean(),
+    )
+    return cells
+
+
+def _apply_terrain_attributes(
+    sup: pd.DataFrame, terrain: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured elevation and slope onto the base support frame.
+
+    Applied to the SHARED frame before the per-hazard frames are derived from
+    it, so every hazard that reads slope - flood, soil, frost_heave, drought,
+    wind - sees the same measured value rather than each deriving its own from
+    the mock.
+
+    Cells with no land pixels keep the mock value: they are ocean, and a
+    hazard scoring open water is a separate question from a hazard scoring the
+    wrong slope.
+    """
+    if terrain.empty:
+        return sup
+    out = sup.copy()
+    for column in ("elevation_m", "slope_deg"):
+        measured = out["h3_index_res9"].map(
+            dict(zip(terrain["h3_index"], terrain[column])),
+        )
+        out[column] = measured.fillna(out[column])
+    out["elevation_range_m"] = out["h3_index_res9"].map(
+        dict(zip(terrain["h3_index"], terrain["elevation_range_m"])),
+    ).fillna(0.0)
+    matched = int(out["h3_index_res9"].isin(set(terrain["h3_index"])).sum())
+    logger.info(
+        "  terrain: %d of %d cells got measured elevation and slope",
+        matched, len(out),
+    )
+    return out
+
+
+def _landcover_layer(
+    state: StateBBox, h3_resolution: int, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell land cover, canopy and impervious cover from NLCD, or empty.
+
+    Land cover reaches more hazards than any other static layer, because
+    ``nlcd_class`` sets aerodynamic roughness: wind loading reads z0 directly,
+    and wind fatigue reads it the opposite way round, so a wrong class moves
+    two hazards in opposite directions. Canopy feeds the drying half of
+    wet-dry cycling and the shielding term in salt spray, and open-water
+    fraction gates marine exposure.
+
+    The mock drew classes from a spatially-correlated random field with
+    state-level class weights, so the *proportions* were plausible but no
+    individual cell corresponded to what is on the ground.
+
+    Two things this layer adds that a single class cannot. Canopy and
+    impervious cover arrive as measured percentages rather than per-class
+    constants, and the class mix is reported as fractions: at res 9 the modal
+    class holds only 66 % of a cell on average, and **31 % of cells have no
+    majority class at all**, so a single label is a lossy summary that the
+    fractions let a consumer see through.
+
+    Never fatal, as with the terrain, soils and conductor layers.
+    """
+    root = cache.root / "landcover"
+    code = state.code.lower()
+    box = (state.min_lon, state.min_lat, state.max_lon, state.max_lat)
+    try:
+        window, palette = _nlcd_fetch(
+            *box, layer=_nlcd.LANDCOVER_LAYER,
+            cache_path=root / f"nlcd_landcover_{code}.tif",
+        )
+        canopy_win, _ = _nlcd_fetch(
+            *box, layer=_nlcd.CANOPY_LAYER,
+            cache_path=root / f"nlcd_canopy_{code}.tif",
+        )
+        imp_win, _ = _nlcd_fetch(
+            *box, layer=_nlcd.IMPERVIOUS_LAYER,
+            cache_path=root / f"nlcd_impervious_{code}.tif",
+        )
+        cells = _nlcd_cell_landcover(
+            window, palette, resolution=h3_resolution,
+            canopy=_nlcd.decode_percent(canopy_win),
+            impervious=_nlcd.decode_percent(
+                imp_win, nodata=_nlcd.IMPERVIOUS_NODATA,
+            ),
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "landcover layer unavailable (%s: %s); falling back to mock "
+            "land cover", type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if cells.empty:
+        logger.warning("no classified NLCD pixels found for %s", state.code)
+        return cells
+    logger.info(
+        "landcover: %d cells, modal-class share mean %.2f, canopy mean %.0f%%, "
+        "impervious mean %.0f%%",
+        len(cells), cells["nlcd_class_fraction"].mean(),
+        cells["canopy_cover_pct"].mean(), cells["impervious_pct"].mean(),
+    )
+    return cells
+
+
+def _apply_landcover_attributes(
+    sup: pd.DataFrame, landcover: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured land cover onto the shared support frame.
+
+    Applied before the per-hazard frames are derived, so wind and wind fatigue
+    both read the same measured roughness class rather than each deriving one
+    from the mock.
+
+    Cells with no classified pixel keep the mock class: they are open ocean
+    outside the NLCD extent, and a null class must not be read as water, which
+    is a real class with a real roughness.
+    """
+    if landcover.empty:
+        return sup
+    out = sup.copy()
+    measured = out["h3_index_res9"].map(
+        dict(zip(landcover["h3_index"], landcover["nlcd_class"])),
+    )
+    out["nlcd_class"] = measured.fillna(out["nlcd_class"]).astype(int)
+    # Measured percentages replace the per-class constants downstream.
+    for column in ("canopy_cover_pct", "impervious_pct", "nlcd_class_fraction"):
+        if column in landcover.columns:
+            out[f"nlcd_{column}"] = out["h3_index_res9"].map(
+                dict(zip(landcover["h3_index"], landcover[column])),
+            )
+    for group in _nlcd.CLASS_GROUPS:
+        name = f"{group}_fraction"
+        out[f"nlcd_{name}"] = out["h3_index_res9"].map(
+            dict(zip(landcover["h3_index"], landcover[name])),
+        )
+    logger.info(
+        "  landcover: %d of %d cells got a measured NLCD class",
+        int(out["h3_index_res9"].isin(set(landcover["h3_index"])).sum()),
+        len(out),
+    )
+    return out
+
+
+def _soils_layer(
+    state: StateBBox, hex_grid: pd.DataFrame, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell soil properties from SSURGO, or an empty frame.
+
+    Four hazards read soils: frost heave needs silt and clay for frost
+    susceptibility - its triad rests on a frost-susceptible soil - wet-dry needs
+    clay for shrink-swell, soil saturation needs available water capacity, and
+    flood needs the hydrologic soil group.
+
+    Flood's HSG is the reason this matters most. It was derived from clay
+    percentage, and measured against SSURGO on 841 Rhode Island land cells that
+    proxy is **right 21 % of the time**. Because the soils here are sandy - clay
+    averages 5 % - the proxy calls almost everything group A, free-draining;
+    the real distribution is B 283, D 262, C 106, A 174. **262 cells the proxy
+    calls A are really D**, the most runoff-prone class, because HSG accounts
+    for depth to restrictive layer and depth to water table, so sandy soil over
+    a shallow water table is D with no clay in it at all. The AWC proxy is
+    similarly low: 103 mm against a real 259, with its 250 mm cap exceeded in
+    308 of 841 cells.
+
+    Never fatal, as with the terrain and conductor layers.
+    """
+    cells = hex_grid[["h3_index_res9", "centroid_lat", "centroid_lon"]].rename(
+        columns={"h3_index_res9": "h3_index"},
+    )
+    root = cache.root / "soils"
+    try:
+        soils = _sda_cell_soils(
+            cells,
+            mukey_cache=root / f"ssurgo_mukeys_{state.code.lower()}.json",
+            property_cache=root / f"ssurgo_props_{state.code.lower()}.json",
+        )
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "soils layer unavailable (%s: %s); falling back to mock soils",
+            type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    if soils.empty:
+        logger.warning("no SSURGO map units found for %s", state.code)
+        return soils
+    logger.info(
+        "soils: %d cells mapped, %d with horizon data, %d map units",
+        len(soils), int(soils["has_soil_data"].sum()), soils["mukey"].nunique(),
+    )
+    return soils
+
+
+def _apply_soil_attributes(
+    sup: pd.DataFrame, soils: pd.DataFrame,
+) -> pd.DataFrame:
+    """Overlay measured soil properties onto the shared support frame.
+
+    Applied before the per-hazard frames derive from it, so flood, soil,
+    frost_heave, wet_dry and drought all read the same measured soil.
+
+    Cells without horizon data keep the mock values. Those are water and some
+    urban map units - 16 % of Rhode Island land cells - and a null clay fraction
+    must not be read as zero clay.
+    """
+    if soils.empty:
+        return sup
+    usable = soils[soils["has_soil_data"]]
+    if usable.empty:
+        return sup
+    out = sup.copy()
+    for target, source in (
+        ("clay_pct", "clay_pct"), ("silt_pct", "silt_pct"),
+        ("sand_pct", "sand_pct"),
+    ):
+        measured = out["h3_index_res9"].map(
+            dict(zip(usable["h3_index"], usable[source])),
+        )
+        out[target] = measured.fillna(out[target])
+    # Carried through so the per-hazard builders can use the REAL class and
+    # capacity instead of deriving a proxy from clay percentage.
+    for column in (
+        "hydgrp", "hydgrp_design", "drainagecl", "awc_mm", "hsg_runoff_index",
+    ):
+        # A caller may hand over a frame from an older reader that lacks one of
+        # these; a missing column is a column with no measurement, not a crash.
+        if column not in usable.columns:
+            continue
+        out[f"ssurgo_{column}"] = out["h3_index_res9"].map(
+            dict(zip(usable["h3_index"], usable[column])),
+        )
+    logger.info(
+        "  soils: %d of %d cells got measured clay/silt/sand",
+        int(out["h3_index_res9"].isin(set(usable["h3_index"])).sum()), len(out),
+    )
+    return out
+
+
+def _apply_conductor_attributes(
+    frames: dict[str, pd.DataFrame], conductor: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Overlay measured conductor attributes onto the support frames.
+
+    Cells with no transmission line keep the configured default, and are
+    flagged rather than dropped: dropping them would change which cells
+    appear in the gold tables, and HIFLD covers TRANSMISSION only - the
+    distribution network that blankets the rest of the state is not in it, so
+    "no conductor here" is a statement about transmission, not about wires.
+    """
+    if conductor.empty:
+        return frames
+    bearing = dict(zip(conductor["h3_index"], conductor["line_bearing_deg"]))
+    km = dict(zip(conductor["h3_index"], conductor["conductor_km"]))
+    out = {}
+    for key, frame in frames.items():
+        if "line_bearing_deg" not in frame.columns:
+            out[key] = frame
+            continue
+        updated = frame.copy()
+        measured = updated["h3_index_res9"].map(bearing)
+        updated["line_bearing_deg"] = measured.fillna(
+            updated["line_bearing_deg"],
+        )
+        updated["conductor_km"] = updated["h3_index_res9"].map(km).fillna(0.0)
+        matched = int(measured.notna().sum())
+        logger.info(
+            "  %s: %d of %d cells got a measured bearing",
+            key, matched, len(updated),
+        )
+        out[key] = updated
+    return out
+
 
 def _mock_support_frames(
-    domain: DomainConfig, hex_grid: pd.DataFrame,
+    domain: DomainConfig,
+    hex_grid: pd.DataFrame,
+    measured_terrain: pd.DataFrame | None = None,
+    measured_soils: pd.DataFrame | None = None,
+    measured_landcover: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Build per-hazard support frames using the existing mock generators.
 
@@ -220,6 +642,18 @@ def _mock_support_frames(
         ],
         axis=1,
     )
+    # Real elevation and slope replace the mock ones HERE, on the shared frame,
+    # before the per-hazard frames are derived from it - so flood, soil,
+    # frost_heave, drought and wind all read the same measured terrain.
+    sup = _apply_terrain_attributes(
+        sup, pd.DataFrame() if measured_terrain is None else measured_terrain,
+    )
+    sup = _apply_soil_attributes(
+        sup, pd.DataFrame() if measured_soils is None else measured_soils,
+    )
+    sup = _apply_landcover_attributes(
+        sup, pd.DataFrame() if measured_landcover is None else measured_landcover,
+    )
 
     # Wind support
     wind = sup.copy()
@@ -247,17 +681,251 @@ def _mock_support_frames(
     corrosion_sup = base.copy()
     corrosion_sup["marine_exposure_index"] = wind["marine_exposure"]
 
+    # Flood support — terrain routing + soil hydrologic group.
+    flood_sup = sup.copy()
+    # NRCS hydrologic soil group proxied from clay content until a real
+    # gSSURGO HSG attribute is ingested: sandier soils infiltrate (A),
+    # clayey soils shed (D).
+    clay_pct = sup["clay_pct"]
+    # Real SSURGO class where we have it, the clay proxy only as a fallback.
+    # The proxy is right 21 % of the time (measured on 841 RI land cells): HSG
+    # accounts for depth to restrictive layer and to water table, so sandy soil
+    # over a shallow water table is group D with almost no clay, and the proxy
+    # calls it A - free-draining - understating runoff badly.
+    proxy_hsg = np.select(
+        [clay_pct < 10.0, clay_pct < 20.0, clay_pct < 35.0],
+        ["A", "B", "C"],
+        default="D",
+    )
+    # The DESIGN class, not the raw one: flood's hsg_to_base holds only
+    # A/B/C/D, so a dual "A/D" would miss it and take base_default 0.30 in
+    # place of D's 0.55 - see sources.soils.design_hydgrp.
+    if "ssurgo_hydgrp_design" in sup.columns:
+        flood_sup["hsg"] = sup["ssurgo_hydgrp_design"].fillna(
+            pd.Series(proxy_hsg, index=sup.index),
+        )
+    elif "ssurgo_hydgrp" in sup.columns:
+        flood_sup["hsg"] = sup["ssurgo_hydgrp"].fillna(pd.Series(proxy_hsg, index=sup.index))
+    else:
+        flood_sup["hsg"] = proxy_hsg
+    # Available water capacity: measured where SSURGO has it. The silt proxy
+    # below averages 103 mm against a real 259, and its 250 mm cap was exceeded
+    # in 308 of 841 cells.
+    proxy_awc = (50.0 + sup["silt_pct"] * 2.0).clip(40.0, 250.0)
+    flood_sup["awc_mm"] = (
+        sup["ssurgo_awc_mm"].fillna(proxy_awc)
+        if "ssurgo_awc_mm" in sup.columns else proxy_awc
+    )
+    # Flow-accumulation proxy: no DEM-derived accumulation grid is wired
+    # yet, so gentle low-lying cells are treated as collecting more
+    # upslope area. Replace once foundation.spatial emits real MFD
+    # accumulation from the state DEM.
+    elev = sup["elevation_m"]
+    elev_ref = float(elev.mean())
+    flood_sup["reference_elevation_m"] = elev_ref
+    relief_rank = (elev_ref - elev).clip(lower=0.0) / max(
+        float(elev.std() or 1.0), 1.0,
+    )
+    flood_sup["flow_accumulation"] = (
+        10.0 + 40.0 * relief_rank / (1.0 + sup["slope_deg"].clip(lower=0.0))
+    ).clip(1.0, 500.0)
+
+    # Frost heave support — soil texture drives ice lensing, terrain drives
+    # the water supply to the freezing front.
+    frost_sup = sup.copy()
+    # Silt is the dominant frost-susceptibility term (Casagrande): fine
+    # enough for cryosuction, permeable enough to actually feed a lens.
+    frost_sup["silt_fraction"] = (sup["silt_pct"] / 100.0).clip(0.0, 0.9)
+    frost_sup["clay_fraction"] = (sup["clay_pct"] / 100.0).clip(0.0, 0.6)
+    frost_sup["awc_mm"] = flood_sup["awc_mm"]
+    frost_sup["flow_accumulation"] = flood_sup["flow_accumulation"]
+    frost_sup["z0_m"] = wind["z0_m"]
+    frost_sup["land_cover_modifier"] = 0.0
+    # Drainage limitation stands in for the soil-state engine output until
+    # that table is wired: clayey, flat cells shed meltwater worst, which
+    # is what drives spring thaw weakening.
+    frost_sup["drainage_limitation"] = (
+        0.3 * (sup["clay_pct"] / 100.0).clip(0.0, 1.0)
+        + 0.7 * (1.0 - (sup["slope_deg"] / 15.0).clip(0.0, 1.0))
+    ).clip(0.0, 1.0)
+    frost_sup["ra_mj_m2_day"] = 20.0
+
+    # Wet-dry cycling support — clay drives expansiveness, AWC buffers the
+    # swing, canopy moderates the surface drying half.
+    wet_dry_sup = sup.copy()
+    wet_dry_sup["clay_fraction"] = (sup["clay_pct"] / 100.0).clip(0.0, 0.7)
+    wet_dry_sup["awc_mm"] = flood_sup["awc_mm"]
+    # Measured NLCD tree-canopy cover where the layer reached this cell,
+    # falling back to the per-class proxy where it did not. Forested classes
+    # retain surface moisture and damp the drying half of a cycle.
+    canopy_proxy = wet_dry_sup["nlcd_class"].map(NLCD_CANOPY_FRACTION).fillna(0.2)
+    if "nlcd_canopy_cover_pct" in wet_dry_sup.columns:
+        wet_dry_sup["canopy_fraction"] = (
+            (wet_dry_sup["nlcd_canopy_cover_pct"] / 100.0)
+            .clip(0.0, 1.0).fillna(canopy_proxy)
+        )
+    else:
+        wet_dry_sup["canopy_fraction"] = canopy_proxy
+    wet_dry_sup["ra_mj_m2_day"] = 22.0
+
+    # Salt spray support — the onshore gate needs a coastline BEARING, not
+    # just a distance, and the bearing is the more consequential of the two.
+    salt_sup = sup.copy()
+    salt_sup["distance_to_coast_km"] = sup["distance_to_coast_km"].clip(lower=0.0)
+    # Bearing proxy: no coastline geometry is wired yet, so this points at
+    # the domain's seaward side (the mean bearing from each cell toward the
+    # lowest-elevation, nearest-coast quadrant). Replace once
+    # foundation.spatial emits a real nearest-coast bearing — a wrong
+    # bearing is worse than a wrong distance here, because it gates
+    # everything rather than scaling it.
+    salt_sup["coast_bearing_deg"] = _coast_bearing_proxy(sup)
+    salt_sup["fetch_km"] = 50.0
+    # The modal class can only ever say water or not-water. The measured
+    # class mix gives the actual within-cell fraction, which is what the
+    # marine-exposure term wants.
+    water_proxy = _terrain_kernels.open_water_fraction_from_nlcd(
+        sup["nlcd_class"].to_numpy(),
+    )
+    if "nlcd_water_fraction" in sup.columns:
+        salt_sup["open_water_fraction"] = (
+            sup["nlcd_water_fraction"].fillna(pd.Series(water_proxy, index=sup.index))
+        )
+    else:
+        salt_sup["open_water_fraction"] = water_proxy
+    salt_sup["wind_exposure"] = wind["marine_exposure"]
+    salt_sup["canopy_fraction"] = wet_dry_sup["canopy_fraction"]
+
+    # Wind fatigue support — roughness is the key term, and it works the
+    # OPPOSITE way from the Wind Loading model: high z0 raises turbulence,
+    # which breaks up coherent vortex shedding and protects the conductor.
+    wind_fatigue_sup = sup.copy()
+    wind_fatigue_sup["z0_m"] = wind["z0_m"]
+    # Conductor properties are asset attributes, not terrain. Until an asset
+    # registry is wired these are fleet-typical constants, so the spatial
+    # pattern in this hazard comes entirely from roughness and wind.
+    wind_fatigue_sup["conductor_diameter_m"] = 0.028
+    wind_fatigue_sup["damping_index"] = 0.3
+
+    # Thermal sag support — this hazard is driven almost entirely by ASSET
+    # attributes (span, attachment height, design clearance, loading) rather
+    # than by terrain, and no asset registry is wired yet. The values below
+    # are fleet-typical constants, so the spatial pattern here comes only
+    # from weather. That makes span/height/current the DOMINANT uncertainty
+    # for this hazard, more than any met input: geometry decides whether a
+    # given conductor temperature is harmless or a clearance violation.
+    #
+    # Span and attachment height must be set as a coherent PAIR - a long
+    # span on a low structure is not a buildable configuration and would
+    # report every cell as already violating before any heating.
+    thermal_sag_sup = sup.copy()
+    thermal_sag_sup["span_m"] = 250.0
+    thermal_sag_sup["attachment_height_m"] = 18.0
+    thermal_sag_sup["design_clearance_m"] = 7.0
+    thermal_sag_sup["conductor_diameter_m"] = 0.028
+    thermal_sag_sup["current_a"] = 500.0
+    # Line bearing proxy: no circuit geometry is ingested, so assume
+    # east-west. Orientation matters because a crosswind cools far better
+    # than a parallel one, and two identical circuits can run tens of
+    # degrees apart on this alone.
+    thermal_sag_sup["line_bearing_deg"] = 90.0
+
+    # Galloping support — the only hazard needing BOTH conductor geometry
+    # and line orientation, because amplitude scales with span while the
+    # phase spacing it has to close does not, and only the crosswind
+    # component excites the motion. Asset attributes again, so constants
+    # until a registry exists; span/sag/spacing are set as a coherent set
+    # for a typical distribution line.
+    galloping_sup = sup.copy()
+    galloping_sup["span_m"] = 250.0
+    galloping_sup["sag_fraction"] = 0.025
+    galloping_sup["phase_spacing_m"] = 4.0
+    galloping_sup["line_bearing_deg"] = 90.0
+    # Shelter comes from the FOUNDATION exposure kernel with the terrain
+    # engine's own config, rather than a hand-rolled roughness proxy, so
+    # galloping shelter and the terrain gold agree by construction.
+    _terr_cfg = TerrainFoundationConfig()
+    galloping_sup["wind_exposure"] = _terrain_kernels.wind_exposure(
+        sup["slope_deg"].to_numpy(dtype=float),
+        sup["aspect_deg"].to_numpy(dtype=float),
+        sup["nlcd_class"].to_numpy(),
+        _terrain_kernels.coastal_exposure(
+            sup["distance_to_coast_km"].to_numpy(dtype=float),
+            _terr_cfg.coastal_decay_lambda_km_inv,
+        ),
+        nlcd_cover_exposure=_terr_cfg.wind_exposure_by_nlcd,
+        default_cover_exposure=_terr_cfg.wind_exposure_default,
+        prevailing_wind_direction_deg=_terr_cfg.prevailing_wind_direction_deg,
+        w_slope=_terr_cfg.wind_exposure_weight_slope,
+        w_aspect=_terr_cfg.wind_exposure_weight_aspect,
+        w_cover=_terr_cfg.wind_exposure_weight_cover,
+        w_coastal=_terr_cfg.wind_exposure_weight_coastal,
+    )
+
     return {
         "wind": wind,
         "drought": drought,
         "soil": soil_sup,
         "corrosion": corrosion_sup,
+        "flood": flood_sup,
+        "frost_heave": frost_sup,
+        "wet_dry": wet_dry_sup,
+        "salt_spray": salt_sup,
+        "wind_fatigue": wind_fatigue_sup,
+        "thermal_sag": thermal_sag_sup,
+        "galloping": galloping_sup,
         "plain": hex_grid,  # ice / snow / thermal expect the bare grid
     }
 
 
-def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
-    """Constant chemistry until the NADP reader lands."""
+def _coast_bearing_proxy(sup: pd.DataFrame) -> pd.Series:
+    """Bearing from each cell toward the nearest coast, in degrees.
+
+    Placeholder geometry: points each cell at the centroid of the domain's
+    most coastal decile (nearest to the sea by the ingested
+    distance-to-coast field). That is a crude single-direction assumption
+    and is the dominant uncertainty in the salt-spray onshore gate — a real
+    nearest-coast bearing from foundation.spatial should replace it.
+    """
+    coastal = sup.nsmallest(max(len(sup) // 10, 1), "distance_to_coast_km")
+    target_lat = float(coastal["centroid_lat"].mean())
+    target_lon = float(coastal["centroid_lon"].mean())
+    d_lat = target_lat - sup["centroid_lat"]
+    # Longitude degrees shrink with latitude; use the mean for the proxy.
+    d_lon = (target_lon - sup["centroid_lon"]) * np.cos(
+        np.deg2rad(float(sup["centroid_lat"].mean())),
+    )
+    bearing = np.degrees(np.arctan2(d_lon, d_lat)) % 360.0
+    return bearing
+
+
+#: Deposition year for the NADP surfaces. Annual grids, so this is the
+#: reference year rather than a per-day value; 2019 is the last year before
+#: the pandemic-era emissions dip.
+NADP_DEPOSITION_YEAR = 2019
+
+
+def _chem_frame_from_met(
+    met: pd.DataFrame, *, cache: SourceCache | None = None,
+) -> pd.DataFrame:
+    """Deposition chemistry, measured where NADP reaches and constant elsewhere.
+
+    The constants below were the ONLY chemistry this platform had, and they made
+    the exposed ISO 9223 corrosion rate nearly degenerate: with sulfur and
+    chloride pinned, the rate moved only with humidity and temperature and could
+    express 3.5 % of the real corrosivity span, with no marine, industrial or
+    urban gradient. They remain as the offline fallback.
+
+    Two honest limits on what NADP fixes. The grids are **wet deposition only**,
+    while ISO 9223's inputs are wet plus dry - and sea salt and SO2 arrive
+    largely dry, so the measured values understate total deposition most where
+    corrosivity is highest. And they are **annual**, so every day of a run gets
+    that year's value; there is no seasonal cycle in deposition here.
+
+    The measured fields are written to their own ``iso_*`` columns rather than
+    overwriting the loading inputs, because the loading blend mixes deposition
+    with a concentration under weights chosen for ranking, and the dose-response
+    was not fitted on that.
+    """
     out = met[["h3_index_res9", "date"]].copy()
     out["chloride_dry_mg_m2_day"] = 2.0
     out["chloride_wet_mg_m2_day"] = 1.0
@@ -265,6 +933,53 @@ def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
     out["chloride_concentration_mg_l"] = 5.0
     out["sulfur_dry_mg_m2_day"] = 0.5
     out["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
+
+    if {"centroid_lat", "centroid_lon"} - set(met.columns):
+        logger.warning(
+            "met frame carries no centroids; NADP deposition cannot be sampled "
+            "and the corrosion rate falls back to constant chemistry",
+        )
+        return out
+    try:
+        # The hazard-runner lambdas carry no cache, so fall back to the
+        # configured cache root rather than refetching 2 MB grids per run.
+        root = (cache.root if cache is not None else default_cache_dir()) / "nadp"
+        chloride = _nadp.fetch_deposition_grid(
+            _nadp.CHLORIDE, NADP_DEPOSITION_YEAR, cache_dir=root,
+        )
+        sulfate = _nadp.fetch_deposition_grid(
+            _nadp.SULFATE, NADP_DEPOSITION_YEAR, cache_dir=root,
+        )
+    except Exception as exc:  # never fatal, as with every other real layer
+        logger.warning(
+            "NADP deposition unavailable (%s: %s); corrosion falls back to "
+            "constant chemistry", type(exc).__name__, exc,
+        )
+        return out
+
+    cells = met[["h3_index_res9", "centroid_lat", "centroid_lon"]].drop_duplicates(
+        "h3_index_res9",
+    )
+    lats = cells["centroid_lat"].to_numpy(dtype=float)
+    lons = cells["centroid_lon"].to_numpy(dtype=float)
+    cl_mg = _nadp.chloride_mg_m2_day(chloride.sample_points(lats, lons))
+    s_mg = _nadp.sulfur_dioxide_mg_m2_day(sulfate.sample_points(lats, lons))
+    by_cell_cl = dict(zip(cells["h3_index_res9"], cl_mg, strict=True))
+    by_cell_s = dict(zip(cells["h3_index_res9"], s_mg, strict=True))
+    out["iso_chloride_deposition_mg_m2_day"] = out["h3_index_res9"].map(by_cell_cl)
+    out["iso_sulfur_dioxide_deposition_mg_m2_day"] = out["h3_index_res9"].map(
+        by_cell_s,
+    )
+    measured = int(out["iso_chloride_deposition_mg_m2_day"].notna().sum())
+    logger.info(
+        "NADP %d deposition: %d of %d rows measured; chloride %.3f-%.3f, "
+        "SO2-equivalent %.3f-%.3f mg/m2/day",
+        NADP_DEPOSITION_YEAR, measured, len(out),
+        float(np.nanmin(cl_mg)) if measured else float("nan"),
+        float(np.nanmax(cl_mg)) if measured else float("nan"),
+        float(np.nanmin(s_mg)) if measured else float("nan"),
+        float(np.nanmax(s_mg)) if measured else float("nan"),
+    )
     return out
 
 
@@ -279,36 +994,197 @@ HAZARD_PIPELINES: list[tuple[str, str]] = [
     ("soil", "hazard_index"),
     ("thermal", "thermal_hazard_index"),
     ("corrosion", "corrosion_hazard_index"),
+    ("flood", "flood_hazard_index"),
+    ("frost_heave", "frost_heave_hazard_index"),
+    ("wet_dry", "wet_dry_hazard_index"),
+    ("salt_spray", "salt_spray_hazard_index"),
+    ("wind_fatigue", "wind_fatigue_hazard_index"),
+    ("thermal_sag", "thermal_sag_hazard_index"),
+    ("galloping", "galloping_hazard_index"),
 ]
+
+
+#: The hazard sequence, as (name, runner). ONE source of truth, driven by both
+#: :func:`_iter_hazards` (streaming) and :func:`_run_hazards` (dict). Each
+#: runner takes the met frame, the support frames, and the parent golds already
+#: computed - so the order matters: wind and ice must precede their dependents.
+_HAZARD_SEQUENCE: tuple[tuple[str, Callable[..., pd.DataFrame]], ...] = (
+    ("wind", lambda met, sup, _p: WindHazardPipeline().run(met, sup["wind"])),
+    ("drought", lambda met, sup, _p: DroughtHazardPipeline().run(met, sup["drought"])),
+    ("ice", lambda met, sup, _p: IceHazardPipeline().run(met, sup["plain"])),
+    ("snow", lambda met, sup, _p: SnowHazardPipeline().run(met, sup["plain"])),
+    ("soil", lambda met, sup, _p: SoilHazardPipeline().run(met, sup["soil"])),
+    ("thermal", lambda met, sup, _p: ThermalHazardPipeline().run(met, sup["plain"])),
+    ("corrosion", lambda met, sup, _p: CorrosionHazardPipeline().run(
+        met, _chem_frame_from_met(met), sup["corrosion"],
+    )),
+    ("flood", lambda met, sup, _p: FloodHazardPipeline().run(met, sup["flood"])),
+    ("frost_heave", lambda met, sup, _p: FrostHeaveHazardPipeline().run(
+        met, sup["frost_heave"],
+    )),
+    ("wet_dry", lambda met, sup, _p: WetDryHazardPipeline().run(met, sup["wet_dry"])),
+    # Salt spray consumes the wind gold: generation goes as ~U^3.41, so it
+    # wants the site-adjusted SUSTAINED speed rather than raw met wind.
+    ("salt_spray", lambda met, sup, p: SaltSprayHazardPipeline().run(
+        met, sup["salt_spray"], wind_gold_df=p["wind"],
+    )),
+    # Wind fatigue also consumes the wind gold, and also wants the sustained
+    # speed: its excitation window is a narrow 1-7 m/s band, so a gust
+    # multiplier would push cells out of the band entirely.
+    ("wind_fatigue", lambda met, sup, p: WindFatigueHazardPipeline().run(
+        met, sup["wind_fatigue"], wind_gold_df=p["wind"],
+    )),
+    # Thermal sag wants the sustained speed for a third reason: wind is
+    # PROTECTIVE here, so a gust would UNDER-predict the hazard.
+    ("thermal_sag", lambda met, sup, p: ThermalSagHazardPipeline().run(
+        met, sup["thermal_sag"], wind_gold_df=p["wind"],
+    )),
+    # Galloping is the only hazard consuming TWO parent golds, because it is a
+    # coincidence hazard: the wind gold for sustained speed, the ice gold for
+    # the deposit that makes the section aerodynamically unstable. With no ice
+    # there is no galloping however hard the wind blows, so it runs after both.
+    ("galloping", lambda met, sup, p: GallopingHazardPipeline().run(
+        met, sup["galloping"], wind_gold_df=p["wind"], ice_gold_df=p["ice"],
+    )),
+)
+
+
+def _iter_hazards(
+    met: pd.DataFrame, support: dict[str, pd.DataFrame],
+) -> Iterator[tuple[str, pd.DataFrame]]:
+    """Yield ``(hazard, gold)`` one at a time, retaining only the parent golds.
+
+    This is what makes a state-year fit in memory. Holding all sixteen golds at
+    once does not: measured on Rhode Island at res 8 over 365 days - 3.28 M rows
+    per hazard - the dict path peaked at 25 GB RSS with 1 GB of system memory
+    left, and because writing came last it had produced ZERO output when it
+    died at fourteen hazards.
+
+    Streaming keeps three frames alive rather than sixteen: the one being
+    yielded, plus the wind and ice golds their dependents need. The consumer
+    writes and releases each gold as it arrives, so peak memory stops growing
+    with the hazard count.
+    """
+    parents: dict[str, pd.DataFrame] = {}
+    for name, run in _HAZARD_SEQUENCE:
+        logger.info("hazard: %s", name)
+        gold = run(met, support, parents)
+        if name in PARENT_GOLDS:
+            parents[name] = gold
+        yield name, gold
+    parents.clear()
 
 
 def _run_hazards(
     met: pd.DataFrame, support: dict[str, pd.DataFrame],
 ) -> dict[str, pd.DataFrame]:
-    """Run every applicable hazard pipeline on the joined frame; return golds."""
-    golds: dict[str, pd.DataFrame] = {}
+    """Run every hazard and return all golds in one dict.
 
-    logger.info("hazard: wind")
-    golds["wind"] = WindHazardPipeline().run(met, support["wind"])
-    logger.info("hazard: drought")
-    golds["drought"] = DroughtHazardPipeline().run(met, support["drought"])
-    logger.info("hazard: ice")
-    golds["ice"] = IceHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: snow")
-    golds["snow"] = SnowHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: soil")
-    golds["soil"] = SoilHazardPipeline().run(met, support["soil"])
-    logger.info("hazard: thermal")
-    golds["thermal"] = ThermalHazardPipeline().run(met, support["plain"])
-    logger.info("hazard: corrosion")
-    chem = _chem_frame_from_met(met)
-    golds["corrosion"] = CorrosionHazardPipeline().run(met, chem, support["corrosion"])
-    return golds
+    Convenience over :func:`_iter_hazards` for callers that genuinely want
+    every frame at once. Do NOT use it at state-year scale - see the memory
+    note on the iterator.
+    """
+    return dict(_iter_hazards(met, support))
 
 
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
+#: Hazards whose gold another hazard consumes, so they must stay in memory until
+#: their dependents have run. Everything else can be written and released as
+#: soon as it is finished.
+PARENT_GOLDS: tuple[str, ...] = ("wind", "ice")
+
+
+def _decorate_and_write(
+    golds: dict[str, pd.DataFrame],
+    out_dir: Path,
+    *,
+    add_cumulative: bool,
+    keep: tuple[str, ...] = (),
+) -> list[str]:
+    """Decorate, write and RELEASE each gold in turn. Returns what was written.
+
+    Destructive by design: it pops each frame out of ``golds`` so the caller's
+    reference dies with the loop iteration.
+
+    This replaces a compute-all / decorate-all-into-a-second-dict / write-all
+    sequence that could not survive a state-year. Measured on Rhode Island at
+    res 8 over 365 days - 3.28 M rows per hazard, sixteen hazards - the old
+    path reached **25 GB RSS with 1 GB of system memory left** and had to be
+    killed during the cumulative decoration. It had written NOTHING at that
+    point, because writing came last, so a run that died at 90 % produced zero
+    output. Now each gold lands on disk as soon as it is ready, and the second
+    dict is gone.
+
+    ``keep`` names golds a later hazard still needs; those are written but not
+    released.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for hazard in list(golds):
+        gold = golds[hazard] if hazard in keep else golds.pop(hazard)
+        _decorate_and_write_one(
+            hazard, gold, out_dir, add_cumulative=add_cumulative,
+        )
+        written.append(hazard)
+        del gold
+    return written
+
+
+def _decorate_and_write_one(
+    hazard: str,
+    gold: pd.DataFrame,
+    out_dir: Path,
+    *,
+    add_cumulative: bool,
+) -> pd.DataFrame:
+    """Decorate one gold and write it. Returns the decorated frame.
+
+    The shared step between the streaming path in :func:`run_one_state` and the
+    dict path in :func:`_decorate_and_write`, so the cumulative layer and the
+    parquet naming cannot drift between them.
+    """
+    import hazard_platform.cumulative as cum
+
+    # Idempotent, and done here rather than only in the dict wrapper: the
+    # streaming caller has no other place to create it, and a helper that
+    # cannot write where it is told is a trap for the next caller.
+    out_dir.mkdir(parents=True, exist_ok=True)
+    hazard_col = dict(HAZARD_PIPELINES).get(hazard)
+    if add_cumulative and hazard_col and hazard_col in gold.columns:
+        logger.info("cumulative: %s on %s", hazard, hazard_col)
+        gold = cum.apply(gold, hazard_col=hazard_col, hazard_key=hazard)
+    path = out_dir / f"{hazard}.parquet"
+    gold.to_parquet(path, index=False)
+    logger.info(
+        "wrote %s (%d rows, %d cols)", path, len(gold), len(gold.columns),
+    )
+    return gold
+
+
+def _decorate_with_cumulative(golds: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Append the unified cumulative-hazard layer to every gold table.
+
+    Retained for callers that genuinely want every decorated frame in memory
+    at once. A state-scale run should use :func:`_decorate_and_write`, which
+    streams instead - see the memory note there.
+    """
+    import hazard_platform.cumulative as cum
+    out: dict[str, pd.DataFrame] = {}
+    col_map = dict(HAZARD_PIPELINES)
+    for hazard, gold in golds.items():
+        hazard_col = col_map.get(hazard)
+        if hazard_col is None or hazard_col not in gold.columns:
+            out[hazard] = gold
+            continue
+        logger.info("cumulative: %s on %s", hazard, hazard_col)
+        out[hazard] = cum.apply(
+            gold, hazard_col=hazard_col, hazard_key=hazard,
+        )
+    return out
+
+
 def _write_parquets(golds: dict[str, pd.DataFrame], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     for hazard, gold in golds.items():
@@ -363,7 +1239,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--state", "--states", dest="states", default="RI",
         help="State code(s), e.g. RI, or PA,KY,RI,VA",
     )
-    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--days", type=int, default=365)
     p.add_argument(
         "--end-date", type=datetime.date.fromisoformat,
         default=datetime.date(2020, 12, 31),
@@ -386,6 +1262,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(os.environ.get("HZRD_OUT_DIR", "out")),
     )
     p.add_argument("--no-viz", action="store_true")
+    p.add_argument(
+        "--no-cumulative", action="store_true",
+        help="Skip the cumulative-hazard decoration of each gold table.",
+    )
     return p.parse_args(argv)
 
 
@@ -399,6 +1279,7 @@ def run_one_state(
     output_dir: Path,
     max_cells: int | None,
     render_viz: bool,
+    add_cumulative: bool = True,
 ) -> None:
     """Run the full pipeline chain for one state."""
     logger.info(
@@ -417,13 +1298,29 @@ def run_one_state(
     joined = _join_met_to_hex(met, hex_grid)
     logger.info("joined hex+met: %d rows", len(joined))
 
-    support = _mock_support_frames(domain, hex_grid)
-    golds = _run_hazards(joined, support)
-
+    terrain = _terrain_layer(state, h3_resolution, cache)
+    soils = _soils_layer(state, hex_grid, cache)
+    landcover = _landcover_layer(state, h3_resolution, cache)
+    support = _mock_support_frames(
+        domain, hex_grid, measured_terrain=terrain, measured_soils=soils,
+        measured_landcover=landcover,
+    )
+    conductor = _conductor_layer(state, h3_resolution, cache)
+    support = _apply_conductor_attributes(support, conductor)
     state_out = output_dir / state.code
-    _write_parquets(golds, state_out)
+    # Stream: compute, decorate, write and RELEASE one hazard at a time, so
+    # peak memory stops growing with the hazard count. Rendering is the one
+    # step that genuinely needs every frame at once, so it - and only it -
+    # accumulates them; that is why --no-viz is what makes a state-year fit.
+    rendered: dict[str, pd.DataFrame] = {}
+    for hazard, gold in _iter_hazards(joined, support):
+        decorated = _decorate_and_write_one(
+            hazard, gold, state_out, add_cumulative=add_cumulative,
+        )
+        if render_viz:
+            rendered[hazard] = decorated
     if render_viz:
-        _maybe_render_viz(golds, state_out)
+        _maybe_render_viz(rendered, state_out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -444,6 +1341,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             max_cells=args.max_cells,
             render_viz=not args.no_viz,
+            add_cumulative=not args.no_cumulative,
         )
 
     logger.info("done. outputs at %s", args.output_dir.resolve())

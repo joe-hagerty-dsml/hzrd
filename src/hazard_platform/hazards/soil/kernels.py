@@ -32,6 +32,7 @@ from numpy.typing import NDArray
 
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ===========================================================================
@@ -410,9 +411,11 @@ def precipitation_persistence(
     """Count of wet days (``P > threshold``) in rolling window.
 
     Thin wrapper around
-    :func:`foundation.temporal.rolling.rolling_exceedance_count`.
+    ``foundation.temporal.rolling.rolling_exceedance_count_partial``: the
+    count feeds the composite index, and a NaN spin-up reads there as zero
+    wet days and steps the index when the window fills.
     """
-    return _temporal_rolling.rolling_exceedance_count(
+    return _temporal_rolling.rolling_exceedance_count_partial(
         np.asarray(precip, dtype=np.float64),
         window=window, threshold=threshold_mm,
     )
@@ -458,6 +461,45 @@ def rolling_exceedance_count(
 # ===========================================================================
 # Section 9 — Climatology
 # ===========================================================================
+
+
+def rolling_mean_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_mean_partial`."""
+    return _temporal_rolling.rolling_mean_partial(x, window=window)
+
+
+def rolling_max_partial(
+    x: NDArray[np.float64], window: int,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_max_partial`."""
+    return _temporal_rolling.rolling_max_partial(x, window=window)
+
+
+def rolling_std_partial(
+    x: NDArray[np.float64], window: int, ddof: int = 1,
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.temporal.rolling.rolling_std_partial`."""
+    return _temporal_rolling.rolling_std_partial(x, window=window, ddof=ddof)
+
+
+def rolling_exceedance_count_partial(
+    x: NDArray[np.float64], window: int, threshold: float = 0.5,
+) -> NDArray[np.float64]:
+    """Wrapper around ``foundation.temporal.rolling``'s partial counter.
+
+    The *partial* variant: NaN through spin-up reads as zero exceedances in
+    the composite index and steps it when the window fills.
+
+    The default threshold of 0.5 matches the plain
+    :func:`rolling_exceedance_count` wrapper above, which counts a boolean
+    indicator cast to float - so callers passing an indicator need not
+    restate it.
+    """
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        x, window=window, threshold=threshold,
+    )
 
 
 def monthly_climatology(
@@ -512,26 +554,12 @@ def normalized_anomaly(
 # ===========================================================================
 
 
-def min_max_normalize(
-    x: NDArray[np.float64],
-) -> NDArray[np.float64]:
-    """Min-max normalization to [0, 1].
+def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Domain-wide min-max normalization to [0, 1].
 
-    Args:
-        x: Input array.
-
-    Returns:
-        Normalized array [0, 1].
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
     """
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, np.nan)
-    x_min = np.min(valid)
-    x_max = np.max(valid)
-    denom = x_max - x_min
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return (x - x_min) / denom
+    return _numerics_kernels.min_max_normalize(x)
 
 
 # ===========================================================================
@@ -540,16 +568,14 @@ def min_max_normalize(
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Logistic sigmoid σ(z) = 1 / (1 + exp(-z)).
+    """Logistic sigmoid, clipped to +-500.
 
-    Args:
-        z: Input array.
-
-    Returns:
-        Sigmoid output in (0, 1).
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
     """
-    z_clipped = np.clip(z, -500, 500)
-    return 1.0 / (1.0 + np.exp(-z_clipped))
+    return _numerics_kernels.logistic(z)
 
 
 def hazard_index(
@@ -593,3 +619,76 @@ def hazard_index(
         + e * safe(p_norm)
     )
     return sigmoid(z)
+
+
+# ---------------------------------------------------------------------------
+# Panel wrappers
+# ---------------------------------------------------------------------------
+#
+# The rolling wrappers above already accept ``(n_cells, n_days)`` panels,
+# because the foundation kernels they forward to reduce along the last
+# axis. The climatology wrappers are dict-keyed and inherently per-cell,
+# so they get explicit panel counterparts here.
+
+
+def monthly_climatology_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.monthly_climatology_panel`."""
+    return _climatology_kernels.monthly_climatology_panel(values, months)
+
+
+def monthly_climatology_std_panel(
+    values: NDArray[np.float64], months: NDArray[np.int32],
+    min_obs: int = 2,
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_std_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_std_panel(
+        values, months, min_obs=min_obs,
+    )
+
+
+def monthly_climatology_series_panel(
+    climatology: NDArray[np.float64], months: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.monthly_climatology_series_panel`.
+    """
+    return _climatology_kernels.monthly_climatology_series_panel(climatology, months)
+
+
+def anomaly_panel(
+    values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around :func:`foundation.climatology.kernels.anomaly_from_panel`."""
+    return _climatology_kernels.anomaly_from_panel(values, months, climatology)
+
+
+def normalized_anomaly_panel(
+    anomaly_values: NDArray[np.float64],
+    months: NDArray[np.int32],
+    climatology_std: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.normalized_anomaly_from_panel`.
+    """
+    return _climatology_kernels.normalized_anomaly_from_panel(
+        anomaly_values, months, climatology_std,
+    )
+
+
+def empirical_percentile_rank_panel(
+    values: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Wrapper around the foundation kernel.
+
+    See :func:`foundation.climatology.kernels.empirical_percentile_rank_100_panel`.
+    """
+    return _climatology_kernels.empirical_percentile_rank_100_panel(values)

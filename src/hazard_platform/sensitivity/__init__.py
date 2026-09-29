@@ -55,6 +55,20 @@ from hazard_platform.sensitivity.uq import (
     summarize,
     variance_shares,
 )
+from hazard_platform.sensitivity.extremes import (
+    GPDFit,
+    fit_gpd,
+    peaks_over_threshold,
+    return_level_curve,
+    return_levels,
+)
+from hazard_platform.sensitivity.spatiotemporal import (
+    conditional_elasticity_by_regime,
+    lag_autocorrelation,
+    monthly_elasticity_matrix,
+    per_cell_pearson_sensitivity,
+    spatiotemporal_variance_decomposition,
+)
 
 __all__ = [
     "ALL_MANIFESTS",
@@ -81,4 +95,15 @@ __all__ = [
     "variance_shares",
     "variants_for",
     "viz",
+    # Spatio-temporal + extremes (§7)
+    "GPDFit",
+    "conditional_elasticity_by_regime",
+    "fit_gpd",
+    "lag_autocorrelation",
+    "monthly_elasticity_matrix",
+    "peaks_over_threshold",
+    "per_cell_pearson_sensitivity",
+    "return_level_curve",
+    "return_levels",
+    "spatiotemporal_variance_decomposition",
 ]

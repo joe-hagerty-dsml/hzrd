@@ -456,3 +456,207 @@ def return_period_proxy(values: np.ndarray, n_years: float) -> np.ndarray:
     # Scale: record represents n_years; convert "1 in m records" to years.
     out[valid] = rp_in_record * (n_years / max(nv, 1))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Panel API: the dict-keyed derived-series kernels, vectorized across cells
+# ---------------------------------------------------------------------------
+#
+# The dict-keyed functions above are per-cell: a hazard pipeline calling
+# them once per grid cell pays Python-loop overhead proportional to the
+# cell count. The functions below compute exactly the same quantities for
+# a whole panel of cells at once.
+#
+# Panel convention (shared with ``foundation.temporal.rolling``): values
+# have shape ``(n_cells, n_steps)`` with **time on the last axis**, and
+# every cell in a panel shares the same ``months`` vector of length
+# ``n_steps``. Row ``i`` of every output equals the dict-keyed result for
+# row ``i`` of the input; that equivalence is pinned by tests.
+
+
+def monthly_climatology_panel(
+    values: np.ndarray,
+    months: np.ndarray,
+    *,
+    default: float = 0.0,
+) -> np.ndarray:
+    """Per-cell, per-month mean as a ``(n_cells, 12)`` table.
+
+    Column ``m - 1`` holds the mean for month ``m``. Months with no valid
+    samples for a given cell hold ``default``, matching
+    :func:`monthly_climatology_dict`.
+
+    **Bit-exact with the dict API by construction.** Each cell-month mean
+    is a 1-D ``ndarray.mean()`` over exactly the values the dict version
+    would have reduced, in the same order. A fully vectorized
+    ``block.mean(axis=1)`` would be ~30x faster but is *not*
+    bit-identical: NumPy's pairwise summation blocks differently for a
+    2-D axis reduction than for a 1-D one, and the resulting ~1 ULP
+    difference tips ``round(x, 2)`` on a couple of percent of rows. The
+    month slicing and NaN bookkeeping around the reduction are still
+    vectorized, so only the reductions themselves cost Python calls.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    m = np.asarray(months, dtype=np.int64)
+    if v.shape[-1] != m.shape[-1]:
+        raise ValueError(
+            f"values last axis {v.shape[-1]} != months length {m.shape[-1]}"
+        )
+    n_cells = v.shape[0]
+    out = np.full((n_cells, 12), float(default), dtype=np.float64)
+    for month in range(1, 13):
+        cols = np.flatnonzero(m == month)
+        if cols.size == 0:
+            continue
+        # Contiguous per-row slices, so row.mean() reduces the same
+        # buffer layout the dict version's v[mask] produced.
+        block = np.ascontiguousarray(v[:, cols])
+        nan = np.isnan(block)
+        has_nan = nan.any(axis=1)
+        column = out[:, month - 1]
+        for i in np.flatnonzero(~has_nan):
+            column[i] = block[i].mean()
+        for i in np.flatnonzero(has_nan):
+            row = block[i][~nan[i]]
+            if row.size:
+                column[i] = row.mean()
+        out[:, month - 1] = column
+    return out
+
+
+def monthly_climatology_series_panel(
+    climatology: np.ndarray,
+    months: np.ndarray,
+) -> np.ndarray:
+    """Broadcast a ``(n_cells, 12)`` climatology back onto the time axis.
+
+    Returns ``(n_cells, n_steps)`` where each column carries the cell's
+    climatological mean for that step's month.
+    """
+    clim = np.atleast_2d(np.asarray(climatology, dtype=np.float64))
+    m = np.asarray(months, dtype=np.int64)
+    return clim[:, m - 1]
+
+
+def anomaly_from_panel(
+    values: np.ndarray,
+    months: np.ndarray,
+    climatology: np.ndarray,
+) -> np.ndarray:
+    """``A(t) = X(t) - climatology[month(t)]`` for a whole panel.
+
+    NaN inputs stay NaN. ``climatology`` is the ``(n_cells, 12)`` table
+    from :func:`monthly_climatology_panel`, whose missing-month default
+    already encodes the dict API's fallback.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    return v - monthly_climatology_series_panel(climatology, months)
+
+
+def empirical_percentile_rank_100_panel(values: np.ndarray) -> np.ndarray:
+    """Row-wise empirical percentile rank in ``[0, 100]`` (NaN preserved).
+
+    Matches :func:`empirical_percentile_rank_100` per row, including its
+    "right"-side tie convention: tied values all take the rank of the
+    last member of their tie run, and the denominator is the count of
+    valid (non-NaN) samples in that row.
+
+    Fully vectorized. NumPy sorts NaN to the end of each row, so the
+    tie-run scan below never has to special-case them; the NaN positions
+    are masked back out at the end.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    n_steps = v.shape[-1]
+    out = np.full(v.shape, np.nan, dtype=np.float64)
+    if n_steps == 0:
+        return out
+
+    valid = ~np.isnan(v)
+    n_valid = valid.sum(axis=-1)
+
+    order = np.argsort(v, axis=-1, kind="stable")
+    sorted_v = np.take_along_axis(v, order, axis=-1)
+
+    # Mark the last element of every tie run. NaN != NaN is True, so each
+    # trailing NaN forms its own run and cannot merge with real values.
+    is_run_end = np.empty(sorted_v.shape, dtype=bool)
+    is_run_end[..., -1] = True
+    if n_steps > 1:
+        is_run_end[..., :-1] = sorted_v[..., :-1] != sorted_v[..., 1:]
+
+    # For each sorted position, the index of its run's last element is the
+    # smallest run-end index at or after it -> reverse running minimum.
+    idx = np.arange(n_steps, dtype=np.int64)
+    bounds = np.where(is_run_end, idx, n_steps)
+    run_end = np.minimum.accumulate(bounds[..., ::-1], axis=-1)[..., ::-1]
+
+    ranks_sorted = (run_end + 1).astype(np.float64)
+    ranks = np.empty_like(ranks_sorted)
+    np.put_along_axis(ranks, order, ranks_sorted, axis=-1)
+
+    denom = np.where(n_valid > 0, n_valid, 1)[..., None].astype(np.float64)
+    scaled = ranks / denom * 100.0
+    np.copyto(out, scaled, where=valid & (n_valid[..., None] > 0))
+    return out
+
+
+def monthly_climatology_std_panel(
+    values: np.ndarray,
+    months: np.ndarray,
+    *,
+    min_obs: int = 2,
+    default: float = 1.0,
+    ddof: int = 0,
+) -> np.ndarray:
+    """Per-cell, per-month standard deviation as a ``(n_cells, 12)`` table.
+
+    Mirrors :func:`monthly_climatology_std_dict`, including its
+    ``min_obs`` rule: a cell-month with too few valid samples holds
+    ``default`` (the legacy hazard convention of 1.0) rather than a
+    degenerate std. ``ddof`` defaults to 0 for the same reason.
+
+    Bit-exact with the dict API, for the reason given on
+    :func:`monthly_climatology_panel`.
+    """
+    v = np.atleast_2d(np.asarray(values, dtype=np.float64))
+    m = np.asarray(months, dtype=np.int64)
+    if v.shape[-1] != m.shape[-1]:
+        raise ValueError(
+            f"values last axis {v.shape[-1]} != months length {m.shape[-1]}"
+        )
+    n_cells = v.shape[0]
+    out = np.full((n_cells, 12), float(default), dtype=np.float64)
+    for month in range(1, 13):
+        cols = np.flatnonzero(m == month)
+        if cols.size == 0:
+            continue
+        block = np.ascontiguousarray(v[:, cols])
+        nan = np.isnan(block)
+        counts = (~nan).sum(axis=1)
+        has_nan = nan.any(axis=1)
+        column = out[:, month - 1]
+        for i in np.flatnonzero((counts >= min_obs) & ~has_nan):
+            column[i] = block[i].std(ddof=ddof)
+        for i in np.flatnonzero((counts >= min_obs) & has_nan):
+            column[i] = block[i][~nan[i]].std(ddof=ddof)
+        out[:, month - 1] = column
+    return out
+
+
+def normalized_anomaly_from_panel(
+    anomaly_values: np.ndarray,
+    months: np.ndarray,
+    climatology_std: np.ndarray,
+    *,
+    sigma_floor: float = 1e-6,
+) -> np.ndarray:
+    """``Z(t) = A(t) / max(std[month(t)], sigma_floor)`` for a whole panel.
+
+    ``climatology_std`` is the ``(n_cells, 12)`` table from
+    :func:`monthly_climatology_std_panel`, whose ``min_obs`` default
+    already encodes the dict API's missing-month fallback. NaN inputs
+    stay NaN.
+    """
+    a = np.atleast_2d(np.asarray(anomaly_values, dtype=np.float64))
+    sigma = monthly_climatology_series_panel(climatology_std, months)
+    return a / np.maximum(sigma, sigma_floor)
