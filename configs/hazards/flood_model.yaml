@@ -1,0 +1,110 @@
+flood_hazard_model:
+  model_version: "1.0.0"
+  config_version: "1.0.0"
+
+  validation:
+    temp_min_c: -60.0
+    temp_max_c: 60.0
+    precip_max_mm: 500.0
+    rh_min_pct: 0.0
+    rh_max_pct: 100.0
+    radiation_max_wm2: 1500.0
+
+  # Precipitation phase partition — foundation.phase. Kept identical to the
+  # Ice / Wet Snow hazards so all three agree on the same rain/snow split.
+  phase:
+    t_phase_c: 0.5
+    slope: 2.0
+    default_rh_pct: 80.0
+
+  # Snowpack bucket + melt energetics — foundation.energy_balance.melt_support
+  # supplies the unit-interval support; max_melt_rate_mm_day turns it into a
+  # depth.
+  snowpack:
+    max_melt_rate_mm_day: 15.0
+    melt_temp_scale_c: 5.0
+    melt_rad_weight: 0.3
+    initial_swe_mm: 0.0
+    swe_reference_mm: 25.0
+    default_radiation_wm2: 200.0
+
+  # Runoff generation — foundation.hydrology. HSG base coefficients follow
+  # NRCS ordering A < B < C < D (sand sheds least, clay sheds most).
+  runoff:
+    hsg_to_base:
+      A: 0.10
+      B: 0.25
+      C: 0.40
+      D: 0.55
+    base_default: 0.30
+    slope_factor: 0.01
+    saturation_factor: 0.35
+    hsg_to_infiltration_mm_day:
+      A: 60.0
+      B: 40.0
+      C: 25.0
+      D: 12.0
+    infiltration_default_mm_day: 30.0
+    default_awc_mm: 150.0
+
+  antecedent:
+    short_window_days: 3
+    medium_window_days: 7
+    long_window_days: 30
+    persistence_window_days: 14
+    saturating_precip_mm: 75.0
+    w_precip: 0.5
+    w_saturation: 0.5
+
+  # Multi-duration burst screening. window_days and threshold_mm are paired
+  # positionally. NOTE: these are order-of-magnitude Northeast-US
+  # flood-relevant accumulations, NOT calibrated NOAA Atlas 14 depths.
+  # Replace with per-cell Atlas 14 quantiles when that source is ingested.
+  burst:
+    window_days: [1, 3, 7]
+    threshold_mm: [50.0, 90.0, 140.0]
+    peak_window_days: 7
+
+  terrain:
+    twi_epsilon: 0.01
+    twi_reference: 12.0
+    slope_reference_deg: 15.0
+    relief_half_range_m: 100.0
+    default_flow_accumulation: 10.0
+    default_slope_deg: 3.0
+    default_elevation_m: 50.0
+    groundwater_alpha: 0.15
+    initial_groundwater: 0.0
+
+  susceptibility:
+    w_twi: 0.45
+    w_relief: 0.35
+    w_slope: 0.20
+
+  favorability:
+    w_burst: 0.45
+    w_antecedent: 0.30
+    w_susceptibility: 0.25
+
+  rain_on_snow:
+    max_amplification: 0.35
+
+  chronic:
+    kappa: 1.5
+
+  hazard_index:
+    w_runoff: 0.25
+    w_burst: 0.20
+    w_antecedent: 0.15
+    w_susceptibility: 0.20
+    w_ponding: 0.10
+    w_groundwater: 0.10
+    sigmoid_scale: 6.0
+    sigmoid_center: 0.5
+
+  climatology:
+    min_obs_for_std: 2
+
+  clipping:
+    index_min: 0.0
+    index_max: 1.0

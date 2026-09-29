@@ -58,6 +58,146 @@ resources:
             num_workers: 4
             node_type_id: "Standard_DS4_v2"
 
+    # ---------------------------------------------------------------------
+    # Foundation engines (Phase D5).
+    #
+    # The bundling and the task DAG below are the topology
+    # docs/architecture/run_order.md specifies; the dependencies mirror the
+    # build order (3a..3h) rather than being invented here.
+    #
+    # READ THIS BEFORE DEPLOYING. The jobs/run_foundation_*.py scripts are
+    # development harnesses: each one synthesizes its silver-shaped inputs with
+    # the mock generators instead of reading the silver Unity Catalog tables,
+    # and writes parquet rather than Delta. Deploying these gives you runnable,
+    # scheduled jobs that compute on MOCK inputs. Swapping the input assembly
+    # for a Spark read and the write for hazard_platform.catalog.publisher is
+    # the remaining work, and it is per-script.
+    # ---------------------------------------------------------------------
+
+    foundation_static:
+      name: "[${bundle.target}] Foundation — Static (Terrain)"
+      # Step 3a. Terrain is static per domain, so this is an infrequent
+      # rebuild rather than part of the daily DAG.
+      tasks:
+        - task_key: terrain
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_terrain.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster:
+            spark_version: "14.3.x-scala2.12"
+            num_workers: 2
+            node_type_id: "Standard_DS3_v2"
+
+    foundation_climatology_rebuild:
+      name: "[${bundle.target}] Foundation — Climatology Rebuild"
+      # Step 3b. Monthly cadence: the climatology baseline is what anomalies
+      # are measured against, so rebuilding it daily would move the reference
+      # under every hazard.
+      tasks:
+        - task_key: climatology
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_climatology.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+              - "--start"
+              - "1991-01-01"
+              - "--end"
+              - "2020-12-31"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster:
+            spark_version: "14.3.x-scala2.12"
+            num_workers: 4
+            node_type_id: "Standard_DS4_v2"
+
+    foundation_daily_core:
+      name: "[${bundle.target}] Foundation — Daily Core (3c..3h)"
+      # Steps 3c through 3h as ONE job with an internal task graph, so the
+      # Spark session is reused across six engines instead of six cold starts.
+      # depends_on encodes the build order: energy balance needs forecast,
+      # moisture needs energy, phase needs moisture, hydrology needs phase,
+      # soil state needs hydrology. Terrain (3a) and climatology (3b) come from
+      # the two jobs above and are inputs, not tasks here.
+      tasks:
+        - task_key: forecast_translation
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_forecast_translation.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: &foundation_daily_cluster
+            spark_version: "14.3.x-scala2.12"
+            num_workers: 4
+            node_type_id: "Standard_DS4_v2"
+
+        - task_key: energy_balance
+          depends_on:
+            - task_key: forecast_translation
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_energy_balance.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: *foundation_daily_cluster
+
+        - task_key: moisture
+          depends_on:
+            - task_key: energy_balance
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_moisture.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: *foundation_daily_cluster
+
+        - task_key: phase
+          depends_on:
+            - task_key: moisture
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_phase.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: *foundation_daily_cluster
+
+        - task_key: hydrology
+          depends_on:
+            - task_key: phase
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_hydrology.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: *foundation_daily_cluster
+
+        - task_key: soil_state
+          depends_on:
+            - task_key: hydrology
+          spark_python_task:
+            python_file: "/Workspace/${workspace.root_path}/jobs/run_foundation_soil_state.py"
+            parameters:
+              - "--domain-config"
+              - "/Workspace/${workspace.root_path}/configs/domain/rhode_island.yaml"
+          libraries:
+            - whl: ./dist/*.whl
+          new_cluster: *foundation_daily_cluster
+
+
 targets:
   dev:
     mode: development

@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from hazard_platform.foundation.climatology import kernels as _climatology_kernels
+from hazard_platform.foundation.numerics import kernels as _numerics_kernels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -34,12 +35,14 @@ from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Logistic sigmoid with overflow guards.
+    """Logistic sigmoid, clipped to +-500.
 
-    ``σ(z) = 1 / (1 + exp(-z))`` clipped to ±500 to avoid overflow.
+    Wrapper around :func:`foundation.numerics.kernels.logistic`. This hazard
+    shipped with the simple form, which is NOT bitwise equal to the two-branch
+    ``logistic_stable`` the other six use, so the delegation target is not
+    interchangeable.
     """
-    z_clipped = np.clip(z, -500.0, 500.0)
-    return 1.0 / (1.0 + np.exp(-z_clipped))
+    return _numerics_kernels.logistic(z)
 
 
 def shedding_probability(
@@ -128,8 +131,16 @@ def rolling_exceedance_count(
 def cumulative_shedding_opportunity(
     shed_int: NDArray[np.float64], window: int,
 ) -> NDArray[np.float64]:
-    """``Shed_cum,k(x,t) = Σ Shed_int(x,t-i)`` over ``k`` days (Section 10)."""
-    return rolling_sum(shed_int, window)
+    """``Shed_cum,k(x,t) = Σ Shed_int(x,t-i)`` over ``k`` days (Section 10).
+
+    Accumulated over PARTIAL windows during spin-up. The 7-day total feeds
+    the composite support index, and a plain trailing window is NaN for its
+    first ``window - 1`` samples - which the composite reads as zero
+    opportunity, stepping the index on the day the window fills.
+    """
+    return _temporal_rolling.rolling_sum_partial(
+        np.asarray(shed_int, dtype=np.float64), window=window,
+    )
 
 
 def persistence_favorable(
@@ -137,9 +148,14 @@ def persistence_favorable(
 ) -> NDArray[np.float64]:
     """Persistence of shedding-favorable conditions (Section 10).
 
-    Count of days in the trailing window whose probability exceeds ``threshold``.
+    Count of days in the trailing window whose probability exceeds
+    ``threshold``, over PARTIAL windows during spin-up (see
+    :func:`cumulative_shedding_opportunity`).
     """
-    return rolling_exceedance_count(shed_prob, window, threshold)
+    return _temporal_rolling.rolling_exceedance_count_partial(
+        np.asarray(shed_prob, dtype=np.float64),
+        window=window, threshold=threshold,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -230,15 +246,11 @@ def chronic_shedding_functional(
 
 
 def min_max_normalize(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Global min–max normalization. Constant → 0.5. NaNs preserved."""
-    valid = x[~np.isnan(x)]
-    if len(valid) == 0:
-        return np.full_like(x, np.nan)
-    lo, hi = float(np.min(valid)), float(np.max(valid))
-    denom = hi - lo
-    if denom < 1e-10:
-        return np.where(np.isnan(x), np.nan, 0.5)
-    return (x - lo) / denom
+    """Domain-wide min-max normalization to [0, 1].
+
+    Wrapper around :func:`foundation.numerics.kernels.min_max_normalize`.
+    """
+    return _numerics_kernels.min_max_normalize(x)
 
 
 def shedding_hazard_index(

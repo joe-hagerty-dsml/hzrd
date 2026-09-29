@@ -82,6 +82,20 @@ class HazardIndexConfig(BaseModel):
     sigmoid_center: float = Field(default=0.5)
 
 
+class ExecutionConfig(BaseModel):
+    """Panel batching. Affects run time and peak memory, never results.
+
+    Cells sharing a date axis are processed as one ``(n_cells, n_days)``
+    panel instead of one at a time. See
+    :mod:`foundation.temporal.panels` for the mechanism and
+    ``flood.config.ExecutionConfig`` for the measurements behind the
+    1024 default -- throughput peaks in the middle, because larger
+    panels stop being cache-resident.
+    """
+
+    max_cells_per_panel: int = Field(default=1024, ge=1)
+
+
 class SnowHazardModelConfig(BaseModel):
     """Complete snow accretion hazard model configuration."""
 
@@ -95,3 +109,4 @@ class SnowHazardModelConfig(BaseModel):
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     chronic: ChronicConfig = Field(default_factory=ChronicConfig)
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)

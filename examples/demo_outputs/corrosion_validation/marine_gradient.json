@@ -1,0 +1,7 @@
+{
+  "coastal_chloride_mean": 1.1107262726208884,
+  "interior_chloride_mean": 0.2877845297803879,
+  "coastal_interior_ratio": 3.8595760288730534,
+  "chloride_p99_over_p01": 79.66211214661162,
+  "so2_p99_over_p01": 25.797069040544404
+}

@@ -383,3 +383,248 @@ class TestEmpiricalPercentileRank100:
         v = np.full(5, np.nan)
         out = kernels.empirical_percentile_rank_100(v)
         assert np.isnan(out).all()
+
+
+# ---------------------------------------------------------------------------
+# Panel API
+# ---------------------------------------------------------------------------
+#
+# The ``*_panel`` kernels compute the same quantities as their dict-keyed
+# counterparts for a whole ``(n_cells, n_steps)`` panel at once. The
+# contract is equivalence, so these tests assert the panel result against
+# the dict API row by row rather than against hand-computed constants -
+# the dict API already has its own value tests above.
+
+
+def _months(n_steps: int = 24) -> np.ndarray:
+    """Two calendar years, so every month has more than one sample."""
+    return np.array([(i % 12) + 1 for i in range(n_steps)], dtype=np.int64)
+
+
+def _values_panel() -> np.ndarray:
+    """A 3x24 panel: a ramp, a NaN-riddled row, and a constant row."""
+    rng = np.random.default_rng(404)
+    ramp = np.arange(24, dtype=np.float64)
+    noisy = rng.normal(10.0, 4.0, 24)
+    noisy[[0, 5, 6, 17, 23]] = np.nan
+    return np.vstack([ramp, noisy, np.full(24, 7.5)])
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologyPanel:
+    def test_matches_dict_api_bitwise(self) -> None:
+        """Bitwise, not approximate - see the kernel's docstring.
+
+        A vectorized ``block.mean(axis=1)`` would be ~30x faster and
+        agree to ~1 ULP, but that difference tips ``round(x, 2)`` on a
+        couple of percent of rows downstream, so the panel kernel is
+        required to reduce exactly as the dict version does.
+        """
+        values, months = _values_panel(), _months()
+        got = kernels.monthly_climatology_panel(values, months)
+        assert got.shape == (3, 12)
+        for i in range(values.shape[0]):
+            expected = kernels.monthly_climatology_dict(values[i], months)
+            for month in range(1, 13):
+                assert got[i, month - 1] == expected[month]
+
+    @pytest.mark.parametrize("n_steps", [12, 90, 365, 400])
+    def test_bitwise_across_record_lengths(self, n_steps: int) -> None:
+        """Record length changes NumPy's reduction blocking; stay exact."""
+        rng = np.random.default_rng(31)
+        months = np.array([(i % 12) + 1 for i in range(n_steps)], dtype=np.int64)
+        values = rng.normal(5.0, 8.0, (6, n_steps))
+        values[::3, ::7] = np.nan
+        got = kernels.monthly_climatology_panel(values, months)
+        for i in range(values.shape[0]):
+            expected = kernels.monthly_climatology_dict(values[i], months)
+            for month in range(1, 13):
+                assert got[i, month - 1] == expected[month]
+
+    def test_month_with_no_valid_samples_takes_default(self) -> None:
+        """An all-NaN month falls back, matching the dict API's default."""
+        months = np.array([1, 1, 2, 2], dtype=np.int64)
+        values = np.array([[np.nan, np.nan, 3.0, 5.0]])
+        got = kernels.monthly_climatology_panel(values, months, default=-99.0)
+        assert got[0, 0] == pytest.approx(-99.0)   # January: no valid data
+        assert got[0, 1] == pytest.approx(4.0)     # February: mean(3, 5)
+        # Months absent from the record entirely also take the default.
+        assert got[0, 6] == pytest.approx(-99.0)
+
+    def test_cells_are_independent(self) -> None:
+        values, months = _values_panel(), _months()
+        order = [2, 0, 1]
+        np.testing.assert_allclose(
+            kernels.monthly_climatology_panel(values[order], months),
+            kernels.monthly_climatology_panel(values, months)[order],
+        )
+
+    def test_one_row_panel_matches_1d_input(self) -> None:
+        values, months = _values_panel(), _months()
+        np.testing.assert_allclose(
+            kernels.monthly_climatology_panel(values[1], months),
+            kernels.monthly_climatology_panel(values[1][None, :], months),
+        )
+
+    def test_months_length_mismatch_raises(self) -> None:
+        with pytest.raises(ValueError, match="months length"):
+            kernels.monthly_climatology_panel(
+                np.zeros((2, 5)), np.array([1, 2, 3]),
+            )
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologySeriesPanel:
+    def test_broadcasts_each_cells_month_back_onto_time(self) -> None:
+        months = np.array([3, 3, 7, 12], dtype=np.int64)
+        clim = np.zeros((2, 12))
+        clim[0, 2], clim[0, 6], clim[0, 11] = 1.0, 2.0, 3.0
+        clim[1, 2], clim[1, 6], clim[1, 11] = -1.0, -2.0, -3.0
+        got = kernels.monthly_climatology_series_panel(clim, months)
+        assert got.shape == (2, 4)
+        assert got[0].tolist() == [1.0, 1.0, 2.0, 3.0]
+        assert got[1].tolist() == [-1.0, -1.0, -2.0, -3.0]
+
+
+@pytest.mark.unit
+class TestAnomalyFromPanel:
+    def test_matches_dict_api_row_by_row(self) -> None:
+        values, months = _values_panel(), _months()
+        clim = kernels.monthly_climatology_panel(values, months)
+        got = kernels.anomaly_from_panel(values, months, clim)
+        assert got.shape == values.shape
+        for i in range(values.shape[0]):
+            expected = kernels.anomaly_from_dict(
+                values[i], months,
+                kernels.monthly_climatology_dict(values[i], months),
+            )
+            np.testing.assert_allclose(got[i], expected, equal_nan=True)
+
+    def test_nan_inputs_stay_nan(self) -> None:
+        months = np.array([1, 1, 2], dtype=np.int64)
+        values = np.array([[np.nan, 4.0, 6.0]])
+        clim = kernels.monthly_climatology_panel(values, months)
+        got = kernels.anomaly_from_panel(values, months, clim)
+        assert np.isnan(got[0, 0])
+        assert got[0, 1] == pytest.approx(0.0)  # only January sample
+        assert got[0, 2] == pytest.approx(0.0)  # only February sample
+
+
+@pytest.mark.unit
+class TestEmpiricalPercentileRank100Panel:
+    def test_matches_1d_api_row_by_row(self) -> None:
+        values = _values_panel()
+        got = kernels.empirical_percentile_rank_100_panel(values)
+        assert got.shape == values.shape
+        for i in range(values.shape[0]):
+            expected = kernels.empirical_percentile_rank_100(values[i])
+            np.testing.assert_allclose(got[i], expected, equal_nan=True)
+
+    def test_ties_all_take_the_run_end_rank(self) -> None:
+        """The "right"-side convention: tied values share the top rank."""
+        values = np.array([[1.0, 2.0, 2.0, 2.0, 3.0]])
+        got = kernels.empirical_percentile_rank_100_panel(values)
+        # Three 2.0s occupy sorted positions 1-3, so all rank 4/5.
+        assert got[0].tolist() == pytest.approx([20.0, 80.0, 80.0, 80.0, 100.0])
+
+    def test_constant_row_is_all_100(self) -> None:
+        got = kernels.empirical_percentile_rank_100_panel(np.full((1, 6), 4.0))
+        assert got[0].tolist() == pytest.approx([100.0] * 6)
+
+    def test_nan_denominator_uses_valid_count_only(self) -> None:
+        values = np.array([[1.0, np.nan, 2.0, np.nan]])
+        got = kernels.empirical_percentile_rank_100_panel(values)
+        assert np.isnan(got[0, 1]) and np.isnan(got[0, 3])
+        # Two valid samples, so ranks are 1/2 and 2/2 - NaNs never count.
+        assert got[0, 0] == pytest.approx(50.0)
+        assert got[0, 2] == pytest.approx(100.0)
+
+    def test_all_nan_row_stays_nan(self) -> None:
+        got = kernels.empirical_percentile_rank_100_panel(np.full((1, 4), np.nan))
+        assert np.all(np.isnan(got))
+
+    def test_rows_do_not_pool_their_distributions(self) -> None:
+        """Row 1's large values must not depress row 0's ranks."""
+        values = np.array([[1.0, 2.0, 3.0], [100.0, 200.0, 300.0]])
+        got = kernels.empirical_percentile_rank_100_panel(values)
+        np.testing.assert_allclose(got[0], got[1])
+
+    def test_empty_time_axis(self) -> None:
+        got = kernels.empirical_percentile_rank_100_panel(np.zeros((2, 0)))
+        assert got.shape == (2, 0)
+
+
+@pytest.mark.unit
+class TestMonthlyClimatologyStdPanel:
+    def test_matches_dict_api_bitwise(self) -> None:
+        values, months = _values_panel(), _months()
+        got = kernels.monthly_climatology_std_panel(values, months)
+        assert got.shape == (3, 12)
+        for i in range(values.shape[0]):
+            expected = kernels.monthly_climatology_std_dict(values[i], months)
+            for month in range(1, 13):
+                assert got[i, month - 1] == expected[month]
+
+    def test_min_obs_falls_back_to_default(self) -> None:
+        """A month with one sample is not enough for a std."""
+        months = np.array([1, 2, 2, 2], dtype=np.int64)
+        values = np.array([[5.0, 1.0, 3.0, 5.0]])
+        got = kernels.monthly_climatology_std_panel(values, months, default=-7.0)
+        assert got[0, 0] == pytest.approx(-7.0)          # January: 1 sample
+        assert got[0, 1] == pytest.approx(np.std([1.0, 3.0, 5.0]))
+        assert got[0, 6] == pytest.approx(-7.0)          # July: absent
+
+    def test_ddof_is_honoured(self) -> None:
+        months = np.array([1, 1, 1, 1], dtype=np.int64)
+        values = np.array([[1.0, 2.0, 3.0, 4.0]])
+        pop = kernels.monthly_climatology_std_panel(values, months, ddof=0)
+        sample = kernels.monthly_climatology_std_panel(values, months, ddof=1)
+        assert pop[0, 0] == pytest.approx(np.std([1.0, 2.0, 3.0, 4.0]))
+        assert sample[0, 0] == pytest.approx(np.std([1.0, 2.0, 3.0, 4.0], ddof=1))
+
+    def test_nans_are_excluded_from_the_sample(self) -> None:
+        months = np.array([1, 1, 1, 1], dtype=np.int64)
+        values = np.array([[1.0, np.nan, 3.0, 5.0]])
+        got = kernels.monthly_climatology_std_panel(values, months)
+        assert got[0, 0] == kernels.monthly_climatology_std_dict(
+            values[0], months,
+        )[1]
+
+    def test_months_length_mismatch_raises(self) -> None:
+        with pytest.raises(ValueError, match="months length"):
+            kernels.monthly_climatology_std_panel(
+                np.zeros((2, 5)), np.array([1, 2, 3]),
+            )
+
+
+@pytest.mark.unit
+class TestNormalizedAnomalyFromPanel:
+    def test_matches_dict_api_row_by_row(self) -> None:
+        values, months = _values_panel(), _months()
+        clim = kernels.monthly_climatology_panel(values, months)
+        std = kernels.monthly_climatology_std_panel(values, months)
+        anom = kernels.anomaly_from_panel(values, months, clim)
+        got = kernels.normalized_anomaly_from_panel(anom, months, std)
+        for i in range(values.shape[0]):
+            dm = kernels.monthly_climatology_dict(values[i], months)
+            ds = kernels.monthly_climatology_std_dict(values[i], months)
+            expected = kernels.normalized_anomaly_from_dict(
+                kernels.anomaly_from_dict(values[i], months, dm), months, ds,
+            )
+            np.testing.assert_array_equal(got[i], expected)
+
+    def test_sigma_floor_prevents_blowup(self) -> None:
+        months = np.array([1, 1], dtype=np.int64)
+        anom = np.array([[1.0, -1.0]])
+        std = np.zeros((1, 12))
+        got = kernels.normalized_anomaly_from_panel(
+            anom, months, std, sigma_floor=0.5,
+        )
+        assert got[0].tolist() == pytest.approx([2.0, -2.0])
+
+    def test_nan_anomalies_stay_nan(self) -> None:
+        months = np.array([1, 1], dtype=np.int64)
+        got = kernels.normalized_anomaly_from_panel(
+            np.array([[np.nan, 2.0]]), months, np.ones((1, 12)),
+        )
+        assert np.isnan(got[0, 0]) and got[0, 1] == pytest.approx(2.0)

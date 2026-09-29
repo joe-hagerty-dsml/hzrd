@@ -1,0 +1,67 @@
+# Conterminous United States.
+#
+# Phase D3 gate: this config exists so the platform can be compiled and
+# smoke-tested at CONUS extent before any CONUS data is wired. It is NOT a
+# production run config, and two choices below say why.
+#
+# **Resolution is 5, not 9.** Every other domain here runs at H3 res 9
+# (~0.1 km2). CONUS is ~8.08 million km2, so res 9 is on the order of 80 million
+# cells before any met is joined - a res-9 CONUS year at the row counts Rhode
+# Island produces would be into the trillions of rows. Res 5 (~252 km2) gives
+# roughly 32 thousand cells, which a single machine can actually build, so the
+# smoke test exercises the code paths rather than the cluster. Raising this is a
+# Spark/Delta question, not a config question.
+#
+# **state_fips is "00".** The field is required and single-valued, which encodes
+# an assumption the platform has not yet outgrown: one domain, one state. "00"
+# is not a real FIPS code, and anything that keys off state_fips for CONUS will
+# need to become a list first. That is the honest marker of the gap rather than
+# a plausible-looking lie like "06".
+#
+# The mock block mirrors rhode_island.yaml's shape so the mock generators run,
+# but its ranges are CONUS-wide: elevation to Whitney, the full NLCD class list
+# including the classes absent from New England, and a coast distance that
+# reaches the interior.
+domain:
+  name: "conus"
+  state_fips: "00"
+  bounding_box:
+    min_lon: -124.848
+    max_lon: -66.886
+    min_lat: 24.396
+    max_lat: 49.384
+  storage_crs: "EPSG:4326"
+  # Albers Equal Area for the lower 48: a single UTM zone cannot span CONUS,
+  # and area-true is what the hex-area and distance work needs.
+  computation_crs: "EPSG:5070"
+  h3_resolution: 5
+  h3_parent_resolutions: [3, 4]
+  coastline_buffer_km: 5.0
+  mock:
+    seed: 42
+    terrain:
+      # Badwater Basin (-86 m) to Mount Whitney (4421 m).
+      elevation_range_m: [-86, 4421]
+      mean_elevation_m: 760
+    soils:
+      dominant_textures: ["sand", "sandy_loam", "loam", "silt_loam", "clay_loam", "clay"]
+      drainage_classes: ["excessively_drained", "well_drained", "moderately_well",
+                         "somewhat_poorly", "poorly", "very_poorly"]
+    landcover:
+      # The full NLCD legend, including the classes Rhode Island has none of:
+      # 12 perennial ice/snow, 51/72/73/74 (Alaska-style shrub and herbaceous),
+      # 81 pasture.
+      nlcd_classes: [11, 12, 21, 22, 23, 24, 31, 41, 42, 43, 51, 52, 71, 72, 73,
+                     74, 81, 82, 90, 95]
+    coast:
+      # Interior CONUS reaches ~1600 km from either coast.
+      max_distance_km: 1600.0
+    marine:
+      wave_height_range_m: [0.1, 12.0]
+      surge_height_range_m: [0.0, 6.0]
+    wind:
+      speed_range_mps: [0.2, 60.0]
+      dominant_direction_deg: 270
+      direction_spread_deg: 120
+      seasonal_amplitude: 0.35
+      hourly_records_per_day: 24
