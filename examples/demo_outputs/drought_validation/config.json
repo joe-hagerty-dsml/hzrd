@@ -1,0 +1,21 @@
+{
+  "states": [
+    "RI",
+    "MA",
+    "KS",
+    "NE",
+    "CA",
+    "GA",
+    "AL",
+    "MT",
+    "CO",
+    "OK"
+  ],
+  "counties": 50,
+  "start": "2010-01-01",
+  "end": "2020-12-31",
+  "score_from": "2012-01-01",
+  "level": "d2",
+  "coverage_pct": 50.0,
+  "counties_per_state": 5
+}
