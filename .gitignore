@@ -68,3 +68,10 @@ examples/demo_outputs/cache/nlcd_*.tif
 # cache/hifld_transmission_ri.geojson and cache/ssurgo_*_ri_land.json. Without
 # this rule a dashboard run adds ~7 MB of duplicated rasters to the tree.
 examples/demo_outputs/cache/sources/
+
+# Drought-validation inputs: 81 MB of gridMET micro-bbox netCDF plus the USDM
+# and gazetteer responses, all refetchable by examples/validate_drought_usdm.py.
+# The RESULT (scores.csv, config.json) is versioned - it is the finding - and
+# the row-level sample is not, being regenerable from the two.
+examples/demo_outputs/cache/validation/
+examples/demo_outputs/drought_validation/sample.parquet
