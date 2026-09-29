@@ -5,6 +5,24 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
+class Iso9223Config(BaseModel):
+    """ISO 9223:2012 dose-response for an absolute corrosion RATE.
+
+    Distinct from the dimensionless loadings that feed the composite index. The
+    standard's inputs are ANNUAL AVERAGES and its output is a FIRST-YEAR rate,
+    so the window below is a year by definition - evaluating the function on a
+    single day's humidity would return "the annual rate implied if today lasted
+    a year", which is not a daily increment and is comparable to nothing.
+    """
+
+    #: Averaging window in days. 365 because the standard says so, not as a
+    #: tunable smoothing choice.
+    annual_window_days: int = Field(default=365, ge=28)
+    #: Partial windows are used during spin-up so the rate ramps in rather than
+    #: appearing as a step on day 365.
+    enabled: bool = True
+
+
 class ValidationConfig(BaseModel):
     """Data quality bounds for corrosion model inputs."""
 
@@ -128,6 +146,7 @@ class CorrosionHazardModelConfig(BaseModel):
     tow: TOWConfig = Field(default_factory=TOWConfig)
     chloride: ChlorideConfig = Field(default_factory=ChlorideConfig)
     sulfur: SulfurConfig = Field(default_factory=SulfurConfig)
+    iso9223: Iso9223Config = Field(default_factory=Iso9223Config)
     marine: MarineConfig = Field(default_factory=MarineConfig)
     wet_dry: WetDryConfig = Field(default_factory=WetDryConfig)
     temperature: TemperatureConfig = Field(default_factory=TemperatureConfig)

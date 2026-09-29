@@ -8,6 +8,7 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.accretion import kernels as _accretion_kernels
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.ice import kernels
@@ -187,6 +188,24 @@ class IceHazardPipeline:
         # S4: Near-freezing precipitation
         p_nf = kernels.near_freezing_precipitation(p_liq, f_opp)
 
+        # S4b: ABSOLUTE ice accretion - the physical quantity the index lacks.
+        # p_nf is the liquid-equivalent depth that fell as near-freezing
+        # precipitation, which is exactly the Jones model's input. The index
+        # below is a ranking; these three columns are in millimetres and kg/m
+        # and can be checked against a design value or a measured accretion.
+        ac = cfg.accretion
+        req_daily = _accretion_kernels.equivalent_radial_ice_mm(
+            p_nf, wind, hours=ac.accretion_hours,
+        )
+        req_standing = _accretion_kernels.accumulate_radial_ice_mm(
+            req_daily, t_mean,
+            melt_mm_per_degree_day=ac.melt_mm_per_degree_day,
+            melt_threshold_c=ac.melt_threshold_c,
+        )
+        load = _accretion_kernels.ice_load_kg_m(
+            req_standing, ac.conductor_diameter_mm,
+        )
+
         # S6: Wetness retention
         w_ret = kernels.wetness_retention(rh, f_opp, cfg.wetness.rh_threshold_pct)
 
@@ -259,6 +278,9 @@ class IceHazardPipeline:
             "wetness_retention": np.round(flat(w_ret), 4),
             "icing_efficiency": np.round(flat(eta), 4),
             "icing_baseline": np.round(flat(i_base), 6),
+            "radial_ice_mm": np.round(flat(req_daily), 4),
+            "standing_radial_ice_mm": np.round(flat(req_standing), 4),
+            "ice_load_kg_m": np.round(flat(load), 5),
             "cumulative_icing_exposure_3d": np.round(flat(cum_3), 4),
             "cumulative_icing_exposure_7d": np.round(flat(cum_7), 4),
             "cumulative_icing_exposure_30d": np.round(flat(cum_30), 4),

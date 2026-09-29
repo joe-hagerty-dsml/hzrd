@@ -13,7 +13,9 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.corrosivity import kernels as _corrosivity_kernels
 from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.corrosion import kernels
 from hazard_platform.hazards.corrosion.config import CorrosionHazardModelConfig
@@ -298,6 +300,32 @@ class CorrosionHazardPipeline:
             cl_load, marine_exp[:, None], alpha=cfg.marine.alpha,
         )
 
+        # Section 6b: ABSOLUTE corrosion rate - ISO 9223:2012 dose-response.
+        # Placed AFTER the marine enhancement deliberately: marine aerosol is
+        # the chloride source, so feeding the un-enhanced loading would
+        # understate a coastal site badly. The index below is a domain-relative
+        # ranking; this is micrometres per year, comparable against a measured
+        # mass loss or an asset-life calculation.
+        #
+        # The standard takes ANNUAL AVERAGES and returns a FIRST-YEAR rate, so
+        # every input is a rolling-annual mean: evaluating it on a single day's
+        # humidity would return "the annual rate implied if today lasted a
+        # year", which is not a daily increment and matches nothing measured.
+        iso_cfg = cfg.iso9223
+        rate_um_yr = np.full(s_load.shape, np.nan, dtype=np.float64)
+        if iso_cfg.enabled:
+            window = iso_cfg.annual_window_days
+            annual = {
+                name: _temporal_rolling.rolling_mean_partial(series, window)
+                for name, series in (
+                    ("s", s_load), ("cl", cl_marine),
+                    ("rh", rh_clean), ("t", temp_clean),
+                )
+            }
+            rate_um_yr = _corrosivity_kernels.first_year_rate_um_yr(
+                annual["s"], annual["cl"], annual["rh"], annual["t"],
+            )
+
         # Section 7: Wet-dry cycling
         wetness_ind = kernels.wetness_indicator(
             rh_clean, precip_clean, temp_clean,
@@ -360,6 +388,10 @@ class CorrosionHazardPipeline:
             # Core chemistry / wetness
             "chloride_loading": np.round(flat(cl_load), 4),
             "sulfur_loading": np.round(flat(s_load), 4),
+            "corrosion_rate_um_yr": np.round(flat(rate_um_yr), 4),
+            "iso9223_category": _corrosivity_kernels.corrosivity_category(
+                flat(rate_um_yr),
+            ),
             "marine_chloride_loading": np.round(flat(cl_marine), 4),
             "time_of_wetness": np.round(flat(tow), 4),
             "wet_dry_cycles": np.round(flat(wd_cycles), 1),
