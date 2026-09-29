@@ -80,3 +80,7 @@ examples/demo_outputs/drought_validation/sample.parquet
 # committed score tables plus the refetchable inputs, same rule as the drought
 # sample above. The Storm Events annual CSVs live under cache/validation/.
 examples/demo_outputs/ice_validation/sample.parquet
+
+# NADP annual deposition grids: 2 MB each, refetchable from the NADP file
+# library, same rule as the other gridded inputs.
+examples/demo_outputs/cache/validation/nadp/

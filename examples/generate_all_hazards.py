@@ -158,14 +158,26 @@ def synthesize_met(grid: pd.DataFrame, n_days: int) -> pd.DataFrame:
 
 
 def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
-    chem = met[["h3_index_res9", "date"]].copy()
-    chem["chloride_dry_mg_m2_day"] = 2.0
-    chem["chloride_wet_mg_m2_day"] = 1.0
-    chem["chloride_total_mg_m2_day"] = 3.0
-    chem["chloride_concentration_mg_l"] = 5.0
-    chem["sulfur_dry_mg_m2_day"] = 0.5
-    chem["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
-    return chem
+    """Deposition chemistry, measured from NADP where it reaches.
+
+    Delegates to ``state_runner``'s builder so the dashboards and a real state
+    run agree on where chemistry comes from. The constants it falls back to are
+    what made the exposed ISO 9223 corrosion rate nearly degenerate; see
+    ``examples/validate_corrosion_iso9223.py``.
+    """
+    from hazard_platform.orchestration.state_runner import _chem_frame_from_met
+
+    frame = met
+    if {"centroid_lat", "centroid_lon"} - set(met.columns):
+        # The synthetic met frame carries no centroids, but the H3 index IS a
+        # location, so there is no need to thread the grid through just for
+        # this.
+        cells = pd.DataFrame({"h3_index_res9": met["h3_index_res9"].unique()})
+        latlng = [h3.cell_to_latlng(c) for c in cells["h3_index_res9"]]
+        cells["centroid_lat"] = [p[0] for p in latlng]
+        cells["centroid_lon"] = [p[1] for p in latlng]
+        frame = met.merge(cells, on="h3_index_res9", how="left")
+    return _chem_frame_from_met(frame)
 
 
 def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:

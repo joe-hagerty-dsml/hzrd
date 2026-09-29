@@ -69,6 +69,7 @@ from hazard_platform.orchestration.state_bbox import (
 )
 from hazard_platform.sources import GridMETReader
 from hazard_platform.sources import landcover as _nlcd
+from hazard_platform.sources import nadp as _nadp
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
 from hazard_platform.sources.elevation import (
@@ -897,8 +898,34 @@ def _coast_bearing_proxy(sup: pd.DataFrame) -> pd.Series:
     return bearing
 
 
-def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
-    """Constant chemistry until the NADP reader lands."""
+#: Deposition year for the NADP surfaces. Annual grids, so this is the
+#: reference year rather than a per-day value; 2019 is the last year before
+#: the pandemic-era emissions dip.
+NADP_DEPOSITION_YEAR = 2019
+
+
+def _chem_frame_from_met(
+    met: pd.DataFrame, *, cache: SourceCache | None = None,
+) -> pd.DataFrame:
+    """Deposition chemistry, measured where NADP reaches and constant elsewhere.
+
+    The constants below were the ONLY chemistry this platform had, and they made
+    the exposed ISO 9223 corrosion rate nearly degenerate: with sulfur and
+    chloride pinned, the rate moved only with humidity and temperature and could
+    express 3.5 % of the real corrosivity span, with no marine, industrial or
+    urban gradient. They remain as the offline fallback.
+
+    Two honest limits on what NADP fixes. The grids are **wet deposition only**,
+    while ISO 9223's inputs are wet plus dry - and sea salt and SO2 arrive
+    largely dry, so the measured values understate total deposition most where
+    corrosivity is highest. And they are **annual**, so every day of a run gets
+    that year's value; there is no seasonal cycle in deposition here.
+
+    The measured fields are written to their own ``iso_*`` columns rather than
+    overwriting the loading inputs, because the loading blend mixes deposition
+    with a concentration under weights chosen for ranking, and the dose-response
+    was not fitted on that.
+    """
     out = met[["h3_index_res9", "date"]].copy()
     out["chloride_dry_mg_m2_day"] = 2.0
     out["chloride_wet_mg_m2_day"] = 1.0
@@ -906,6 +933,53 @@ def _chem_frame_from_met(met: pd.DataFrame) -> pd.DataFrame:
     out["chloride_concentration_mg_l"] = 5.0
     out["sulfur_dry_mg_m2_day"] = 0.5
     out["sulfur_nitrogen_wet_mg_m2_day"] = 0.3
+
+    if {"centroid_lat", "centroid_lon"} - set(met.columns):
+        logger.warning(
+            "met frame carries no centroids; NADP deposition cannot be sampled "
+            "and the corrosion rate falls back to constant chemistry",
+        )
+        return out
+    try:
+        # The hazard-runner lambdas carry no cache, so fall back to the
+        # configured cache root rather than refetching 2 MB grids per run.
+        root = (cache.root if cache is not None else default_cache_dir()) / "nadp"
+        chloride = _nadp.fetch_deposition_grid(
+            _nadp.CHLORIDE, NADP_DEPOSITION_YEAR, cache_dir=root,
+        )
+        sulfate = _nadp.fetch_deposition_grid(
+            _nadp.SULFATE, NADP_DEPOSITION_YEAR, cache_dir=root,
+        )
+    except Exception as exc:  # never fatal, as with every other real layer
+        logger.warning(
+            "NADP deposition unavailable (%s: %s); corrosion falls back to "
+            "constant chemistry", type(exc).__name__, exc,
+        )
+        return out
+
+    cells = met[["h3_index_res9", "centroid_lat", "centroid_lon"]].drop_duplicates(
+        "h3_index_res9",
+    )
+    lats = cells["centroid_lat"].to_numpy(dtype=float)
+    lons = cells["centroid_lon"].to_numpy(dtype=float)
+    cl_mg = _nadp.chloride_mg_m2_day(chloride.sample_points(lats, lons))
+    s_mg = _nadp.sulfur_dioxide_mg_m2_day(sulfate.sample_points(lats, lons))
+    by_cell_cl = dict(zip(cells["h3_index_res9"], cl_mg, strict=True))
+    by_cell_s = dict(zip(cells["h3_index_res9"], s_mg, strict=True))
+    out["iso_chloride_deposition_mg_m2_day"] = out["h3_index_res9"].map(by_cell_cl)
+    out["iso_sulfur_dioxide_deposition_mg_m2_day"] = out["h3_index_res9"].map(
+        by_cell_s,
+    )
+    measured = int(out["iso_chloride_deposition_mg_m2_day"].notna().sum())
+    logger.info(
+        "NADP %d deposition: %d of %d rows measured; chloride %.3f-%.3f, "
+        "SO2-equivalent %.3f-%.3f mg/m2/day",
+        NADP_DEPOSITION_YEAR, measured, len(out),
+        float(np.nanmin(cl_mg)) if measured else float("nan"),
+        float(np.nanmax(cl_mg)) if measured else float("nan"),
+        float(np.nanmin(s_mg)) if measured else float("nan"),
+        float(np.nanmax(s_mg)) if measured else float("nan"),
+    )
     return out
 
 
