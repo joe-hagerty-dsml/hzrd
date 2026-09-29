@@ -1,9 +1,15 @@
 {
-  "platform_min_um_yr": 1.874871527631916,
-  "platform_max_um_yr": 10.932661564423727,
+  "pinned_min_um_yr": 1.874871527631916,
+  "pinned_max_um_yr": 10.932661564423727,
+  "pinned_fraction_of_span": 0.034982038824824174,
+  "pinned_categories": 1,
+  "measured_min_um_yr": 0.3639387818491552,
+  "measured_max_um_yr": 21.381963409163436,
+  "measured_fraction_of_span": 0.08117359207348541,
+  "measured_categories": 2,
   "physical_min_um_yr": 1.8128562515824655,
   "physical_max_um_yr": 260.7397324736786,
-  "reachable_fraction_of_span": 0.034982038824824174,
-  "platform_categories": 1,
-  "physical_categories": 5
+  "physical_categories": 5,
+  "counties_sampled": 309.0,
+  "counties_with_deposition": 3086.0
 }

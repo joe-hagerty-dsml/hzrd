@@ -171,6 +171,15 @@ class CorrosionHazardPipeline:
             "sulfur_dry_mg_m2_day",
             "sulfur_nitrogen_wet_mg_m2_day",
         )
+        # Measured deposition for ISO 9223, carried separately because these
+        # must keep their NaNs: the loading columns are zero-filled, and a
+        # zero-filled "measurement" is indistinguishable from a real reading of
+        # zero deposition, which would silently feed the dose-response a
+        # fabricated clean-air site wherever the grid has no coverage.
+        optional = (
+            "iso_chloride_deposition_mg_m2_day",
+            "iso_sulfur_dioxide_deposition_mg_m2_day",
+        )
         if chem_df is None or len(chem_df) == 0 or "date" not in chem_df.columns:
             return {c: zeros.copy() for c in columns} | {"has_total": False}
 
@@ -192,6 +201,9 @@ class CorrosionHazardPipeline:
         # the column was absent entirely; a present-but-NaN total became
         # 0.0 via fillna.
         out["has_total"] = "chloride_total_mg_m2_day" in joined.columns
+        for name in optional:
+            if name in joined.columns:
+                out[name] = joined[name].to_numpy(dtype=np.float64)
         return out
 
     def _process_panel(
@@ -225,6 +237,19 @@ class CorrosionHazardPipeline:
         rh_max = _met("relative_humidity_max_pct", rh_mean + 10.0)
         precip = _met("precipitation_mm", 0.0)
         temp_mean = _met("temperature_mean_c", 15.0)
+
+        def _chem_optional(name: str) -> np.ndarray | None:
+            """A chemistry column if it is present and usable, else None.
+
+            Used for the measured-deposition fields that ISO 9223 wants
+            directly. Returning None rather than a default keeps "no
+            measurement" distinguishable from "a measurement of zero", which
+            matters because zero deposition is a valid reading.
+            """
+            if name not in chem:
+                return None
+            values = panel.gather(chem[name])
+            return None if not np.isfinite(values).any() else values
 
         # Extract chemistry arrays
         cl_dry = panel.gather(chem["chloride_dry_mg_m2_day"])
@@ -315,16 +340,32 @@ class CorrosionHazardPipeline:
         rate_um_yr = np.full(s_load.shape, np.nan, dtype=np.float64)
         if iso_cfg.enabled:
             window = iso_cfg.annual_window_days
+            # ISO 9223 specifies TOTAL deposition rates as its inputs. Where a
+            # measured deposition field is supplied it is used directly, rather
+            # than through the loading blend above: that blend exists to feed
+            # the composite index and mixes deposition with a concentration and
+            # a set of weights chosen for ranking, which is not what the
+            # dose-response was fitted on. Falling back to the blended
+            # loadings keeps the column populated when no measurement is
+            # available, and `iso9223_input` records which happened.
+            measured_cl = _chem_optional("iso_chloride_deposition_mg_m2_day")
+            measured_s = _chem_optional("iso_sulfur_dioxide_deposition_mg_m2_day")
+            use_measured = measured_cl is not None and measured_s is not None
+            cl_for_iso = measured_cl if use_measured else cl_marine
+            s_for_iso = measured_s if use_measured else s_load
+            iso_input = "measured" if use_measured else "blended-loading"
             annual = {
                 name: _temporal_rolling.rolling_mean_partial(series, window)
                 for name, series in (
-                    ("s", s_load), ("cl", cl_marine),
+                    ("s", s_for_iso), ("cl", cl_for_iso),
                     ("rh", rh_clean), ("t", temp_clean),
                 )
             }
             rate_um_yr = _corrosivity_kernels.first_year_rate_um_yr(
                 annual["s"], annual["cl"], annual["rh"], annual["t"],
             )
+        else:
+            iso_input = "disabled"
 
         # Section 7: Wet-dry cycling
         wetness_ind = kernels.wetness_indicator(
@@ -392,6 +433,7 @@ class CorrosionHazardPipeline:
             "iso9223_category": _corrosivity_kernels.corrosivity_category(
                 flat(rate_um_yr),
             ),
+            "iso9223_input": iso_input,
             "marine_chloride_loading": np.round(flat(cl_marine), 4),
             "time_of_wetness": np.round(flat(tow), 4),
             "wet_dry_cycles": np.round(flat(wd_cycles), 1),
