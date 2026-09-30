@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hazard-platform — validation</title>
+<style>
+body { font-family: -apple-system, system-ui, sans-serif; max-width: 900px;
+       margin: 3em auto; padding: 0 1em; color: #222; line-height: 1.5; }
+h1 { border-bottom: 2px solid #444; padding-bottom: .25em; }
+h2 { margin-top: 1.6em; color: #2b5797; }
+a { color: #2b5797; text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; width: 100%; font-size: .9em; }
+th, td { text-align: left; padding: .35em .6em; border-bottom: 1px solid #e6e6e6; }
+th { background: #f6f7f9; }
+.note { color: #666; font-size: .9em; }
+.badge { font-size: .72em; font-weight: 600; padding: .15em .5em;
+         border-radius: .8em; white-space: nowrap; }
+.warn { background: #fdf3f2; border-left: 4px solid #c0392b; padding: .8em 1.1em;
+        margin: 1.2em 0; }
+</style></head><body>
+<h1>What these models have been shown to predict</h1>
+
+<div class="warn">
+<strong>Read this before trusting any hazard map.</strong> Every hazard index in
+this platform is a <em>domain-relative min-max composite</em>: it ranks cells
+within a single run, and the same physical conditions produce a different index
+value in a different run. <strong>No index here is calibrated</strong>, so none
+of them is a probability. <strong>Three of sixteen models have been compared
+against observed outcomes at all</strong>, and on one of those three a two-line
+baseline beats the model.
+</div>
+
+<h2>Validation status, all 16 models</h2>
+<table><tr><th>model</th><th>status</th><th>basis</th></tr>
+<tr><td>Drought</td><td><span class="badge" style="color:#1d6b28;background:#d7ecd9">VALIDATED</span></td><td class="note">US Drought Monitor D2+ onset, 169 events</td></tr>
+<tr><td>Ice</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">NOAA Storm Events ice storms, 63 events</td></tr>
+<tr><td>Corrosion</td><td><span class="badge" style="color:#29477d;background:#e3e9f5">CONFORMANCE ONLY</span></td><td class="note">ISO 9223 conformance; no public mass-loss data at scale</td></tr>
+<tr><td>Wind</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">ASOS gusts / Storm Events available, not attempted</td></tr>
+<tr><td>Wet Snow</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">SNODAS SWE available, not attempted</td></tr>
+<tr><td>Thermal</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">no outcome dataset identified</td></tr>
+<tr><td>Soil Saturation</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">SCAN/SMAP available, not attempted</td></tr>
+<tr><td>Flood Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">USGS streamgauges / NFIP available</td></tr>
+<tr><td>Frost Heave Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">frost-depth data sparse</td></tr>
+<tr><td>Wet-Dry Cycling</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">no outcome dataset identified</td></tr>
+<tr><td>Salt Spray</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">coupon data not machine-readable</td></tr>
+<tr><td>Wind-Induced Fatigue</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">needs cause-coded outages (TADS)</td></tr>
+<tr><td>Thermal Sag</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Galloping Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Snow Shedding</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Line Slap</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
+</table>
+<p class="note">"BLOCKED" means validation is not merely unattempted: those four
+models depend on asset attributes — span, sag, design clearance, conductor
+diameter, tension — that are still invented, so a score today would be scoring a
+fiction.</p>
+
+<h2>Panels</h2>
+<ul><li><a href="drought_predictors.html">Drought — predictors vs baselines (AUC)</a></li>
+<li><a href="drought_ap.html">Drought — average precision vs base rate</a></li>
+<li><a href="drought_weights.html">Drought — hand-chosen vs fitted weights</a></li>
+<li><a href="ice_predictors.html">Ice — predictors vs baselines (AUC)</a></li>
+<li><a href="ice_ap.html">Ice — average precision vs base rate</a></li>
+<li><a href="corrosion_span.html">Corrosion — expressible corrosivity span</a></li></ul>
+
+<h2>Corrosion — ISO 9223 conformance</h2><p class='note'>Verification against the standard's own described environments. This is agreement with a document, not with nature.</p><table><tr><th>environment</th><th>um/yr</th><th>category</th><th>ISO expects</th><th>agrees</th></tr><tr><td>rural inland</td><td>19.6</td><td>C2</td><td>C2</td><td>yes</td></tr>
+<tr><td>urban</td><td>46.1</td><td>C3</td><td>C3</td><td>yes</td></tr>
+<tr><td>industrial</td><td>74.8</td><td>C4</td><td>C4</td><td>yes</td></tr>
+<tr><td>coastal marine</td><td>67.4</td><td>C4</td><td>C4</td><td>yes</td></tr>
+<tr><td>severe marine</td><td>172.1</td><td>C5</td><td>C5</td><td>yes</td></tr></table>
+
+<h2>What the two validated results actually say</h2>
+<p><strong>Drought</strong> — AUC 0.802 pooled against USDM D2+ onset, holding
+up when folds are held out by year (0.781) and by state (0.836), so it is not
+leakage. It beats a dryness-only baseline. But average precision is 0.037 on a
+0.87 % base rate, so most of its top-ranked county-weeks are still not onsets;
+one term (<code>drought_anomaly</code>) nearly matches the whole five-term
+composite; it fails outright in California (0.551); and it is weakest in 2012,
+the largest drought in the sample.</p>
+<p><strong>Ice</strong> — the absolute load out-discriminates the index, which is
+why exposing it was worth doing. But <code>precipitation x
+exp(-T^2/2&sigma;^2)</code>, two lines of arithmetic, scores 0.934 against the
+accretion model's 0.919. Magnitude runs 2-10x below reported accretion because
+daily surface met cannot see the warm nose aloft that defines freezing rain.</p>
+<p><strong>Corrosion</strong> — conforms to ISO 9223 exactly, and measured NADP
+deposition roughly doubled the corrosivity span it can express. It has never
+been compared with an observed corrosion rate, because public mass-loss data is
+not machine-readable at scale.</p>
+
+<p class="note">Generated by <code>examples/render_validation_dashboard.py</code>
+from the artefacts the validation scripts wrote; this page re-runs nothing, so
+these are the measured numbers. Sources: US Drought Monitor (NDMC), NOAA Storm
+Events (NCEI), ISO 9223:2012, NADP NTN.</p>
+</body></html>

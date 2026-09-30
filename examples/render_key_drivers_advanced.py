@@ -43,12 +43,12 @@ from hazard_platform.sensitivity import (
     UQConfig,
     analytical_table,
     build_cross_hazard_matrix,
+    exact_models_for,
     monte_carlo,
     response_curves_for_top_drivers,
     response_surface,
     run_structural_ensemble,
     sobol_indices,
-    summarize,
     summarize_ensemble,
     variance_shares,
     variants_for,
@@ -56,17 +56,12 @@ from hazard_platform.sensitivity import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import (  # noqa: E402
+from generate_all_hazards import (
     HAZARDS,
-    _chem_frame,
-    _corrosion_support,
-    _drought_support,
-    _soil_support,
-    _wind_support,
     build_h3_grid,
     synthesize_met,
 )
-from render_key_drivers_dashboard import (  # noqa: E402
+from render_key_drivers_dashboard import (
     RUNNERS,
     _resolve_manifest_aliases,
 )
@@ -172,6 +167,18 @@ def render_hazard_page(spec, ctx: dict, out_path: Path) -> None:
         viz.analytical_formula_card_html(model, baseline, sens)
         if model is not None else "<p class='muted'>no analytical model.</p>"
     )
+    # The model above is a SURROGATE for every hazard: the composite indices
+    # normalize against the whole panel, which has no closed form, which is why
+    # it is compared against a finite-difference derivative of the real kernel
+    # rather than trusted. Where a standards-based closed form exists, render it
+    # too and say plainly that this one IS the production mathematics.
+    for exact_model, exact_baseline in exact_models_for(spec.key):
+        formula_card += (
+            '<p class="note"><b>EXACT formula</b> — unlike the canonical form '
+            'above, this is the production mathematics itself, verified against '
+            'the kernel to 1e-9 by tests.</p>'
+            + viz.analytical_formula_card_html(exact_model, exact_baseline)
+        )
 
     structural_html = ""
     if structural:
