@@ -30,7 +30,7 @@ from hazard_platform.viz import interactive as viz
 
 # Reuse the runner registry + space-time cube viz.
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import HAZARDS  # noqa: E402
+from generate_all_hazards import validation_banner, HAZARDS  # noqa: E402
 from render_ri_full_dashboard import space_time_cube  # noqa: E402
 
 SRC = Path(__file__).parent / "demo_outputs" / "ri_full_dashboard"
@@ -178,6 +178,7 @@ nav a:hover {{ text-decoration: underline; }}
 </style></head><body>
 <nav><a href="index.html">← Dashboard</a></nav>
 <h1>{spec.label} · Rhode Island (clipped)</h1>
+{validation_banner()}
 <p class="note">{len(gold):,} cell-day rows after clipping to the RI state polygon.
 H3 res-8 (~870 m hex bin). EPSG:4326 lat/lon → Web-Mercator basemap (Carto Positron).</p>
 {"".join(sections)}

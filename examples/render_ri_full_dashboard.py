@@ -30,7 +30,8 @@ from hazard_platform.viz import interactive as viz
 
 # Reuse the proven generate_all_hazards.py runner registry.
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import (  # noqa: E402
+from generate_all_hazards import (
+    validation_banner,  # noqa: E402
     HAZARDS, RunContext, _ensure_centroids, synthesize_met,
 )
 
@@ -194,6 +195,7 @@ nav a:hover {{ text-decoration: underline; }}
 </style></head><body>
 <nav><a href="index.html">← Dashboard</a></nav>
 <h1>{spec.label} · Rhode Island</h1>
+{validation_banner()}
 <p class="note">All-cell mean of the {spec.label.lower()} hazard index across the entire state,
 30 days of winter met (Jan 2020), production foundation engines, H3 res-8 (~870 m hex).</p>
 {body}
