@@ -528,6 +528,17 @@ of those blocked because the asset attributes they rest on are still invented.
 Quantities in physical units - ice load in kg/m, corrosion rate in um/yr,
 climatic water deficit in mm - are the only figures here that mean anything on
 their own.
+<br><br>
+<strong>What is real and what is not.</strong> Terrain (USGS 3DEP), soils
+(SSURGO), land cover (NLCD), conductor geometry (HIFLD) and deposition chemistry
+(NADP) are <em>measured</em>. <strong>The weather is SYNTHESIZED</strong> to
+gridMET shape for a fast, deterministic demo - so no chart on these pages is a
+hindcast of a real event, and none is validated against one.
+<code>state_runner</code> consumes real gridMET. The equations rendered as LaTeX
+are hand-written <em>surrogates</em> of the production kernels for every hazard
+index; only the standards-based closed forms (Jones ice accretion, the ISO 9223
+corrosion rate) are the production mathematics itself, and they are labelled
+where they appear.
 </div>"""
 
 
@@ -701,10 +712,6 @@ def build_index(out_dir: Path, by_hazard: dict[str, list[Path]], compare: Path) 
             f'<p class="vnote">{spec.validation_note}</p>\n<ul>{items}</ul>'
         )
     body = "\n".join(sections)
-    n_total = len(HAZARDS)
-    n_validated = sum(
-        1 for h in HAZARDS if h.validation.startswith("validated")
-    )
     index_html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>hazard-platform — all hazards</title>
 <style>
@@ -727,19 +734,11 @@ a:hover {{ text-decoration: underline; }}
            padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }}
 </style></head><body>
 <h1>hazard-platform — all 16 hazard models</h1>
+{validation_banner()}
 <div class="summary">
-<strong>Validation status: {n_validated} of {n_total} hazards tested against
-observed outcomes.</strong><br>
-Every hazard index below is a <em>domain-relative min-max composite</em> — it
-ranks cells within one run, and the same conditions score differently in a
-different run. So an index value is a ranking, not a probability, and nothing
-here is calibrated. Where a model also produces an <em>absolute</em> quantity
-(ice load in kg/m, corrosion rate in um/yr, climatic water deficit in mm) those
-are plotted separately and labelled ABSOLUTE, because only they mean anything on
-their own.<br>
 <a href="../validation_dashboard/index.html"><strong>&#9656; Validation
-dashboard</strong></a> — the measured skill, the baselines each model has to
-beat, and where each one fails.
+dashboard</strong></a> &mdash; the measured skill of each model, the
+baselines it has to beat, and where it fails.
 </div>
 <p><a href="{compare.name}"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
 {body}
