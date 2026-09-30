@@ -20,19 +20,37 @@ a:hover { text-decoration: underline; }
            padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }
 </style></head><body>
 <h1>hazard-platform — all 16 hazard models</h1>
+<div style="background:#fdf3f2;border-left:4px solid #c0392b;
+     padding:.8em 1.1em;margin:1.1em 0;font-size:.92em;line-height:1.5">
+<strong>What these numbers are, and are not.</strong> Every hazard index here is
+a <em>domain-relative min-max composite</em>: it ranks cells within this run,
+and identical physical conditions give a different index value in a different
+run. <strong>No index is calibrated, so none is a probability.</strong>
+Of 16 models, <strong>2 have been compared against
+observed outcomes</strong> (drought vs the US Drought Monitor, AUC 0.802 - though
+it fails in California at 0.551; ice vs NOAA Storm Events, where a two-line
+baseline beats the model 0.934 to 0.919), 1 conforms to a standard without being
+tested against nature, and <strong>13 are unvalidated</strong> - four
+of those blocked because the asset attributes they rest on are still invented.
+Quantities in physical units - ice load in kg/m, corrosion rate in um/yr,
+climatic water deficit in mm - are the only figures here that mean anything on
+their own.
+<br><br>
+<strong>What is real and what is not.</strong> Terrain (USGS 3DEP), soils
+(SSURGO), land cover (NLCD), conductor geometry (HIFLD) and deposition chemistry
+(NADP) are <em>measured</em>. <strong>The weather is SYNTHESIZED</strong> to
+gridMET shape for a fast, deterministic demo - so no chart on these pages is a
+hindcast of a real event, and none is validated against one.
+<code>state_runner</code> consumes real gridMET. The equations rendered as LaTeX
+are hand-written <em>surrogates</em> of the production kernels for every hazard
+index; only the standards-based closed forms (Jones ice accretion, the ISO 9223
+corrosion rate) are the production mathematics itself, and they are labelled
+where they appear.
+</div>
 <div class="summary">
-<strong>Validation status: 2 of 16 hazards tested against
-observed outcomes.</strong><br>
-Every hazard index below is a <em>domain-relative min-max composite</em> — it
-ranks cells within one run, and the same conditions score differently in a
-different run. So an index value is a ranking, not a probability, and nothing
-here is calibrated. Where a model also produces an <em>absolute</em> quantity
-(ice load in kg/m, corrosion rate in um/yr, climatic water deficit in mm) those
-are plotted separately and labelled ABSOLUTE, because only they mean anything on
-their own.<br>
 <a href="../validation_dashboard/index.html"><strong>&#9656; Validation
-dashboard</strong></a> — the measured skill, the baselines each model has to
-beat, and where each one fails.
+dashboard</strong></a> &mdash; the measured skill of each model, the
+baselines it has to beat, and where it fails.
 </div>
 <p><a href="multi_hazard_compare.html"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
 <h2>Wind <span class="badge v-none">UNVALIDATED</span></h2>

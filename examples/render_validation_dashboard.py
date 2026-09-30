@@ -293,6 +293,13 @@ value in a different run. <strong>No index here is calibrated</strong>, so none
 of them is a probability. <strong>Three of sixteen models have been compared
 against observed outcomes at all</strong>, and on one of those three a two-line
 baseline beats the model.
+<br><br>
+And note what the charts elsewhere in this platform are computed FROM: terrain,
+soils, land cover, conductor geometry and deposition chemistry are measured, but
+<strong>the weather is SYNTHESIZED</strong> for a deterministic demo. No
+dashboard chart is a hindcast of a real event. The skill figures on THIS page
+are different - they were measured against real observed outcomes (US Drought
+Monitor, NOAA Storm Events) using real gridMET forcing.
 </div>
 
 <h2>Validation status, all 16 models</h2>
