@@ -44,7 +44,7 @@ from hazard_platform.spatial.domain import build_domain_grid
 from hazard_platform.viz import interactive as viz
 
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import HAZARDS, RunContext, _ensure_centroids  # noqa: E402
+from generate_all_hazards import validation_banner, HAZARDS, RunContext, _ensure_centroids  # noqa: E402
 
 OUT = Path(__file__).parent / "demo_outputs" / "ri_year_cumulative_dashboard"
 GOLD = OUT / "gold"
@@ -252,6 +252,7 @@ nav a {{ color: #2b5797; margin-right: 1em; text-decoration: none; }}
 </style></head><body>
 <nav><a href="index.html">← Cumulative dashboard</a></nav>
 <h1>{spec.label} · cumulative hazard over a full year</h1>
+{validation_banner()}
 <p class="note">RI clipped to state polygon · H3 res-8 (~870 m hex) ·
 365 days of synthetic gridMET-shape met (the docker container produces this
 artefact identically from real gridMET).</p>

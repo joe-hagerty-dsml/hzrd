@@ -37,6 +37,15 @@ class AnalyticalModel:
     formula: sp.Expr
     symbols: dict[str, sp.Symbol]
     description: str
+    #: True only when :attr:`formula` IS the production mathematics rather than
+    #: a simplification of it. Almost every entry here is a surrogate - the
+    #: composite indices normalize against the whole panel, which has no
+    #: closed form - but the standards-based quantities added later (Jones ice
+    #: accretion, the ISO 9223 dose-response) are exact, and a reader deserves
+    #: to know which kind of equation they are looking at. Exactness is not
+    #: asserted on trust: the tests evaluate the symbolic form against the
+    #: production kernel and require agreement.
+    exact: bool = False
 
     # ------------------------------------------------------------------ math
 
@@ -144,7 +153,14 @@ def _drought() -> AnalyticalModel:
         },
         description=(
             "Hargreaves-style PET minus precip, with clay-driven shrink-swell "
-            "amplification. β·(PET − P)·(1 + γ·c). PET = 0.0023·RA·(T+17.8)·(1+VPD/2)."
+            "amplification. β·(PET − P)·(1 + γ·c). PET = 0.0023·RA·(T+17.8)·(1+VPD/2). "
+            "SURROGATE, and note what it cannot show: the production composite is "
+            "a weighted sum of five normalized terms whose weights were FITTED "
+            "against observed drought onset (spei_long 0.385, cwd_medium 0.189, "
+            "shrink_swell 0.150, dryness_persistence 0.149, chronic 0.128). This "
+            "closed form contains none of them, so the gap between the analytical "
+            "and finite-difference derivatives widened when the weights were "
+            "refitted - the finite difference tracks the real kernel, this does not."
         ),
     )
 
@@ -719,6 +735,91 @@ def _galloping() -> AnalyticalModel:
     )
 
 
+# ---------------------------------------------------------------------------
+# EXACT models - these are the production mathematics, not a simplification
+# ---------------------------------------------------------------------------
+def _ice_accretion() -> AnalyticalModel:
+    """Jones (1998) freezing-rain accretion, exactly as the kernel computes it.
+
+    Unlike every composite index in this module, this has a closed form, so the
+    equation the dashboard renders is the equation that runs:
+
+        W    = 0.067 (P/h)^0.846                    liquid water content, g/m^3
+        R_eq = h sqrt((P/h)^2 + (3.6 v W)^2) / (pi rho_i)      radial ice, mm
+
+    The quadrature is the model's central assumption - the vertical
+    precipitation flux and the horizontal droplet flux arrive on different faces
+    of the cylinder, so they add in quadrature rather than linearly.
+    """
+    P = sp.Symbol("P", nonnegative=True)
+    v = sp.Symbol("v", nonnegative=True)
+    h = sp.Symbol("h", positive=True)
+    rho_i = sp.Rational(9, 10)
+    rate = P / h
+    W = sp.Rational(67, 1000) * rate ** sp.Rational(846, 1000)
+    R_eq = h * sp.sqrt(rate**2 + (sp.Rational(18, 5) * v * W) ** 2) / (sp.pi * rho_i)
+    return AnalyticalModel(
+        hazard_key="ice_accretion",
+        formula=R_eq,
+        symbols={
+            "freezing_precipitation_mm": P,
+            "wind_speed_mps": v,
+            "accretion_hours": h,
+        },
+        description=(
+            "Jones (1998) equivalent radial ice thickness, the basis of the "
+            "CRREL ice-load maps and ASCE 74. EXACT - this is the production "
+            "formula. R_eq = h*sqrt((P/h)^2 + (3.6*v*W)^2)/(pi*0.9) with "
+            "W = 0.067*(P/h)^0.846. Note dR/dh > 0: for a FIXED total depth a "
+            "longer event accretes MORE, because W is sublinear in the rate."
+        ),
+        exact=True,
+    )
+
+
+def _corrosion_rate() -> AnalyticalModel:
+    """ISO 9223:2012 Annex B first-year corrosion rate for carbon steel.
+
+    Also closed-form, also exactly what the kernel computes. The two terms are
+    the sulfur and chloride pathways and they ADD, which is why an industrial
+    coastal site is worse than either exposure alone.
+
+    ``f_St`` changes sign at 10 C - below it, warming speeds the reaction; above
+    it, the surface dries faster and time of wetness falls - so the temperature
+    derivative of the sulfur term flips sign there. This module uses the
+    above-10 C branch, which is the one most US sites sit in on an annual mean.
+    """
+    Pd = sp.Symbol("P_d", nonnegative=True)
+    Sd = sp.Symbol("S_d", nonnegative=True)
+    RH = sp.Symbol("RH", nonnegative=True)
+    T = sp.Symbol("T", real=True)
+    f_st = sp.Rational(-54, 1000) * (T - 10)
+    sulfur = sp.Rational(177, 100) * Pd ** sp.Rational(52, 100) * sp.exp(
+        sp.Rational(2, 100) * RH + f_st,
+    )
+    chloride = sp.Rational(102, 1000) * Sd ** sp.Rational(62, 100) * sp.exp(
+        sp.Rational(33, 1000) * RH + sp.Rational(4, 100) * T,
+    )
+    return AnalyticalModel(
+        hazard_key="corrosion_rate",
+        formula=sulfur + chloride,
+        symbols={
+            "sulfur_deposition_mg_m2_day": Pd,
+            "chloride_deposition_mg_m2_day": Sd,
+            "relative_humidity_mean_pct": RH,
+            "temperature_mean_c": T,
+        },
+        description=(
+            "ISO 9223:2012 Annex B, first-year carbon-steel corrosion rate in "
+            "um/yr. EXACT - this is the production formula, for the T > 10 C "
+            "branch of f_St. r = 1.77 Pd^0.52 exp(0.020 RH + f_St) + "
+            "0.102 Sd^0.62 exp(0.033 RH + 0.040 T). Inputs are ANNUAL AVERAGES "
+            "and the output is a first-year rate."
+        ),
+        exact=True,
+    )
+
+
 ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
     m.hazard_key: m for m in (
         _wind(), _drought(), _ice(), _snow(), _soil(), _thermal(), _corrosion(),
@@ -726,6 +827,57 @@ ANALYTICAL_MODELS: dict[str, AnalyticalModel] = {
         _wind_fatigue(), _thermal_sag(), _galloping(),
     )
 }
+
+
+#: Standards-based closed forms, keyed by their own name rather than a hazard's.
+#:
+#: These are deliberately NOT in :data:`ANALYTICAL_MODELS`. That dict is keyed by
+#: hazard and every entry is required to have a matching parameter manifest -
+#: three separate guards enforce it, and they are right to: an analytical symbol
+#: with no manifest parameter cannot be evaluated against a baseline and fails at
+#: render time rather than at the contract. These entries satisfy neither
+#: condition, because they describe a QUANTITY a hazard produces rather than the
+#: hazard index itself, so they live here and keep those guards at full strength.
+EXACT_MODELS: dict[str, AnalyticalModel] = {
+    model.hazard_key: model
+    for model in (_ice_accretion(), _corrosion_rate())
+}
+
+
+#: Hazard key -> the EXACT models that belong on that hazard's page, with a
+#: representative baseline to evaluate them at.
+#:
+#: The dashboards pick their main model with ``ANALYTICAL_MODELS.get(spec.key)``,
+#: which can only ever find a surrogate keyed by the hazard's own name. These
+#: standards-based closed forms have their own keys, so without this mapping the
+#: only EXACT mathematics in the platform would never appear on a page.
+EXACT_MODELS_BY_HAZARD: dict[str, tuple[tuple[str, dict[str, float]], ...]] = {
+    "ice": ((
+        "ice_accretion",
+        {
+            "freezing_precipitation_mm": 25.0,
+            "wind_speed_mps": 10.0,
+            "accretion_hours": 12.0,
+        },
+    ),),
+    "corrosion": ((
+        "corrosion_rate",
+        {
+            "sulfur_deposition_mg_m2_day": 10.0,
+            "chloride_deposition_mg_m2_day": 100.0,
+            "relative_humidity_mean_pct": 80.0,
+            "temperature_mean_c": 15.0,
+        },
+    ),),
+}
+
+
+def exact_models_for(hazard_key: str) -> list[tuple[AnalyticalModel, dict[str, float]]]:
+    """The exact models to render on ``hazard_key``'s page, with baselines."""
+    return [
+        (EXACT_MODELS[key], baseline)
+        for key, baseline in EXACT_MODELS_BY_HAZARD.get(hazard_key, ())
+    ]
 
 
 def analytical_table(hazard_key: str, baseline: dict[str, float]) -> list[dict]:

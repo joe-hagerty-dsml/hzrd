@@ -30,7 +30,8 @@ from hazard_platform.viz import interactive as viz
 # covers all 16 hazards including the precursor-builder support pipelines
 # (snow shedding, line slap). examples/ isn't a package, so add it to path.
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import (  # noqa: E402
+from generate_all_hazards import (
+    validation_banner,  # noqa: E402
     HAZARDS, RunContext, _ensure_centroids, synthesize_met,
 )
 
@@ -154,6 +155,7 @@ a:hover {{ text-decoration: underline; }}
 .note {{ color: #666; font-size: .9em; }}
 </style></head><body>
 <h1>Rhode Island — full-state hazard demo · 70 m hex</h1>
+{validation_banner()}
 <div class="lead">
 <p><strong>16 hazard models</strong> running over the canonical RI domain at
 <strong>H3 res-10 (~70 m hex bin)</strong>, 30 days of winter forcing,

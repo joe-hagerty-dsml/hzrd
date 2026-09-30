@@ -20,13 +20,23 @@ from __future__ import annotations
 from hazard_platform.sensitivity import viz
 from hazard_platform.sensitivity.analytical import (
     ANALYTICAL_MODELS,
+    EXACT_MODELS,
+    EXACT_MODELS_BY_HAZARD,
     AnalyticalModel,
     analytical_table,
+    exact_models_for,
 )
 from hazard_platform.sensitivity.drivers import (
     KeyDriverAnalysis,
     KeyDriverConfig,
     build_cross_hazard_matrix,
+)
+from hazard_platform.sensitivity.extremes import (
+    GPDFit,
+    fit_gpd,
+    peaks_over_threshold,
+    return_level_curve,
+    return_levels,
 )
 from hazard_platform.sensitivity.parameters import (
     ALL_MANIFESTS,
@@ -42,6 +52,13 @@ from hazard_platform.sensitivity.sobol import (
     SobolConfig,
     sobol_indices,
 )
+from hazard_platform.sensitivity.spatiotemporal import (
+    conditional_elasticity_by_regime,
+    lag_autocorrelation,
+    monthly_elasticity_matrix,
+    per_cell_pearson_sensitivity,
+    spatiotemporal_variance_decomposition,
+)
 from hazard_platform.sensitivity.structural import (
     StructuralConfig,
     StructuralVariant,
@@ -55,24 +72,12 @@ from hazard_platform.sensitivity.uq import (
     summarize,
     variance_shares,
 )
-from hazard_platform.sensitivity.extremes import (
-    GPDFit,
-    fit_gpd,
-    peaks_over_threshold,
-    return_level_curve,
-    return_levels,
-)
-from hazard_platform.sensitivity.spatiotemporal import (
-    conditional_elasticity_by_regime,
-    lag_autocorrelation,
-    monthly_elasticity_matrix,
-    per_cell_pearson_sensitivity,
-    spatiotemporal_variance_decomposition,
-)
 
 __all__ = [
     "ALL_MANIFESTS",
     "ANALYTICAL_MODELS",
+    "EXACT_MODELS",
+    "EXACT_MODELS_BY_HAZARD",
     "AnalyticalModel",
     "HazardParameterManifest",
     "KeyDriverAnalysis",
@@ -83,6 +88,7 @@ __all__ = [
     "StructuralVariant",
     "UQConfig",
     "analytical_table",
+    "exact_models_for",
     "build_cross_hazard_matrix",
     "monte_carlo",
     "response_curve",

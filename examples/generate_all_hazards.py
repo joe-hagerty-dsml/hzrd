@@ -488,16 +488,113 @@ class HazardSpec:
     runner: Callable[[RunContext], pd.DataFrame]
     index_col: str
     color_scale: str
+    #: Absolute, run-invariant quantities to plot ALONGSIDE the index, with the
+    #: unit to label them by. The index is a domain-relative min-max composite,
+    #: so it ranks but does not measure; these do measure, and a reader deciding
+    #: whether to act on a map needs them next to it. Empty where the model
+    #: produces no absolute quantity, which is most of them.
+    absolute_cols: tuple[tuple[str, str], ...] = ()
+    #: How this hazard stands against observed outcomes. Shown on every page so
+    #: a map cannot be read without its validation status.
+    validation: str = "unvalidated"
+    validation_note: str = "not yet tested against observed outcomes"
+
+
+#: Validation status -> how it is shown. The wording is deliberately plain:
+#: "unvalidated" is the honest label for thirteen of the sixteen models, and a
+#: dashboard that omits it invites a reader to trust a pretty map.
+def validation_banner() -> str:
+    """The caveat every dashboard must carry, as one HTML block.
+
+    Defined once so the wording cannot drift between pages. A reader who sees a
+    hazard choropleth on any page needs the same three facts: the index is a
+    ranking within one run, nothing is calibrated, and only a fraction of the
+    models have been compared with reality.
+    """
+    validated = sum(1 for h in HAZARDS if h.validation.startswith("validated"))
+    unvalidated = sum(1 for h in HAZARDS if h.validation == "unvalidated")
+    return f"""<div style="background:#fdf3f2;border-left:4px solid #c0392b;
+     padding:.8em 1.1em;margin:1.1em 0;font-size:.92em;line-height:1.5">
+<strong>What these numbers are, and are not.</strong> Every hazard index here is
+a <em>domain-relative min-max composite</em>: it ranks cells within this run,
+and identical physical conditions give a different index value in a different
+run. <strong>No index is calibrated, so none is a probability.</strong>
+Of {len(HAZARDS)} models, <strong>{validated} have been compared against
+observed outcomes</strong> (drought vs the US Drought Monitor, AUC 0.802 - though
+it fails in California at 0.551; ice vs NOAA Storm Events, where a two-line
+baseline beats the model 0.934 to 0.919), 1 conforms to a standard without being
+tested against nature, and <strong>{unvalidated} are unvalidated</strong> - four
+of those blocked because the asset attributes they rest on are still invented.
+Quantities in physical units - ice load in kg/m, corrosion rate in um/yr,
+climatic water deficit in mm - are the only figures here that mean anything on
+their own.
+</div>"""
+
+
+VALIDATION_BADGES: dict[str, dict[str, str]] = {
+    "validated": {"text": "VALIDATED vs outcomes", "css": "v-ok"},
+    "validated-with-caveats": {
+        "text": "VALIDATED — beaten by a trivial baseline", "css": "v-caveat",
+    },
+    "conformance-only": {
+        "text": "STANDARD CONFORMANCE ONLY", "css": "v-conf",
+    },
+    "unvalidated": {"text": "UNVALIDATED", "css": "v-none"},
+}
 
 
 HAZARDS: list[HazardSpec] = [
     HazardSpec("wind", "Wind", run_wind, "hazard_index", "Viridis"),
-    HazardSpec("drought", "Drought", run_drought, "drought_hazard_index", "YlOrBr"),
-    HazardSpec("ice", "Ice", run_ice, "ice_hazard_index", "ice"),
+    HazardSpec(
+        "drought", "Drought", run_drought, "drought_hazard_index", "YlOrBr",
+        absolute_cols=(
+            ("cwd_90d", "mm"), ("cwd_180d", "mm"), ("et0_mm", "mm/day"),
+            ("component_spei_long_n", "0-1, climatology-referenced"),
+        ),
+        validation="validated",
+        validation_note=(
+            "vs US Drought Monitor D2+ onset, 50 counties / 10 states / "
+            "2012-2020, 169 onsets: AUC 0.802 pooled, 0.781 by year and 0.836 "
+            "by state. Weights FITTED to outcomes. Fails in California "
+            "(0.551) and is weakest in the largest drought year, 2012 (0.644)."
+        ),
+    ),
+    HazardSpec(
+        "ice", "Ice", run_ice, "ice_hazard_index", "ice",
+        absolute_cols=(
+            ("radial_ice_mm", "mm/day"), ("standing_radial_ice_mm", "mm"),
+            ("ice_load_kg_m", "kg/m"),
+        ),
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs NOAA Storm Events ice storms, 120 counties case-control, 63 "
+            "events: absolute load 0.832 beats the index 0.755, but a two-line "
+            "baseline (precip x temperature-nearness) scores 0.934 and beats "
+            "both. Magnitude runs 2-10x low - daily surface met cannot see the "
+            "warm nose aloft that defines freezing rain. Ranking-quality, not "
+            "design-quality."
+        ),
+    ),
     HazardSpec("snow", "Wet Snow", run_snow, "snow_hazard_index", "Blues"),
     HazardSpec("soil", "Soil Saturation", run_soil, "hazard_index", "GnBu"),
     HazardSpec("thermal", "Thermal", run_thermal, "thermal_hazard_index", "Inferno"),
-    HazardSpec("corrosion", "Corrosion", run_corrosion, "corrosion_hazard_index", "Turbid"),
+    HazardSpec(
+        "corrosion", "Corrosion", run_corrosion, "corrosion_hazard_index",
+        "Turbid",
+        absolute_cols=(
+            ("corrosion_rate_um_yr", "um/yr, ISO 9223"),
+            ("time_of_wetness", "fraction of day"),
+        ),
+        validation="conformance-only",
+        validation_note=(
+            "ISO 9223:2012 conformance passes - all five of the standard's "
+            "described environments land in its own category. NOT validated "
+            "against observed corrosion: public mass-loss data is not "
+            "machine-readable at scale. NADP measured deposition took the "
+            "expressible corrosivity span from 3.5 % to 8.1 %, but NTN is "
+            "wet-only so every category is a FLOOR."
+        ),
+    ),
     HazardSpec("snow_shedding", "Snow Shedding", run_snow_shedding,
                "snow_shedding_support_index", "Tealgrn"),
     HazardSpec("line_slap", "Line Slap", run_line_slap,
@@ -554,6 +651,35 @@ def render_hazard(spec: HazardSpec, gold: pd.DataFrame, out_dir: Path) -> list[P
                              color_scale=spec.color_scale),
         "dashboard",
     )
+
+    # Absolute quantities, plotted alongside the index. The index above is a
+    # domain-relative min-max composite: it ranks cells within this run and its
+    # value means nothing across runs. These are in physical units and do mean
+    # something on their own, which is why they get their own maps rather than
+    # being buried in the gold table.
+    for column, unit in spec.absolute_cols:
+        if column not in gold.columns:
+            continue
+        values = pd.to_numeric(gold[column], errors="coerce")
+        if not values.notna().any():
+            continue
+        _write(
+            viz.choropleth(
+                gold, value_col=column, aggregate="mean",
+                color_scale=spec.color_scale,
+                title=f"{spec.label} — {column} ({unit}), mean over period "
+                      f"[ABSOLUTE, not a ranking]",
+            ),
+            f"absolute_{column}_choropleth",
+        )
+        _write(
+            viz.time_series(
+                gold, value_cols=[column],
+                title=f"{spec.label} — {column} ({unit}), all-cell mean "
+                      f"[ABSOLUTE]",
+            ),
+            f"absolute_{column}_series",
+        )
     return paths
 
 
@@ -568,8 +694,17 @@ def build_index(out_dir: Path, by_hazard: dict[str, list[Path]], compare: Path) 
             f'<li><a href="{p.name}">{_label(p)}</a></li>'
             for p in by_hazard.get(spec.key, [])
         )
-        sections.append(f"<h2>{spec.label}</h2>\n<ul>{items}</ul>")
+        badge = VALIDATION_BADGES[spec.validation]
+        sections.append(
+            f'<h2>{spec.label} '
+            f'<span class="badge {badge["css"]}">{badge["text"]}</span></h2>\n'
+            f'<p class="vnote">{spec.validation_note}</p>\n<ul>{items}</ul>'
+        )
     body = "\n".join(sections)
+    n_total = len(HAZARDS)
+    n_validated = sum(
+        1 for h in HAZARDS if h.validation.startswith("validated")
+    )
     index_html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>hazard-platform — all hazards</title>
 <style>
@@ -581,8 +716,31 @@ li {{ margin: .25em 0; }}
 a {{ color: #2b5797; text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 .note {{ color: #666; font-size: .9em; margin-top: 1.5em; }}
+.vnote {{ color: #555; font-size: .88em; margin: .2em 0 .5em 0; }}
+.badge {{ font-size: .62em; font-weight: 600; padding: .18em .5em;
+         border-radius: .8em; vertical-align: middle; margin-left: .4em; }}
+.v-ok {{ background: #d7ecd9; color: #1d6b28; }}
+.v-caveat {{ background: #fdf0d5; color: #8a5a00; }}
+.v-conf {{ background: #e3e9f5; color: #29477d; }}
+.v-none {{ background: #eee; color: #666; }}
+.summary {{ background: #fafafa; border: 1px solid #e3e3e3; border-radius: 6px;
+           padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }}
 </style></head><body>
 <h1>hazard-platform — all 16 hazard models</h1>
+<div class="summary">
+<strong>Validation status: {n_validated} of {n_total} hazards tested against
+observed outcomes.</strong><br>
+Every hazard index below is a <em>domain-relative min-max composite</em> — it
+ranks cells within one run, and the same conditions score differently in a
+different run. So an index value is a ranking, not a probability, and nothing
+here is calibrated. Where a model also produces an <em>absolute</em> quantity
+(ice load in kg/m, corrosion rate in um/yr, climatic water deficit in mm) those
+are plotted separately and labelled ABSOLUTE, because only they mean anything on
+their own.<br>
+<a href="../validation_dashboard/index.html"><strong>&#9656; Validation
+dashboard</strong></a> — the measured skill, the baselines each model has to
+beat, and where each one fails.
+</div>
 <p><a href="{compare.name}"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
 {body}
 <p class="note">Generated by <code>examples/generate_all_hazards.py</code>. Grid is

@@ -9,85 +9,142 @@ li { margin: .25em 0; }
 a { color: #2b5797; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .note { color: #666; font-size: .9em; margin-top: 1.5em; }
+.vnote { color: #555; font-size: .88em; margin: .2em 0 .5em 0; }
+.badge { font-size: .62em; font-weight: 600; padding: .18em .5em;
+         border-radius: .8em; vertical-align: middle; margin-left: .4em; }
+.v-ok { background: #d7ecd9; color: #1d6b28; }
+.v-caveat { background: #fdf0d5; color: #8a5a00; }
+.v-conf { background: #e3e9f5; color: #29477d; }
+.v-none { background: #eee; color: #666; }
+.summary { background: #fafafa; border: 1px solid #e3e3e3; border-radius: 6px;
+           padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }
 </style></head><body>
 <h1>hazard-platform — all 16 hazard models</h1>
+<div class="summary">
+<strong>Validation status: 2 of 16 hazards tested against
+observed outcomes.</strong><br>
+Every hazard index below is a <em>domain-relative min-max composite</em> — it
+ranks cells within one run, and the same conditions score differently in a
+different run. So an index value is a ranking, not a probability, and nothing
+here is calibrated. Where a model also produces an <em>absolute</em> quantity
+(ice load in kg/m, corrosion rate in um/yr, climatic water deficit in mm) those
+are plotted separately and labelled ABSOLUTE, because only they mean anything on
+their own.<br>
+<a href="../validation_dashboard/index.html"><strong>&#9656; Validation
+dashboard</strong></a> — the measured skill, the baselines each model has to
+beat, and where each one fails.
+</div>
 <p><a href="multi_hazard_compare.html"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
-<h2>Wind</h2>
+<h2>Wind <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="wind_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wind_time_series.html">Time Series</a></li>
 <li><a href="wind_distribution.html">Distribution</a></li>
 <li><a href="wind_dashboard.html">Dashboard</a></li></ul>
-<h2>Drought</h2>
+<h2>Drought <span class="badge v-ok">VALIDATED vs outcomes</span></h2>
+<p class="vnote">vs US Drought Monitor D2+ onset, 50 counties / 10 states / 2012-2020, 169 onsets: AUC 0.802 pooled, 0.781 by year and 0.836 by state. Weights FITTED to outcomes. Fails in California (0.551) and is weakest in the largest drought year, 2012 (0.644).</p>
 <ul><li><a href="drought_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="drought_time_series.html">Time Series</a></li>
 <li><a href="drought_distribution.html">Distribution</a></li>
-<li><a href="drought_dashboard.html">Dashboard</a></li></ul>
-<h2>Ice</h2>
+<li><a href="drought_dashboard.html">Dashboard</a></li>
+<li><a href="drought_absolute_cwd_90d_choropleth.html">Absolute Cwd 90D Choropleth</a></li>
+<li><a href="drought_absolute_cwd_90d_series.html">Absolute Cwd 90D Series</a></li>
+<li><a href="drought_absolute_cwd_180d_choropleth.html">Absolute Cwd 180D Choropleth</a></li>
+<li><a href="drought_absolute_cwd_180d_series.html">Absolute Cwd 180D Series</a></li>
+<li><a href="drought_absolute_et0_mm_choropleth.html">Absolute Et0 Mm Choropleth</a></li>
+<li><a href="drought_absolute_et0_mm_series.html">Absolute Et0 Mm Series</a></li>
+<li><a href="drought_absolute_component_spei_long_n_choropleth.html">Absolute Component Spei Long N Choropleth</a></li>
+<li><a href="drought_absolute_component_spei_long_n_series.html">Absolute Component Spei Long N Series</a></li></ul>
+<h2>Ice <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs NOAA Storm Events ice storms, 120 counties case-control, 63 events: absolute load 0.832 beats the index 0.755, but a two-line baseline (precip x temperature-nearness) scores 0.934 and beats both. Magnitude runs 2-10x low - daily surface met cannot see the warm nose aloft that defines freezing rain. Ranking-quality, not design-quality.</p>
 <ul><li><a href="ice_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="ice_time_series.html">Time Series</a></li>
 <li><a href="ice_distribution.html">Distribution</a></li>
-<li><a href="ice_dashboard.html">Dashboard</a></li></ul>
-<h2>Wet Snow</h2>
+<li><a href="ice_dashboard.html">Dashboard</a></li>
+<li><a href="ice_absolute_radial_ice_mm_choropleth.html">Absolute Radial Mm Choropleth</a></li>
+<li><a href="ice_absolute_radial_ice_mm_series.html">Absolute Radial Mm Series</a></li>
+<li><a href="ice_absolute_standing_radial_ice_mm_choropleth.html">Absolute Standing Radial Mm Choropleth</a></li>
+<li><a href="ice_absolute_standing_radial_ice_mm_series.html">Absolute Standing Radial Mm Series</a></li>
+<li><a href="ice_absolute_ice_load_kg_m_choropleth.html">Absolute Load Kg M Choropleth</a></li>
+<li><a href="ice_absolute_ice_load_kg_m_series.html">Absolute Load Kg M Series</a></li></ul>
+<h2>Wet Snow <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="snow_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="snow_time_series.html">Time Series</a></li>
 <li><a href="snow_distribution.html">Distribution</a></li>
 <li><a href="snow_dashboard.html">Dashboard</a></li></ul>
-<h2>Soil Saturation</h2>
+<h2>Soil Saturation <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="soil_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="soil_time_series.html">Time Series</a></li>
 <li><a href="soil_distribution.html">Distribution</a></li>
 <li><a href="soil_dashboard.html">Dashboard</a></li></ul>
-<h2>Thermal</h2>
+<h2>Thermal <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="thermal_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="thermal_time_series.html">Time Series</a></li>
 <li><a href="thermal_distribution.html">Distribution</a></li>
 <li><a href="thermal_dashboard.html">Dashboard</a></li></ul>
-<h2>Corrosion</h2>
+<h2>Corrosion <span class="badge v-conf">STANDARD CONFORMANCE ONLY</span></h2>
+<p class="vnote">ISO 9223:2012 conformance passes - all five of the standard's described environments land in its own category. NOT validated against observed corrosion: public mass-loss data is not machine-readable at scale. NADP measured deposition took the expressible corrosivity span from 3.5 % to 8.1 %, but NTN is wet-only so every category is a FLOOR.</p>
 <ul><li><a href="corrosion_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="corrosion_time_series.html">Time Series</a></li>
 <li><a href="corrosion_distribution.html">Distribution</a></li>
-<li><a href="corrosion_dashboard.html">Dashboard</a></li></ul>
-<h2>Snow Shedding</h2>
+<li><a href="corrosion_dashboard.html">Dashboard</a></li>
+<li><a href="corrosion_absolute_corrosion_rate_um_yr_choropleth.html">Absolute Rate Um Yr Choropleth</a></li>
+<li><a href="corrosion_absolute_corrosion_rate_um_yr_series.html">Absolute Rate Um Yr Series</a></li>
+<li><a href="corrosion_absolute_time_of_wetness_choropleth.html">Absolute Time Of Wetness Choropleth</a></li>
+<li><a href="corrosion_absolute_time_of_wetness_series.html">Absolute Time Of Wetness Series</a></li></ul>
+<h2>Snow Shedding <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="snow_shedding_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="snow_shedding_time_series.html">Time Series</a></li>
 <li><a href="snow_shedding_distribution.html">Distribution</a></li>
 <li><a href="snow_shedding_dashboard.html">Dashboard</a></li></ul>
-<h2>Line Slap</h2>
+<h2>Line Slap <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="line_slap_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="line_slap_time_series.html">Time Series</a></li>
 <li><a href="line_slap_distribution.html">Distribution</a></li>
 <li><a href="line_slap_dashboard.html">Dashboard</a></li></ul>
-<h2>Flood Support</h2>
+<h2>Flood Support <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="flood_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="flood_time_series.html">Time Series</a></li>
 <li><a href="flood_distribution.html">Distribution</a></li>
 <li><a href="flood_dashboard.html">Dashboard</a></li></ul>
-<h2>Frost Heave Support</h2>
+<h2>Frost Heave Support <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="frost_heave_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="frost_heave_time_series.html">Time Series</a></li>
 <li><a href="frost_heave_distribution.html">Distribution</a></li>
 <li><a href="frost_heave_dashboard.html">Dashboard</a></li></ul>
-<h2>Wet-Dry Cycling</h2>
+<h2>Wet-Dry Cycling <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="wet_dry_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wet_dry_time_series.html">Time Series</a></li>
 <li><a href="wet_dry_distribution.html">Distribution</a></li>
 <li><a href="wet_dry_dashboard.html">Dashboard</a></li></ul>
-<h2>Salt Spray</h2>
+<h2>Salt Spray <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="salt_spray_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="salt_spray_time_series.html">Time Series</a></li>
 <li><a href="salt_spray_distribution.html">Distribution</a></li>
 <li><a href="salt_spray_dashboard.html">Dashboard</a></li></ul>
-<h2>Wind-Induced Fatigue</h2>
+<h2>Wind-Induced Fatigue <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="wind_fatigue_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wind_fatigue_time_series.html">Time Series</a></li>
 <li><a href="wind_fatigue_distribution.html">Distribution</a></li>
 <li><a href="wind_fatigue_dashboard.html">Dashboard</a></li></ul>
-<h2>Thermal Sag</h2>
+<h2>Thermal Sag <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="thermal_sag_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="thermal_sag_time_series.html">Time Series</a></li>
 <li><a href="thermal_sag_distribution.html">Distribution</a></li>
 <li><a href="thermal_sag_dashboard.html">Dashboard</a></li></ul>
-<h2>Galloping Support</h2>
+<h2>Galloping Support <span class="badge v-none">UNVALIDATED</span></h2>
+<p class="vnote">not yet tested against observed outcomes</p>
 <ul><li><a href="galloping_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="galloping_time_series.html">Time Series</a></li>
 <li><a href="galloping_distribution.html">Distribution</a></li>

@@ -34,18 +34,39 @@ import shapely.geometry as sg
 
 import hazard_platform.cumulative as cum
 from hazard_platform.sensitivity import (
-    ALL_MANIFESTS, ANALYTICAL_MODELS, KeyDriverAnalysis, KeyDriverConfig,
-    SobolConfig, StructuralConfig, UQConfig, build_cross_hazard_matrix,
-    monte_carlo, response_curves_for_top_drivers, response_surface,
-    run_structural_ensemble, sobol_indices, summarize_ensemble,
-    variance_shares, variants_for, viz as sviz,
+    ALL_MANIFESTS,
+    ANALYTICAL_MODELS,
+    KeyDriverAnalysis,
+    KeyDriverConfig,
+    SobolConfig,
+    StructuralConfig,
+    UQConfig,
+    build_cross_hazard_matrix,
+    exact_models_for,
+    monte_carlo,
+    response_curves_for_top_drivers,
+    response_surface,
+    run_structural_ensemble,
+    sobol_indices,
+    summarize_ensemble,
+    variance_shares,
+    variants_for,
+)
+from hazard_platform.sensitivity import (
+    viz as sviz,
 )
 from hazard_platform.viz import interactive as viz
 
 sys.path.insert(0, str(Path(__file__).parent))
-from generate_all_hazards import HAZARDS, build_h3_grid, synthesize_met  # noqa: E402
-from render_key_drivers_dashboard import RUNNERS  # noqa: E402
-from render_ri_full_dashboard import space_time_cube  # noqa: E402
+from generate_all_hazards import (
+    HAZARDS,
+    VALIDATION_BADGES,
+    HazardSpec,
+    build_h3_grid,
+    synthesize_met,
+)
+from render_key_drivers_dashboard import RUNNERS
+from render_ri_full_dashboard import space_time_cube
 
 GOLD_SRC = Path(__file__).parent / "demo_outputs" / "ri_year_cumulative_dashboard" / "gold"
 CACHE = Path(__file__).parent / "demo_outputs" / "cache"
@@ -550,7 +571,8 @@ def exceedance_by_month_chart(spec, gold: pd.DataFrame) -> go.Figure:
 def _summer_met(grid: pd.DataFrame, n_days: int = 14) -> pd.DataFrame:
     """Summer-shape gridMET-like met fixture for hazards whose active regime
     is warm and dry (drought). Same column set as :func:`synthesize_met` but
-    Tmax ~ 28 °C, RH lower, VPD higher, precip sparser."""
+    Tmax ~ 28 °C, RH lower, VPD higher, precip sparser.
+    """
     rng = np.random.default_rng(43)
     dates = pd.date_range("2020-07-01", periods=n_days, freq="D")
     records = []
@@ -762,11 +784,18 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
     """Build the new advanced-modelling section: spatial sensitivity, monthly
     elasticity heatmap, conditional regime sensitivity, return-period analysis,
     persistence, and variance decomposition. Each subsection has a synthesis
-    panel + the deeper chart."""
+    panel + the deeper chart.
+    """
     from hazard_platform.sensitivity import (
-        conditional_elasticity_by_regime, lag_autocorrelation,
-        monthly_elasticity_matrix, per_cell_pearson_sensitivity,
-        return_level_curve, spatiotemporal_variance_decomposition, viz as sviz,
+        conditional_elasticity_by_regime,
+        lag_autocorrelation,
+        monthly_elasticity_matrix,
+        per_cell_pearson_sensitivity,
+        return_level_curve,
+        spatiotemporal_variance_decomposition,
+    )
+    from hazard_platform.sensitivity import (
+        viz as sviz,
     )
 
     col = spec.index_col
@@ -798,19 +827,19 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
             ("Median |r| across hexes", f"{float(finite_r.abs().median()):.2f}" if len(finite_r) else "—"),
         ]
         prose_7a = (
-            f"<p>This map answers the data-scientist question \"<i>does the same "
-            f"driver matter equally in every hex?</i>\". For each hex we compute "
-            f"the Pearson correlation between the driver's daily series and the "
-            f"hazard's daily series. <b>Dark colours</b> = the driver moves H strongly "
-            f"in that hex; <b>pale</b> = the driver is locally irrelevant. This is a "
-            f"regression-based proxy for ∂H/∂x — fast and reliable but "
-            f"non-causal.</p>"
-            f"<p><b>For EP / asset-condition work</b>: hexes that show "
-            f"strong, consistent coupling are the ones where improvements in "
-            f"the driver (e.g. shelter, soil amendment, microclimate change) "
-            f"would most-reliably change the hazard. Hexes with near-zero r "
-            f"have hazard dynamics decoupled from this driver — they're "
-            f"driven by something else and need a different lever.</p>"
+            "<p>This map answers the data-scientist question \"<i>does the same "
+            "driver matter equally in every hex?</i>\". For each hex we compute "
+            "the Pearson correlation between the driver's daily series and the "
+            "hazard's daily series. <b>Dark colours</b> = the driver moves H strongly "
+            "in that hex; <b>pale</b> = the driver is locally irrelevant. This is a "
+            "regression-based proxy for ∂H/∂x — fast and reliable but "
+            "non-causal.</p>"
+            "<p><b>For EP / asset-condition work</b>: hexes that show "
+            "strong, consistent coupling are the ones where improvements in "
+            "the driver (e.g. shelter, soil amendment, microclimate change) "
+            "would most-reliably change the hazard. Hexes with near-zero r "
+            "have hazard dynamics decoupled from this driver — they're "
+            "driven by something else and need a different lever.</p>"
         )
         spatial_html = (
             _synthesis_panel(
@@ -847,16 +876,16 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
                 if len(kpis_7b) >= 4:
                     break
         prose_7b = (
-            f"<p>The same driver does <b>not</b> always matter at the same "
-            f"magnitude across the calendar — and often <i>flips sign</i> "
-            f"between summer and winter. This heatmap shows the within-month "
-            f"linear elasticity (slope × x/y) of H w.r.t. each top driver, "
-            f"signed so red = positive coupling and blue = negative.</p>"
-            f"<p><b>For hazard specialists</b>: a driver that swings from red "
-            f"to blue across the year is a regime-shifter — the hazard's "
-            f"physics is fundamentally different in those months. Don't "
-            f"average across the year if you're sizing a seasonal mitigation; "
-            f"plan from the dominant-month elasticity instead.</p>"
+            "<p>The same driver does <b>not</b> always matter at the same "
+            "magnitude across the calendar — and often <i>flips sign</i> "
+            "between summer and winter. This heatmap shows the within-month "
+            "linear elasticity (slope × x/y) of H w.r.t. each top driver, "
+            "signed so red = positive coupling and blue = negative.</p>"
+            "<p><b>For hazard specialists</b>: a driver that swings from red "
+            "to blue across the year is a regime-shifter — the hazard's "
+            "physics is fundamentally different in those months. Don't "
+            "average across the year if you're sizing a seasonal mitigation; "
+            "plan from the dominant-month elasticity instead.</p>"
         )
         monthly_html = (
             _synthesis_panel("7b. Temporal sensitivity by month", kpis_7b, prose_7b)
@@ -884,18 +913,18 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
         else:
             kpis_7c = []
         prose_7c = (
-            f"<p>A linear elasticity hides regime changes. This block splits each "
-            f"driver into four quartile buckets (Q1 = lowest values, Q4 = highest) "
-            f"and computes the elasticity <i>within</i> each bucket separately. "
-            f"A driver that has a flat bar pattern is genuinely linear; one with "
-            f"a steeply rising or sign-flipping pattern hits a saturation or "
-            f"threshold effect (e.g. corrosion responds non-linearly to RH only "
-            f"after the time-of-wetness threshold is crossed).</p>"
-            f"<p><b>For asset-condition modelling</b>: regime-conditional "
-            f"elasticity is the right input to non-linear failure curves. "
-            f"Picking a single \"representative\" elasticity collapses the "
-            f"crucial high-quartile tail where most asset damage actually "
-            f"accumulates.</p>"
+            "<p>A linear elasticity hides regime changes. This block splits each "
+            "driver into four quartile buckets (Q1 = lowest values, Q4 = highest) "
+            "and computes the elasticity <i>within</i> each bucket separately. "
+            "A driver that has a flat bar pattern is genuinely linear; one with "
+            "a steeply rising or sign-flipping pattern hits a saturation or "
+            "threshold effect (e.g. corrosion responds non-linearly to RH only "
+            "after the time-of-wetness threshold is crossed).</p>"
+            "<p><b>For asset-condition modelling</b>: regime-conditional "
+            "elasticity is the right input to non-linear failure curves. "
+            "Picking a single \"representative\" elasticity collapses the "
+            "crucial high-quartile tail where most asset damage actually "
+            "accumulates.</p>"
         )
         cond_html = (
             _synthesis_panel("7c. Conditional / regime-dependent sensitivity",
@@ -920,19 +949,19 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
         kpis_7d += [("10-year return level", f"{v10:.3f}"),
                      ("50-year return level", f"{v50:.3f}")]
     prose_7d = (
-        f"<p>Peaks-Over-Threshold + Generalised Pareto is the canonical "
-        f"extreme-value estimator used in catastrophe-risk and capacity-"
-        f"sizing work. We take the state-wide daily maximum H series, "
-        f"cut at the 95th percentile, fit a GPD to the exceedances, and "
-        f"convert return periods (years) into return levels (H values) via "
-        f"x_T = u + (σ/ξ)·[(T·n_y·ζ_u)<sup>ξ</sup> − 1].</p>"
-        f"<p><b>How to use this</b>: the 10-yr and 50-yr return levels are "
-        f"the canonical hazard inputs to EP capacity planning and "
-        f"asset-condition stress tests — they say \"plan against an "
-        f"intensity at least this high\" without requiring any asset-"
-        f"condition data. Note: with a single year of synthetic forcing "
-        f"the GPD has high parameter uncertainty; production runs over "
-        f"multi-year gridMET histories tighten it considerably.</p>"
+        "<p>Peaks-Over-Threshold + Generalised Pareto is the canonical "
+        "extreme-value estimator used in catastrophe-risk and capacity-"
+        "sizing work. We take the state-wide daily maximum H series, "
+        "cut at the 95th percentile, fit a GPD to the exceedances, and "
+        "convert return periods (years) into return levels (H values) via "
+        "x_T = u + (σ/ξ)·[(T·n_y·ζ_u)<sup>ξ</sup> − 1].</p>"
+        "<p><b>How to use this</b>: the 10-yr and 50-yr return levels are "
+        "the canonical hazard inputs to EP capacity planning and "
+        "asset-condition stress tests — they say \"plan against an "
+        "intensity at least this high\" without requiring any asset-"
+        "condition data. Note: with a single year of synthetic forcing "
+        "the GPD has high parameter uncertainty; production runs over "
+        "multi-year gridMET histories tighten it considerably.</p>"
     )
     rl_html = (
         _synthesis_panel("7d. Return-period analysis (POT + GPD)",
@@ -951,18 +980,18 @@ def _section7_spatiotemporal(spec, gold, ins, sens_ctx) -> str:
         ("e-folding timescale", f"{e_fold:.0f} d" if np.isfinite(e_fold) else "> 30 d"),
     ]
     prose_7e = (
-        f"<p>How long does a bad day stay bad? The autocorrelation function "
-        f"of the per-cell hazard series, averaged across all hexes, gives "
-        f"the answer. Fast decay (e-folding ≲ 3 d) = each day is roughly "
-        f"independent; the hazard is event-driven. Slow decay (e-folding "
-        f"≳ 10 d) = the hazard has memory; today's reading is a strong "
-        f"predictor of next week's.</p>"
-        f"<p><b>Why it matters for EP</b>: persistence sets the "
-        f"<i>warning horizon</i>. A hazard with a 14-day e-folding gives "
-        f"you 2 weeks of useful lead time on operational mobilisation; one "
-        f"with a 1-day e-folding can only be planned at the climatological "
-        f"level. The lag-7 and lag-30 ACFs above directly map to the "
-        f"weekly and monthly forecast skill ceilings.</p>"
+        "<p>How long does a bad day stay bad? The autocorrelation function "
+        "of the per-cell hazard series, averaged across all hexes, gives "
+        "the answer. Fast decay (e-folding ≲ 3 d) = each day is roughly "
+        "independent; the hazard is event-driven. Slow decay (e-folding "
+        "≳ 10 d) = the hazard has memory; today's reading is a strong "
+        "predictor of next week's.</p>"
+        "<p><b>Why it matters for EP</b>: persistence sets the "
+        "<i>warning horizon</i>. A hazard with a 14-day e-folding gives "
+        "you 2 weeks of useful lead time on operational mobilisation; one "
+        "with a 1-day e-folding can only be planned at the climatological "
+        "level. The lag-7 and lag-30 ACFs above directly map to the "
+        "weekly and monthly forecast skill ceilings.</p>"
     )
     acf_html = (
         _synthesis_panel("7e. Temporal persistence (autocorrelation)",
@@ -1033,6 +1062,200 @@ _NO_SENSITIVITY_PANEL = (
     "gold output directly. These two are also the only hazards without an "
     "analytical model to compare against.</p>"
 )
+
+
+def _validation_artifacts() -> dict[str, object]:
+    """Read the measured validation results, or return what is missing.
+
+    These files are written by the validation scripts and read here unchanged,
+    so the figures on this dashboard are the figures that were measured rather
+    than a re-run that might differ.
+    """
+    demo = Path(__file__).parent / "demo_outputs"
+    out: dict[str, object] = {}
+    for key, path in (
+        ("drought_scores", demo / "drought_validation" / "scores.csv"),
+        ("ice_scores", demo / "ice_validation" / "scores.csv"),
+        ("corrosion_conformance", demo / "corrosion_validation" / "conformance.csv"),
+    ):
+        out[key] = pd.read_csv(path) if path.exists() else None
+    for key, path in (
+        ("drought_weights", demo / "drought_validation" / "fitted_weights.json"),
+        ("corrosion_span", demo / "corrosion_validation" / "reachable_range.json"),
+    ):
+        out[key] = json.loads(path.read_text()) if path.exists() else None
+    return out
+
+
+def _skill_chart(scores: pd.DataFrame, label: str) -> go.Figure:
+    """Model predictors against the trivial baselines they must beat."""
+    frame = scores.sort_values("auc_pooled")
+    figure = go.Figure()
+    figure.add_bar(
+        y=frame["predictor"], x=frame["auc_pooled"], orientation="h",
+        marker_color=[
+            "#c0663a" if bool(b) else "#2b5797" for b in frame["is_baseline"]
+        ],
+        text=[f"{v:.3f}" for v in frame["auc_pooled"]], textposition="outside",
+    )
+    figure.add_vline(x=0.5, line_dash="dash", line_color="#999",
+                     annotation_text="no skill")
+    figure.update_layout(
+        title=f"{label} — measured skill<br><sub>orange = a trivial baseline "
+              f"the model has to beat</sub>",
+        xaxis_title="ROC-AUC", xaxis_range=[0.35, 1.02], height=380,
+        margin={"l": 230, "r": 60, "t": 80}, template="plotly_white",
+        showlegend=False,
+    )
+    return figure
+
+
+def _weights_chart(fitted: dict) -> go.Figure:
+    """Drought's hand-chosen weights against the ones fitted to outcomes."""
+    hand = {"w_cwd_medium": 0.25, "w_spei_long": 0.20,
+            "w_dryness_persistence": 0.20, "w_chronic": 0.15,
+            "w_shrink_swell": 0.20}
+    got = fitted["fitted_weights"]
+    names = [k.replace("w_", "") for k in hand]
+    figure = go.Figure()
+    figure.add_bar(x=names, y=[hand[k] for k in hand], name="hand-chosen",
+                   marker_color="#b0b7c3")
+    figure.add_bar(x=names, y=[got[k] for k in hand], name="fitted to outcomes",
+                   marker_color="#2b5797")
+    figure.update_layout(
+        title="Composite weights: hand-chosen against fitted"
+              "<br><sub>fitted against observed D2+ onset; SPEI carries roughly "
+              "double the hand weight. Out-of-fold gain +0.023 by year, "
+              "+0.032 by state</sub>",
+        yaxis_title="weight (sums to 1)", barmode="group", height=380,
+        template="plotly_white", margin={"t": 95},
+    )
+    return figure
+
+
+def _absolute_chart(
+    spec: HazardSpec, gold: pd.DataFrame, column: str, unit: str,
+) -> go.Figure:
+    """One absolute quantity over time - a measurement, not a ranking."""
+    values = pd.to_numeric(gold[column], errors="coerce")
+    frame = gold.assign(_v=values).groupby("date")["_v"].mean().reset_index()
+    figure = go.Figure()
+    figure.add_scatter(x=frame["date"], y=frame["_v"], mode="lines",
+                       line={"color": "#4c7a34"}, name=column)
+    figure.update_layout(
+        title=f"{column} ({unit}) — all-cell mean"
+              f"<br><sub>ABSOLUTE: in physical units, comparable across runs, "
+              f"unlike the index above</sub>",
+        yaxis_title=unit, height=340, template="plotly_white",
+        margin={"t": 85}, showlegend=False,
+    )
+    return figure
+
+
+def _section8_validation(
+    spec: HazardSpec, gold: pd.DataFrame, artifacts: dict,
+) -> str:
+    """Section 8: what this model has been shown to predict.
+
+    Placed on every hazard page, including the thirteen with nothing to show,
+    because the absence is the finding for those. A page that carried skill
+    metrics only where they were flattering would be advertising.
+    """
+    badge = VALIDATION_BADGES[spec.validation]
+    kpis: list[tuple[str, str]] = [("status", badge["text"])]
+    figures: list[go.Figure] = []
+    extra = ""
+
+    if spec.key == "drought" and artifacts.get("drought_scores") is not None:
+        scores = artifacts["drought_scores"]
+        best = scores[~scores["is_baseline"]].iloc[0]
+        kpis += [
+            ("best AUC", f"{best['auc_pooled']:.3f}"),
+            ("average precision", f"{best['ap_pooled']:.4f}"),
+            ("events", "169 onsets"),
+        ]
+        figures.append(_skill_chart(scores, spec.label))
+        if artifacts.get("drought_weights"):
+            figures.append(_weights_chart(artifacts["drought_weights"]))
+        extra = (
+            "<p>Validated against US Drought Monitor D2+ <b>onset</b> - not "
+            "presence, because the USDM is revised from the prior week's map so "
+            "persistence would predict presence almost perfectly while carrying "
+            "no physics. Folds held out by year AND by state, which is how the "
+            "<b>California failure (AUC 0.551 against 0.78-0.88 elsewhere)</b> "
+            "became visible: Californian drought is snowpack and water-supply "
+            "driven across a wet season, which this model does not represent. "
+            "It is also weakest in <b>2012, the largest drought in the "
+            "sample</b>, because when everything goes dry at once there is less "
+            "to discriminate.</p>"
+        )
+    elif spec.key == "ice" and artifacts.get("ice_scores") is not None:
+        scores = artifacts["ice_scores"]
+        kpis += [("best model AUC", "0.919"), ("baseline AUC", "0.934"),
+                 ("events", "63 ice storms")]
+        figures.append(_skill_chart(scores, spec.label))
+        extra = (
+            "<p>The absolute ice load out-discriminates the index, which is why "
+            "exposing it was worth doing. But <code>precipitation x "
+            "exp(-T^2/2s^2)</code> - two lines of arithmetic - scores 0.934 "
+            "against the accretion model's 0.919, so <b>the physics is not "
+            "earning its complexity for event detection</b>. Magnitude runs "
+            "2-10x below reported accretion because daily surface met cannot "
+            "see the warm nose aloft that defines freezing rain. Treat the load "
+            "as ranking-quality, not design-quality.</p>"
+        )
+    elif spec.key == "corrosion":
+        kpis += [("ISO 9223 conformance", "passes"),
+                 ("expressible span", "8.1%"),
+                 ("outcome validation", "none available")]
+        span = artifacts.get("corrosion_span")
+        if span:
+            extra = (
+                "<p>Conforms to ISO 9223:2012 exactly - all five of the "
+                "standard's described environments land in its own category - "
+                "which is agreement with a document, not with nature. Measured "
+                "NADP deposition raised the expressible corrosivity span from "
+                f"{span['pinned_fraction_of_span']:.1%} to "
+                f"{span['measured_fraction_of_span']:.1%}, but NTN is "
+                "<b>wet-deposition only</b> while sea salt and industrial SO2 "
+                "arrive largely dry, so every category here is a <b>floor</b>. "
+                "Public mass-loss data is not machine-readable at scale, so the "
+                "rate has never been compared with an observed corrosion "
+                "rate.</p>"
+            )
+    else:
+        kpis += [("measured skill", "none"), ("events", "n/a")]
+        extra = f"<p>{spec.validation_note}</p>"
+
+    # The EXACT mathematics, where it exists. Every other equation on this
+    # dashboard is a surrogate - the composite indices normalize against the
+    # whole panel, which has no closed form - so these two standards-based
+    # formulas are the only place the rendered equation IS the equation that
+    # ran. Tests evaluate them against the production kernels to 1e-9.
+    exact_cards = ""
+    for model, baseline in exact_models_for(spec.key):
+        exact_cards += (
+            '<p class="note"><b>EXACT formula</b> — this is the production '
+            'mathematics, not a simplification of it.</p>'
+            + sviz.analytical_formula_card_html(model, baseline)
+        )
+
+    # Absolute quantities, wherever the model produces any.
+    for column, unit in spec.absolute_cols:
+        if column in gold.columns and pd.to_numeric(
+            gold[column], errors="coerce",
+        ).notna().any():
+            figures.append(_absolute_chart(spec, gold, column, unit))
+
+    panel = _synthesis_panel(
+        "Validation — what this model has been shown to predict",
+        kpis,
+        "Every index on this page is a domain-relative min-max composite: it "
+        "ranks cells within this run and is not a probability. "
+        + (extra or f"<p>{spec.validation_note}</p>"),
+    )
+    rows = "".join(_row(f) for f in figures)
+    return panel + exact_cards + rows
 
 
 def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
@@ -1168,6 +1391,11 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
     else:
         sec5 = sec6 = sec7 = _NO_SENSITIVITY_PANEL
 
+    # Section 8 does not depend on the sensitivity context, so it is built for
+    # every hazard including the ones with no sensitivity run - and especially
+    # for the thirteen with no measured skill, where the absence IS the finding.
+    sec8 = _section8_validation(spec, gold, _validation_artifacts())
+
     out_path.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>RI year · {spec.label} · unified</title>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
@@ -1195,6 +1423,7 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
   <a href="#drivers">5. Key drivers</a>
   <a href="#uq">6. Uncertainty</a>
   <a href="#advanced">7. Spatio-temporal advanced</a>
+  <a href="#validation">8. Validation</a>
 </nav>
 
 <section id="overview"><h2>1. Overview</h2>{sec1}</section>
@@ -1204,6 +1433,7 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
 <section id="drivers"><h2>5. Key drivers — analytical ∂H/∂x</h2>{sec5}</section>
 <section id="uq"><h2>6. Uncertainty quantification</h2>{sec6}</section>
 <section id="advanced"><h2>7. Spatio-temporal advanced modelling — for data scientists &amp; hazard specialists</h2>{sec7}</section>
+<section id="validation"><h2>8. Validation — measured skill against observed outcomes</h2>{sec8}</section>
 
 </body></html>
 """)
@@ -1278,10 +1508,27 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
 </head><body>
 <header class="page">
   <h1>Rhode Island · unified hazard dashboard</h1>
-  <p class="note">365 days · full state · 7 met-driven hazards · cumulative exposure ·
+  <p class="note">365 days · full state · 16 hazard models · cumulative exposure ·
   analytical ∂H/∂x · Sobol · structural UQ. Every section opens with an
   actuary-voice synthesis written for business users, followed by deeper
   technical material.</p>
+  <div style="background:#fdf3f2;border-left:4px solid #c0392b;padding:.8em 1.1em;
+              margin:1.1em 0;font-size:.93em;line-height:1.5">
+  <strong>What these numbers are, and are not.</strong> Every hazard index here is
+  a <em>domain-relative min-max composite</em>: it ranks cells within this run,
+  and identical physical conditions produce a different index value in a
+  different run. <strong>No index is calibrated, so none is a probability.</strong>
+  Of the 16 models, <strong>2 have been compared against observed outcomes</strong>
+  (drought against the US Drought Monitor, AUC 0.802 — though it fails in
+  California at 0.551; ice against NOAA Storm Events, where a two-line baseline
+  of precipitation x temperature-nearness beats the model 0.934 to 0.919), 1
+  conforms to a standard without being tested against nature (corrosion, ISO
+  9223), and <strong>13 are unvalidated</strong> — four of those blocked because
+  the asset attributes they depend on (span, sag, clearance, conductor diameter)
+  are still invented. Absolute quantities in physical units — ice load in kg/m,
+  corrosion rate in µm/yr, climatic water deficit in mm — are the only figures
+  here that mean anything on their own.
+  </div>
 </header>
 
 <div class="banner">
