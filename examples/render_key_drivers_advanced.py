@@ -60,6 +60,7 @@ from generate_all_hazards import (
     HAZARDS,
     build_h3_grid,
     synthesize_met,
+    validation_banner,
 )
 from render_key_drivers_dashboard import (
     RUNNERS,
@@ -224,6 +225,7 @@ Tall orange segment = strong coupling with other drivers.</p></section>
 </head><body>
 <nav><a href="index.html">← Advanced dashboard</a></nav>
 <h1>{spec.label} · Key Drivers + UQ (advanced)</h1>
+{validation_banner()}
 <p class="note">Baseline aggregated H = <b>{H0:.4f}</b>.
 Elasticity = (x/H)·∂H/∂x. The canonical formula at the top is the symbolic
 model; the bars below compare its symbolic derivatives with the numerical

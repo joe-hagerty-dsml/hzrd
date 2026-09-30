@@ -59,6 +59,7 @@ from generate_all_hazards import (
     _wind_support,
     build_h3_grid,
     synthesize_met,
+    validation_banner,
 )
 
 from hazard_platform.hazards.corrosion.pipeline import CorrosionHazardPipeline
@@ -316,6 +317,7 @@ table.dt th {{ background: #f5f7fa; text-align: left; }}
 </style></head><body>
 <nav><a href="index.html">← Key Drivers dashboard</a></nav>
 <h1>{spec.label} · Key Drivers + UQ</h1>
+{validation_banner()}
 <p class="note">Baseline aggregated H = <b>{baseline_H:.4f}</b>.
 Elasticity = (x/H) · ∂H/∂x ; share = |elasticity| / Σ|elasticity| × 100 %.
 UQ samples each parameter from a log-normal multiplier with σ = 10 % around its baseline.</p>

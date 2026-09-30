@@ -64,6 +64,7 @@ from generate_all_hazards import (
     HazardSpec,
     build_h3_grid,
     synthesize_met,
+    validation_banner,
 )
 from render_key_drivers_dashboard import RUNNERS
 from render_ri_full_dashboard import space_time_cube
@@ -1404,6 +1405,7 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
 <header class="page">
   <p><a href="index.html">← Unified dashboard</a></p>
   <h1>{spec.label} · full-year unified view</h1>
+{validation_banner()}
   <p class="note">
     <span class="badge">RI clipped</span>
     <span class="badge">H3 res-8 (~870 m hex)</span>
@@ -1512,23 +1514,7 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
   analytical ∂H/∂x · Sobol · structural UQ. Every section opens with an
   actuary-voice synthesis written for business users, followed by deeper
   technical material.</p>
-  <div style="background:#fdf3f2;border-left:4px solid #c0392b;padding:.8em 1.1em;
-              margin:1.1em 0;font-size:.93em;line-height:1.5">
-  <strong>What these numbers are, and are not.</strong> Every hazard index here is
-  a <em>domain-relative min-max composite</em>: it ranks cells within this run,
-  and identical physical conditions produce a different index value in a
-  different run. <strong>No index is calibrated, so none is a probability.</strong>
-  Of the 16 models, <strong>2 have been compared against observed outcomes</strong>
-  (drought against the US Drought Monitor, AUC 0.802 — though it fails in
-  California at 0.551; ice against NOAA Storm Events, where a two-line baseline
-  of precipitation x temperature-nearness beats the model 0.934 to 0.919), 1
-  conforms to a standard without being tested against nature (corrosion, ISO
-  9223), and <strong>13 are unvalidated</strong> — four of those blocked because
-  the asset attributes they depend on (span, sag, clearance, conductor diameter)
-  are still invented. Absolute quantities in physical units — ice load in kg/m,
-  corrosion rate in µm/yr, climatic water deficit in mm — are the only figures
-  here that mean anything on their own.
-  </div>
+  {validation_banner()}
 </header>
 
 <div class="banner">
