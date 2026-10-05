@@ -110,6 +110,58 @@ class HazardIndexConfig(BaseModel):
     discrimination objective; they would only matter for calibrated
     probabilities, which this index cannot produce while its terms are
     normalized against the domain rather than a fixed climatology.
+
+    The feature set: tested, and left alone
+    ---------------------------------------
+
+    ``fit_drought_weights.py`` noted that changing *which* terms the composite
+    uses had more headroom than re-weighting the ones it has, and did not
+    attempt it. It has since been attempted, for the one class of new term the
+    platform gained a reader for: the DEM terrain parameters measured by
+    ``sources.dem``. See ``examples/fit_terrain_v2.py``.
+
+    **No terrain term earned a place.** Measured against the same USDM onset
+    label, blocked by state, over 50 counties and 169 onsets:
+
+    ====================================  =========  =========
+    footprint terrain measured on          best gain  floor
+    ====================================  =========  =========
+    0.1 deg micro-bbox (met-matched)        +0.0042    +0.0050
+    county area (label-matched)             +0.0051    +0.0141
+    ====================================  =========  =========
+
+    The best candidates were relief and heterogeneity terms -
+    ``slope_frac_gt_20``, ``vrm``, ``elevation_range_m`` and the between-cell
+    spread of elevation - which is physically coherent, since a county with
+    relief has more well-drained ground that dries first than a uniform plain
+    does. They are simply too small: the baseline's fold standard error is
+    0.0282, so a +0.005 gain is a fifth of the uncertainty on the number it
+    improves.
+
+    Two things are worth recording about *why*, because both would otherwise
+    invite a retry:
+
+    **The footprint was not the problem.** The label-matched footprint measures
+    2.23x more within-county relief than the micro box (98.9 m of elevation
+    spread against 44.3 m, over 23.5x more cells), so it genuinely measures
+    more of what the near-miss candidates were made of. It changed the
+    candidate ranking and not the verdict.
+
+    **County aggregation is the problem.** Per H3 res-9 cell, hillslope
+    position, direction and routed flow each carry over 99 % of their variance
+    independently of elevation and slope. Averaged over a county they do not:
+    ``heat_load_index`` comes out 97.9 % explained by centroid latitude, because
+    McCune & Keon's index is a function of slope, folded aspect AND latitude and
+    averaging over thousands of cells averages the first two away. The limit
+    here is the resolution of the available label, not the terrain.
+
+    Tested at **cell** scale too, on the 333 stream-gauge cells that are the
+    only cell-scale outcome in this platform - against basin response lag and
+    response magnitude rather than against the label directly, since a static
+    per-cell term cannot change a within-gauge ranking at all. Every
+    within-state correlation came out at or below 0.17, with signs as often
+    against the pre-registered expectation as for it. See
+    ``examples/analyse_gauge_terrain.py``.
     """
 
     #: Fitted 2026-09-29; see the class docstring for provenance and the

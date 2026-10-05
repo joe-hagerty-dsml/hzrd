@@ -161,7 +161,38 @@ class ChronicConfig(BaseModel):
 
 
 class HazardIndexConfig(BaseModel):
-    """Composite flood hazard index weights + sigmoid."""
+    """Composite flood hazard index weights + sigmoid.
+
+    Two terrain questions were measured against observed outcomes and neither
+    changed these weights. Both are recorded here because both would otherwise
+    look like obvious improvements left undone.
+
+    **DEM terrain terms do not earn a place.** Scored against NOAA Storm Events
+    flood reports over 94 counties and 951 events, blocked by state, with
+    terrain measured on the micro-bbox and again on the county footprint. The
+    strongest candidate initially read **+0.0103** AUC
+    (``elevation x precipitation``) and collapsed to **+0.0008** once
+    precipitation was put in the baseline - an interaction term *contains* its
+    modulator, and the flood index carries only r = 0.63 of the precipitation
+    the label responds to, so the apparent gain was the missing third of it.
+    See ``examples/fit_terrain_v2.py``.
+
+    **Routed flow accumulation is available and is NOT substituted.**
+    ``sources.dem`` routes D8 flow over a depression-filled DEM, and the
+    synthesised proxy in ``orchestration.state_runner`` has a rank correlation
+    of **-0.007** with it over 37 762 Rhode Island cells - the proxy is a
+    function of elevation and slope, so it carries no drainage information at
+    all. The routed value rides along as ``flow_accumulation_dem`` and
+    ``use_routed_flow=True`` switches it in.
+
+    It is off by default because :attr:`TerrainConfig.twi_reference` is tuned
+    against the proxy's scale: the proxy is clipped to [1, 500] "arbitrary
+    units" while a routed count reaches 133 606 cells, so swapping the input
+    shifts every TWI by a large constant and silently retunes a calibrated
+    threshold. Switching it is a recalibration, and there is as yet no
+    outcome-based evidence that it improves the index - the terrain fits above
+    found none.
+    """
 
     w_runoff: float = 0.25
     w_burst: float = 0.20

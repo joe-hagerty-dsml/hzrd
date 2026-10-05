@@ -1,0 +1,452 @@
+{
+  "gauges": 331,
+  "states": 10,
+  "peak_lag_days": [
+    {
+      "parameter": "roughness_m",
+      "expected_sign": 1,
+      "r": -0.12857027271069643,
+      "sign_as_expected": false,
+      "r_within_state": -0.16623962852721608,
+      "states": 10,
+      "n": 331,
+      "reason": "rough ground detains overland flow and delays it"
+    },
+    {
+      "parameter": "spi",
+      "expected_sign": -1,
+      "r": -0.12195644411943442,
+      "sign_as_expected": true,
+      "r_within_state": -0.16087971034323556,
+      "states": 10,
+      "n": 330,
+      "reason": "high stream power is a fast-responding reach"
+    },
+    {
+      "parameter": "vrm",
+      "expected_sign": 1,
+      "r": -0.10171295118100916,
+      "sign_as_expected": false,
+      "r_within_state": -0.12555455211160535,
+      "states": 10,
+      "n": 331,
+      "reason": "ruggedness detains, as above"
+    },
+    {
+      "parameter": "slope_max_deg",
+      "expected_sign": -1,
+      "r": -0.0754904297646714,
+      "sign_as_expected": true,
+      "r_within_state": -0.15298225672146532,
+      "states": 10,
+      "n": 331,
+      "reason": "as above"
+    },
+    {
+      "parameter": "twi",
+      "expected_sign": -1,
+      "r": 0.058783187115820035,
+      "sign_as_expected": false,
+      "r_within_state": 0.08421082332325433,
+      "states": 10,
+      "n": 330,
+      "reason": "a convergent, already-wet cell responds at once"
+    },
+    {
+      "parameter": "slope_deg",
+      "expected_sign": -1,
+      "r": -0.05758449130294966,
+      "sign_as_expected": true,
+      "r_within_state": -0.12611368883515045,
+      "states": 10,
+      "n": 331,
+      "reason": "steep ground delivers rain to the channel sooner"
+    },
+    {
+      "parameter": "profile_curvature",
+      "expected_sign": -1,
+      "r": 0.05400885129104236,
+      "sign_as_expected": false,
+      "r_within_state": 0.05142059694286645,
+      "states": 10,
+      "n": 331,
+      "reason": "convex ground accelerates it off the hillslope"
+    },
+    {
+      "parameter": "hand_m",
+      "expected_sign": 1,
+      "r": 0.04037801261917528,
+      "sign_as_expected": true,
+      "r_within_state": -0.05163562288613512,
+      "states": 10,
+      "n": 330,
+      "reason": "a cell far above its channel routes water there slowly"
+    },
+    {
+      "parameter": "tpi_150m",
+      "expected_sign": 1,
+      "r": 0.038332599708589404,
+      "sign_as_expected": true,
+      "r_within_state": 0.013938161408918421,
+      "states": 10,
+      "n": 330,
+      "reason": "a ridge cell has further to route than a valley floor"
+    },
+    {
+      "parameter": "plan_curvature",
+      "expected_sign": -1,
+      "r": 0.015640449147905456,
+      "sign_as_expected": false,
+      "r_within_state": 0.07820505939361282,
+      "states": 10,
+      "n": 331,
+      "reason": "convergent ground concentrates flow quickly"
+    },
+    {
+      "parameter": "flow_accumulation",
+      "expected_sign": 1,
+      "r": -0.006270526888035614,
+      "sign_as_expected": false,
+      "r_within_state": -0.031487842198937264,
+      "states": 10,
+      "n": 330,
+      "reason": "a larger contributing area takes longer to drain"
+    }
+  ],
+  "peak_response": [
+    {
+      "parameter": "hand_m",
+      "expected_sign": -1,
+      "r": -0.4330255518507866,
+      "sign_as_expected": true,
+      "r_within_state": -0.08044164654294102,
+      "states": 10,
+      "n": 330,
+      "reason": "a cell near its channel spikes; one 40 m above it does not"
+    },
+    {
+      "parameter": "slope_deg",
+      "expected_sign": 1,
+      "r": -0.31347147655693886,
+      "sign_as_expected": false,
+      "r_within_state": -0.028127194363982887,
+      "states": 10,
+      "n": 331,
+      "reason": "steep ground routes rain to the channel before it infiltrates"
+    },
+    {
+      "parameter": "slope_max_deg",
+      "expected_sign": 1,
+      "r": -0.23536138399627354,
+      "sign_as_expected": false,
+      "r_within_state": 0.024407184642801956,
+      "states": 10,
+      "n": 331,
+      "reason": "as above"
+    },
+    {
+      "parameter": "spi",
+      "expected_sign": 1,
+      "r": -0.19982206109664963,
+      "sign_as_expected": false,
+      "r_within_state": -0.018471452552219075,
+      "states": 10,
+      "n": 330,
+      "reason": "stream power marks the reaches that flash"
+    },
+    {
+      "parameter": "twi",
+      "expected_sign": 1,
+      "r": 0.19696815498683878,
+      "sign_as_expected": true,
+      "r_within_state": 0.05577265061029389,
+      "states": 10,
+      "n": 330,
+      "reason": "a convergent, saturation-prone cell sheds rain as runoff"
+    },
+    {
+      "parameter": "roughness_m",
+      "expected_sign": -1,
+      "r": -0.09378415415404873,
+      "sign_as_expected": true,
+      "r_within_state": 0.021698510699269563,
+      "states": 10,
+      "n": 331,
+      "reason": "rough ground detains overland flow"
+    },
+    {
+      "parameter": "tpi_150m",
+      "expected_sign": -1,
+      "r": -0.09161085668885695,
+      "sign_as_expected": true,
+      "r_within_state": -0.07755802965271248,
+      "states": 10,
+      "n": 330,
+      "reason": "a valley-bottom cell receives; a ridge cell does not"
+    },
+    {
+      "parameter": "flow_accumulation",
+      "expected_sign": 1,
+      "r": 0.07622453044211508,
+      "sign_as_expected": true,
+      "r_within_state": 0.05844342227945746,
+      "states": 10,
+      "n": 330,
+      "reason": "more upslope area delivers more water per mm"
+    },
+    {
+      "parameter": "vrm",
+      "expected_sign": -1,
+      "r": -0.0627641876100426,
+      "sign_as_expected": true,
+      "r_within_state": 0.04234982134505608,
+      "states": 10,
+      "n": 331,
+      "reason": "ruggedness detains, as above"
+    },
+    {
+      "parameter": "profile_curvature",
+      "expected_sign": 1,
+      "r": -0.040343959685998874,
+      "sign_as_expected": false,
+      "r_within_state": -0.0699094307003375,
+      "states": 10,
+      "n": 331,
+      "reason": "convex ground accelerates it off the hillslope"
+    },
+    {
+      "parameter": "plan_curvature",
+      "expected_sign": 1,
+      "r": 0.0033822819144872377,
+      "sign_as_expected": true,
+      "r_within_state": -0.060517334758656324,
+      "states": 10,
+      "n": 331,
+      "reason": "convergent ground concentrates flow"
+    }
+  ],
+  "flashiness": [
+    {
+      "parameter": "hand_m",
+      "expected_sign": -1,
+      "r": -0.38764246867387925,
+      "sign_as_expected": true,
+      "r_within_state": -0.01821199434787019,
+      "states": 10,
+      "n": 329,
+      "reason": "a cell near its channel spikes; one 40 m above it does not"
+    },
+    {
+      "parameter": "slope_deg",
+      "expected_sign": 1,
+      "r": -0.21537624549384368,
+      "sign_as_expected": false,
+      "r_within_state": -0.0013906435734748416,
+      "states": 10,
+      "n": 329,
+      "reason": "steep ground routes rain to the channel before it infiltrates"
+    },
+    {
+      "parameter": "slope_max_deg",
+      "expected_sign": 1,
+      "r": -0.15954649739180018,
+      "sign_as_expected": false,
+      "r_within_state": 0.06113256134710465,
+      "states": 10,
+      "n": 329,
+      "reason": "as above"
+    },
+    {
+      "parameter": "tpi_150m",
+      "expected_sign": -1,
+      "r": -0.13116908989624762,
+      "sign_as_expected": true,
+      "r_within_state": -0.05998812892072982,
+      "states": 10,
+      "n": 329,
+      "reason": "a valley-bottom cell receives; a ridge cell does not"
+    },
+    {
+      "parameter": "twi",
+      "expected_sign": 1,
+      "r": 0.12437113032120427,
+      "sign_as_expected": true,
+      "r_within_state": 0.02833718907873391,
+      "states": 10,
+      "n": 329,
+      "reason": "a convergent, saturation-prone cell sheds rain as runoff"
+    },
+    {
+      "parameter": "profile_curvature",
+      "expected_sign": 1,
+      "r": -0.10400625190366124,
+      "sign_as_expected": false,
+      "r_within_state": -0.0809511526250493,
+      "states": 10,
+      "n": 329,
+      "reason": "convex ground accelerates it off the hillslope"
+    },
+    {
+      "parameter": "spi",
+      "expected_sign": 1,
+      "r": -0.08991961691611165,
+      "sign_as_expected": false,
+      "r_within_state": 0.028041525659379375,
+      "states": 10,
+      "n": 329,
+      "reason": "stream power marks the reaches that flash"
+    },
+    {
+      "parameter": "roughness_m",
+      "expected_sign": -1,
+      "r": -0.0458746178122918,
+      "sign_as_expected": true,
+      "r_within_state": 0.08735456392963657,
+      "states": 10,
+      "n": 329,
+      "reason": "rough ground detains overland flow"
+    },
+    {
+      "parameter": "flow_accumulation",
+      "expected_sign": 1,
+      "r": 0.03539154653372944,
+      "sign_as_expected": true,
+      "r_within_state": 0.05206431767340667,
+      "states": 10,
+      "n": 329,
+      "reason": "more upslope area delivers more water per mm"
+    },
+    {
+      "parameter": "vrm",
+      "expected_sign": -1,
+      "r": -0.03506814770301389,
+      "sign_as_expected": true,
+      "r_within_state": 0.06893038618898578,
+      "states": 10,
+      "n": 329,
+      "reason": "ruggedness detains, as above"
+    },
+    {
+      "parameter": "plan_curvature",
+      "expected_sign": 1,
+      "r": -0.017192545221233695,
+      "sign_as_expected": false,
+      "r_within_state": -0.050484098158382104,
+      "states": 10,
+      "n": 329,
+      "reason": "convergent ground concentrates flow"
+    }
+  ],
+  "model_auc": [
+    {
+      "parameter": "hand_m",
+      "expected_sign": -1,
+      "r": -0.44087019767825564,
+      "sign_as_expected": true,
+      "r_within_state": -0.06249501773615943,
+      "states": 10,
+      "n": 330,
+      "reason": "a cell near its channel spikes; one 40 m above it does not"
+    },
+    {
+      "parameter": "slope_deg",
+      "expected_sign": 1,
+      "r": -0.2839782210447773,
+      "sign_as_expected": false,
+      "r_within_state": 0.010368786938475039,
+      "states": 10,
+      "n": 331,
+      "reason": "steep ground routes rain to the channel before it infiltrates"
+    },
+    {
+      "parameter": "twi",
+      "expected_sign": 1,
+      "r": 0.23141533339435827,
+      "sign_as_expected": true,
+      "r_within_state": 0.07132866784070704,
+      "states": 10,
+      "n": 330,
+      "reason": "a convergent, saturation-prone cell sheds rain as runoff"
+    },
+    {
+      "parameter": "slope_max_deg",
+      "expected_sign": 1,
+      "r": -0.1791730966384312,
+      "sign_as_expected": false,
+      "r_within_state": 0.06606568462100461,
+      "states": 10,
+      "n": 331,
+      "reason": "as above"
+    },
+    {
+      "parameter": "spi",
+      "expected_sign": 1,
+      "r": -0.17866752799824656,
+      "sign_as_expected": false,
+      "r_within_state": 0.017249379171700132,
+      "states": 10,
+      "n": 330,
+      "reason": "stream power marks the reaches that flash"
+    },
+    {
+      "parameter": "tpi_150m",
+      "expected_sign": -1,
+      "r": -0.14940805998554685,
+      "sign_as_expected": true,
+      "r_within_state": -0.08889213189737485,
+      "states": 10,
+      "n": 330,
+      "reason": "a valley-bottom cell receives; a ridge cell does not"
+    },
+    {
+      "parameter": "profile_curvature",
+      "expected_sign": 1,
+      "r": -0.11015220557112176,
+      "sign_as_expected": false,
+      "r_within_state": -0.08448644144402385,
+      "states": 10,
+      "n": 331,
+      "reason": "convex ground accelerates it off the hillslope"
+    },
+    {
+      "parameter": "flow_accumulation",
+      "expected_sign": 1,
+      "r": 0.09497267640590795,
+      "sign_as_expected": true,
+      "r_within_state": 0.09625920180897496,
+      "states": 10,
+      "n": 330,
+      "reason": "more upslope area delivers more water per mm"
+    },
+    {
+      "parameter": "plan_curvature",
+      "expected_sign": 1,
+      "r": 0.04597159868116134,
+      "sign_as_expected": true,
+      "r_within_state": -0.015248482629984836,
+      "states": 10,
+      "n": 331,
+      "reason": "convergent ground concentrates flow"
+    },
+    {
+      "parameter": "roughness_m",
+      "expected_sign": -1,
+      "r": -0.022508394707552993,
+      "sign_as_expected": true,
+      "r_within_state": 0.07085693182682459,
+      "states": 10,
+      "n": 331,
+      "reason": "rough ground detains overland flow"
+    },
+    {
+      "parameter": "vrm",
+      "expected_sign": -1,
+      "r": 0.005958072001331706,
+      "sign_as_expected": false,
+      "r_within_state": 0.06640072675422502,
+      "states": 10,
+      "n": 331,
+      "reason": "ruggedness detains, as above"
+    }
+  ]
+}
