@@ -56,8 +56,8 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
-from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.hazards.salt_spray import kernels
 from hazard_platform.hazards.salt_spray.config import SaltSprayHazardModelConfig
 from hazard_platform.hazards.salt_spray.schemas import HAZARD_DAILY_SALT_SPRAY
@@ -362,6 +362,14 @@ class SaltSprayHazardPipeline:
             np.broadcast_to(per_cell("open_water_fraction"), shape),
             fetch_km=np.broadcast_to(per_cell("fetch_km"), shape),
             fetch_reference_km=gen.fetch_reference_km,
+            whitecap_reference=float(
+                kernels.whitecap_fraction(
+                    np.array([gen.whitecap_reference_mps]),
+                    coefficient=gen.whitecap_coefficient,
+                    exponent=gen.whitecap_exponent,
+                    threshold_mps=gen.whitecap_threshold_mps,
+                )[0],
+            ),
         )
 
         # --- Section 4: Transport ------------------------------------

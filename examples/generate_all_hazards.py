@@ -500,9 +500,11 @@ class HazardSpec:
     validation_note: str = "not yet tested against observed outcomes"
 
 
-#: Validation status -> how it is shown. The wording is deliberately plain:
-#: "unvalidated" is the honest label for thirteen of the sixteen models, and a
-#: dashboard that omits it invites a reader to trust a pretty map.
+#: Validation status -> how it is shown. The wording is deliberately plain,
+#: because a dashboard that omits the status invites a reader to trust a pretty
+#: map. As of the 2026-09-30 round eight of the sixteen models have been
+#: compared with observations, one is conformance-tested, and seven have no
+#: observed target that exists to compare against.
 def validation_banner() -> str:
     """The caveat every dashboard must carry, as one HTML block.
 
@@ -513,6 +515,16 @@ def validation_banner() -> str:
     """
     validated = sum(1 for h in HAZARDS if h.validation.startswith("validated"))
     unvalidated = sum(1 for h in HAZARDS if h.validation == "unvalidated")
+    no_proxy = sum(1 for h in HAZARDS if h.validation == "no-observed-proxy")
+    conformance = sum(1 for h in HAZARDS if h.validation == "conformance-only")
+    # Phrased so the sentence stays grammatical at any composition: an earlier
+    # version hard-coded "four of those blocked", which read as "0 are
+    # unvalidated - four of those blocked" the moment the last one was measured.
+    remainder = (
+        f"<strong>{unvalidated} "
+        f"{'remains' if unvalidated == 1 else 'remain'} untested</strong> and "
+        if unvalidated else ""
+    )
     return f"""<div style="background:#fdf3f2;border-left:4px solid #c0392b;
      padding:.8em 1.1em;margin:1.1em 0;font-size:.92em;line-height:1.5">
 <strong>What these numbers are, and are not.</strong> Every hazard index here is
@@ -520,11 +532,23 @@ a <em>domain-relative min-max composite</em>: it ranks cells within this run,
 and identical physical conditions give a different index value in a different
 run. <strong>No index is calibrated, so none is a probability.</strong>
 Of {len(HAZARDS)} models, <strong>{validated} have been compared against
-observed outcomes</strong> (drought vs the US Drought Monitor, AUC 0.802 - though
-it fails in California at 0.551; ice vs NOAA Storm Events, where a two-line
-baseline beats the model 0.934 to 0.919), 1 conforms to a standard without being
-tested against nature, and <strong>{unvalidated} are unvalidated</strong> - four
-of those blocked because the asset attributes they rest on are still invented.
+observed outcomes</strong> - drought vs the US Drought Monitor at AUC 0.802
+though it fails in California at 0.551; ice vs NOAA Storm Events, where a
+two-line baseline beats it 0.934 to 0.919; and four of them beaten outright by a
+trivial baseline. {conformance} conforms to a standard without being tested
+against nature, {remainder}<strong>{no_proxy} have no observed target that
+exists</strong> - conductor galloping, line slap, snow shedding, aeolian
+fatigue, thermal sag and soil shrink-swell cycling are not recorded by any
+public network, and frost heave's one candidate proxy turned out to peak in
+April while heave peaks in February. That is a different statement from "not
+yet tried".
+<br><br>
+<strong>One model is validated in absolute units rather than by ranking.</strong>
+Salt spray's chloride flux is measured against NADP wet deposition in mg/m2/day -
+median model/observed 0.83, inland decay 84.6 km against an observed 84.4. That
+comparison is worth more than any AUC on this page, and it is the one that found
+the model had been running <em>2,427x low</em> while still correlating with
+observation at Spearman +0.62. A rank statistic cannot see a scale error.
 Quantities in physical units - ice load in kg/m, corrosion rate in um/yr,
 climatic water deficit in mm - are the only figures here that mean anything on
 their own.
@@ -551,11 +575,32 @@ VALIDATION_BADGES: dict[str, dict[str, str]] = {
         "text": "STANDARD CONFORMANCE ONLY", "css": "v-conf",
     },
     "unvalidated": {"text": "UNVALIDATED", "css": "v-none"},
+    # Distinguished from "unvalidated" deliberately. Six of these hazards model
+    # conductor-mechanical or chronic-chemical processes that no public network
+    # records as events - NOAA Storm Events has no code for conductor galloping,
+    # line slap, snow shedding, aeolian fatigue, thermal sag or soil shrink-swell
+    # cycling, and its 51 event types were checked rather than assumed. Calling
+    # that "not yet tested" implies the test exists and was skipped; it does not
+    # exist, and saying so is the honest status.
+    "no-observed-proxy": {
+        "text": "NO OBSERVED PROXY EXISTS", "css": "v-noproxy",
+    },
 }
 
 
 HAZARDS: list[HazardSpec] = [
-    HazardSpec("wind", "Wind", run_wind, "hazard_index", "Viridis"),
+    HazardSpec(
+        "wind", "Wind", run_wind, "hazard_index", "Viridis",
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs NOAA Storm Events High/Strong Wind, 95 counties / 10 states / "
+            "2012-2020, 637 events: AUC 0.822 pooled, 0.816 by year, 0.846 by "
+            "state. A raw gridMET wind maximum scores 0.931 and beats it. The "
+            "model's score is a FLOOR, not a verdict: this pipeline is written "
+            "for hourly wind and gridMET supplies one record per day, so its "
+            "gust and duration terms see a single value where they expect 24."
+        ),
+    ),
     HazardSpec(
         "drought", "Drought", run_drought, "drought_hazard_index", "YlOrBr",
         absolute_cols=(
@@ -586,9 +631,48 @@ HAZARDS: list[HazardSpec] = [
             "design-quality."
         ),
     ),
-    HazardSpec("snow", "Wet Snow", run_snow, "snow_hazard_index", "Blues"),
-    HazardSpec("soil", "Soil Saturation", run_soil, "hazard_index", "GnBu"),
-    HazardSpec("thermal", "Thermal", run_thermal, "thermal_hazard_index", "Inferno"),
+    HazardSpec(
+        "snow", "Wet Snow", run_snow, "snow_hazard_index", "Blues",
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs NOAA Storm Events Heavy Snow / Winter Storm / Blizzard, 95 "
+            "counties, 453 events: AUC 0.707 against 0.916 for a two-line "
+            "cold-and-wet baseline. But it BEATS both baselines on average "
+            "precision - 0.0299 against precipitation's 0.0174 - so it is "
+            "better than they are at the top of the ranking and worse across "
+            "the whole of it, which is the ordering an alerting threshold "
+            "cares about and AUC averages away."
+        ),
+    ),
+    HazardSpec(
+        "soil", "Soil Saturation", run_soil, "hazard_index", "GnBu",
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs NOAA Storm Events Flood / Flash Flood as a LOOSE proxy, 95 "
+            "counties, 951 events: AUC 0.719 against 0.895 for raw "
+            "precipitation. The proxy is the main caveat - a flood report is "
+            "evidence that water arrived somewhere, not that this cell's soil "
+            "profile was saturated - so this is weak evidence either way. Soil "
+            "moisture stations (SCAN, USCRN) are the measurement that would "
+            "settle it."
+        ),
+    ),
+    HazardSpec(
+        "thermal", "Thermal", run_thermal, "thermal_hazard_index", "Inferno",
+        validation="validated",
+        validation_note=(
+            "vs NOAA Storm Events, 95 counties / 10 states / 2012-2020, scored "
+            "SEPARATELY on heat and cold because pooling them hid a defect: AUC "
+            "0.885 on Excessive Heat (118 events) and 0.846 on Extreme "
+            "Cold/Wind Chill (108). Before this round the same index scored "
+            "0.925 and 0.118 - strongly ANTI-correlated with cold, because mean "
+            "temperature and the anomaly entered the composite signed, so heat "
+            "reached it through five paths and cold through one, and it ranked "
+            "extreme cold BELOW mild weather. Both now enter as magnitudes "
+            "about the degree-day balance point. 132 thermal tests passed "
+            "throughout; none asserted the index's response to temperature."
+        ),
+    ),
     HazardSpec(
         "corrosion", "Corrosion", run_corrosion, "corrosion_hazard_index",
         "Turbid",
@@ -606,23 +690,120 @@ HAZARDS: list[HazardSpec] = [
             "wet-only so every category is a FLOOR."
         ),
     ),
-    HazardSpec("snow_shedding", "Snow Shedding", run_snow_shedding,
-               "snow_shedding_support_index", "Tealgrn"),
-    HazardSpec("line_slap", "Line Slap", run_line_slap,
-               "line_slap_support_index", "Sunsetdark"),
-    HazardSpec("flood", "Flood Support", run_flood, "flood_hazard_index", "PuBu"),
-    HazardSpec("frost_heave", "Frost Heave Support", run_frost_heave,
-               "frost_heave_hazard_index", "Ice"),
-    HazardSpec("wet_dry", "Wet-Dry Cycling", run_wet_dry,
-               "wet_dry_hazard_index", "BrBG"),
-    HazardSpec("salt_spray", "Salt Spray", run_salt_spray,
-               "salt_spray_hazard_index", "Teal"),
-    HazardSpec("wind_fatigue", "Wind-Induced Fatigue", run_wind_fatigue,
-               "wind_fatigue_hazard_index", "Magma"),
-    HazardSpec("thermal_sag", "Thermal Sag", run_thermal_sag,
-               "thermal_sag_hazard_index", "Hot"),
-    HazardSpec("galloping", "Galloping Support", run_galloping,
-               "galloping_hazard_index", "Purp"),
+    HazardSpec(
+        "snow_shedding", "Snow Shedding", run_snow_shedding,
+        "snow_shedding_support_index", "Tealgrn",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Storm Events' 51 event types were "
+            "enumerated and none records conductor snow shedding - the unloading "
+            "is mechanical and goes unreported unless it causes an outage. Doubly "
+            "blocked: this model also rests on asset attributes (span, attachment "
+            "height, conductor diameter) that are still INVENTED, so even with an "
+            "outcome dataset it could not be scored as it stands."
+        ),
+    ),
+    HazardSpec(
+        "line_slap", "Line Slap", run_line_slap, "line_slap_support_index", "Sunsetdark",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Conductor clash appears, if anywhere, in "
+            "utility outage logs rather than in any public meteorological "
+            "catalogue. Doubly blocked: the span and phase spacing it rests on are "
+            "still INVENTED, so even an outage dataset could not score it as it "
+            "stands."
+        ),
+    ),
+    HazardSpec(
+        "flood", "Flood Support", run_flood, "flood_hazard_index", "PuBu",
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs USGS NWIS high-flow exceedance - each gauge against its OWN "
+            "95th percentile, so drainage area drops out - 346 small-basin "
+            "gauges across 10 states, 2019, 122,332 gauge-days. AUC 0.834 PER "
+            "GAUGE, beating a 7-day rainfall sum (0.812) and same-day "
+            "precipitation (0.630), and it wins that metric at every lag from 0 "
+            "to 3 days. Pooled across gauges it scores 0.748 and the rainfall "
+            "sum edges it at 0.793, which is why this is caveated: a two-line "
+            "baseline still beats it on one of the two headline numbers. The "
+            "per-gauge figure is the stricter one, because a pooled score can "
+            "be earned by learning which basins are habitually wet rather than "
+            "when any one of them is running high. Against Storm Events flood "
+            "reports the same model scores 0.885 to precipitation's 0.895 - a "
+            "tie - but that label is partly a map of where people live, which "
+            "is the reason for preferring the gauges."
+        ),
+    ),
+    HazardSpec(
+        "frost_heave", "Frost Heave Support", run_frost_heave, "frost_heave_hazard_index", "Ice",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Frost/Freeze was the one candidate in Storm "
+            "Events and it is in seasonal ANTI-PHASE with soil heave: NWS issues "
+            "it as an agricultural advisory peaking in April (1,815 nationally) "
+            "and October, while this index correctly peaks in February. Scoring it "
+            "returned AUC 0.362 - a measurement of the proxy's invalidity, not of "
+            "the model. Frost depth or measured heave would be the real test."
+        ),
+    ),
+    HazardSpec(
+        "wet_dry", "Wet-Dry Cycling", run_wet_dry, "wet_dry_hazard_index", "BrBG",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Soil shrink-swell cycling is chronic and "
+            "has no event to report; measured soil volumetric change or structure "
+            "movement would be the test."
+        ),
+    ),
+    HazardSpec(
+        "salt_spray", "Salt Spray", run_salt_spray, "salt_spray_hazard_index", "Teal",
+        validation="validated",
+        validation_note=(
+            "vs NADP NTN wet chloride deposition, 180 New England cells spanning "
+            "0-250 km inland, 2019 - an ABSOLUTE flux comparison, not a ranking. "
+            "Median model/observed 0.83, coastal median 2.11 against an observed "
+            "2.22 mg/m2/day, decay length 84.6 km against 84.4, coast-to-inland "
+            "contrast x8.0 against x8.4. Before calibration the same model ran "
+            "2,427x LOW while still correlating at Spearman +0.62: the source term "
+            "used the raw whitecap fraction as though 100 % whitecap coverage were "
+            "reachable, and the inland decay length was 2 km. Only the WET flux has "
+            "an observation - NTN measures no dry deposition - so the dry term "
+            "inherits the calibration with no independent evidence."
+        ),
+    ),
+    HazardSpec(
+        "wind_fatigue", "Wind-Induced Fatigue", run_wind_fatigue,
+        "wind_fatigue_hazard_index", "Magma",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Aeolian vibration accumulates damage over "
+            "years and is found by conductor inspection, not by weather reports. "
+            "Cause-coded outage data (TADS) is the nearest candidate and is not "
+            "public."
+        ),
+    ),
+    HazardSpec(
+        "thermal_sag", "Thermal Sag", run_thermal_sag, "thermal_sag_hazard_index", "Hot",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists for the sag itself. The conductor heat "
+            "balance is IEEE 738 and is conformance-testable; what no public "
+            "dataset records is the resulting clearance at a given span. Doubly "
+            "blocked: conductor diameter, current and design clearance are all "
+            "still INVENTED."
+        ),
+    ),
+    HazardSpec(
+        "galloping", "Galloping Support", run_galloping, "galloping_hazard_index", "Purp",
+        validation="no-observed-proxy",
+        validation_note=(
+            "No observed proxy exists. Galloping lives in utility operations data; "
+            "Storm Events carries no code for it. Doubly blocked: the span and "
+            "phase spacing that set contact risk are still INVENTED, and measured "
+            "on real HIFLD lines only 4.6 % of Rhode Island cells carry conductor "
+            "at all."
+        ),
+    ),
 ]
 
 
@@ -730,6 +911,7 @@ a:hover {{ text-decoration: underline; }}
 .v-caveat {{ background: #fdf0d5; color: #8a5a00; }}
 .v-conf {{ background: #e3e9f5; color: #29477d; }}
 .v-none {{ background: #eee; color: #666; }}
+.v-noproxy {{ background: #ede7f6; color: #4a3a72; }}
 .summary {{ background: #fafafa; border: 1px solid #e3e3e3; border-radius: 6px;
            padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }}
 </style></head><body>
