@@ -72,11 +72,8 @@ from hazard_platform.sources import landcover as _nlcd
 from hazard_platform.sources import nadp as _nadp
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
-from hazard_platform.sources.elevation import (
-    cell_terrain as _dep_cell_terrain,
-)
-from hazard_platform.sources.elevation import (
-    fetch_elevation_raster as _dep_fetch,
+from hazard_platform.sources.dem import (
+    cell_terrain as _dem_cell_terrain,
 )
 from hazard_platform.sources.landcover import (
     cell_landcover as _nlcd_cell_landcover,
@@ -106,6 +103,13 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+#: Target DEM pixel size for a state run, in metres. Over Rhode Island, 10 m is
+#: 30 tiles and ~0.37 GB; 3 m is 270 tiles and 4.1 GB; 1 m is 2288 tiles and
+#: 37 GB. The surface-form pass benefits from every metre of it, so this is the
+#: knob to turn for a corridor study - but statewide, 10 m is the point where
+#: cost stops being free.
+DEFAULT_TERRAIN_PX_M = 10.0
 
 
 # ---------------------------------------------------------------------------
@@ -298,30 +302,54 @@ def _conductor_layer(
 
 
 def _terrain_layer(
-    state: StateBBox, h3_resolution: int, cache: SourceCache,
+    state: StateBBox,
+    h3_resolution: int,
+    cache: SourceCache,
+    *,
+    terrain_px_m: float = DEFAULT_TERRAIN_PX_M,
+    terrain_max_download_mb: float = 4096.0,
+    include_flow: bool = True,
 ) -> pd.DataFrame:
-    """Real per-cell elevation and slope from the USGS 3DEP DEM, or empty.
+    """The full terrain parameter set from the USGS 3DEP DEM, or empty.
 
-    Slope is the most consequential thing the mock generators invent: it drives
-    flood routing and the topographic wetness index, soil saturation,
-    frost-heave drainage and the shrink-swell term in drought. Measured on
-    Rhode Island, real per-cell slope at res 8 averages **2.65 degrees** while
-    the mock hands out a linspace from 0.5 to 20 - so most of a genuinely flat
-    state was being treated as hill country. (An earlier reading of 1.4 came
-    from a land mask that admitted the Atlantic; see
+    Slope and elevation were the only terrain the mock generators were ever
+    replaced on, and slope is the most consequential invention: it drives flood
+    routing and the topographic wetness index, soil saturation, frost-heave
+    drainage and the shrink-swell term in drought. Measured on Rhode Island,
+    real per-cell slope at res 8 on a 100 m raster averages **1.92 degrees**, and
+    3.07 degrees at res 9 on an 8.9 m one, while the mock hands out a linspace
+    from 0.5 to 20 - so most of a genuinely flat state was being
+    treated as hill country. (An earlier reading of 1.4 came from a land mask
+    that admitted the Atlantic; see
     :data:`~hazard_platform.sources.elevation.MASK_EXACT_ZERO_AS_WATER`.)
+
+    This now reads :func:`hazard_platform.sources.dem.cell_terrain` instead,
+    which measures the rest of the surface as well - aspect, curvature,
+    ruggedness, hillslope position, routed flow accumulation, wetness, height
+    above drainage, sky view and upwind shelter. Two of those replace outright
+    inventions rather than merely refining a measurement:
+
+    * ``aspect_deg`` was a **correlated random field scaled to 0-360 degrees**
+      (``mock.terrain``), and it feeds wind exposure, solar exposure and
+      galloping shelter.
+    * ``flow_accumulation`` was a monotone function of elevation and slope
+      (``10 + 40 * relief_rank / (1 + slope)``), so the topographic wetness
+      index it fed carried no drainage information at all - no basin, no
+      channel, no convergence.
 
     Never fatal, for the same reason as :func:`_conductor_layer`: a run with no
     cache and no network must still produce hazards, on the mock terrain, with
     a warning rather than a traceback.
     """
-    cache_path = cache.root / "elevation" / f"dep_{state.code.lower()}.tif"
     try:
-        window = _dep_fetch(
+        cells = _dem_cell_terrain(
             state.min_lon, state.min_lat, state.max_lon, state.max_lat,
-            cache_path=cache_path,
+            resolution=h3_resolution,
+            target_px_m=terrain_px_m,
+            cache=cache,
+            max_download_mb=terrain_max_download_mb,
+            include_flow=include_flow,
         )
-        cells = _dep_cell_terrain(window, resolution=h3_resolution)
     except Exception as exc:  # never fatal, see the docstring
         logger.warning(
             "terrain layer unavailable (%s: %s); falling back to mock terrain",
@@ -332,43 +360,114 @@ def _terrain_layer(
         logger.warning("no land pixels found for %s", state.code)
         return cells
     logger.info(
-        "terrain: %d cells from 3DEP, elevation %.0f-%.0f m, slope mean %.2f deg",
-        len(cells), cells["elevation_m"].min(), cells["elevation_m"].max(),
-        cells["slope_deg"].mean(),
+        "terrain: %d cells from 3DEP at %.1f m, elevation %.0f-%.0f m, "
+        "slope mean %.2f deg (max %.1f), aspect measured on %.0f%% of pixels",
+        len(cells), float(cells["pixel_size_m"].iloc[0]),
+        cells["elevation_m"].min(), cells["elevation_m"].max(),
+        cells["slope_deg"].mean(), cells["slope_max_deg"].max(),
+        100.0 * cells["aspect_defined_frac"].mean(),
     )
+    if "twi" in cells.columns:
+        logger.info(
+            "  routed hydrology at %.0f m: TWI %.1f-%.1f, HAND median %.1f m, "
+            "%d cells on a modelled channel",
+            float(cells["flow_pixel_size_m"].dropna().iloc[0]),
+            cells["twi"].min(), cells["twi"].max(), cells["hand_m"].median(),
+            int((cells["hand_m"] <= 0.5).sum()),
+        )
     return cells
 
 
 def _apply_terrain_attributes(
     sup: pd.DataFrame, terrain: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Overlay measured elevation and slope onto the base support frame.
+    """Overlay the measured terrain parameter set onto the base support frame.
 
     Applied to the SHARED frame before the per-hazard frames are derived from
     it, so every hazard that reads slope - flood, soil, frost_heave, drought,
     wind - sees the same measured value rather than each deriving its own from
     the mock.
 
-    Cells with no land pixels keep the mock value: they are ocean, and a
-    hazard scoring open water is a separate question from a hazard scoring the
-    wrong slope.
+    ``flow_accumulation`` from the DEM lands as ``flow_accumulation_dem``, not
+    under its own name. The existing ``flow_accumulation`` column is a
+    synthesised proxy on a different scale entirely - 1 to 500 "arbitrary
+    units" against a routed cell count that reaches six figures in a channel -
+    and overwriting one with the other would silently reinterpret every
+    coefficient tuned against the proxy. :func:`_mock_support_frames` chooses
+    between them explicitly instead.
     """
     if terrain.empty:
         return sup
     out = sup.copy()
-    for column in ("elevation_m", "slope_deg"):
+    cells = set(terrain["h3_index"])
+
+    # Columns the mock also produces: the measured value REPLACES the mock one
+    # where a cell was measured, and the mock survives where it was not (open
+    # water). A cell scoring a hazard on ocean is a separate question from a
+    # cell scoring one on the wrong slope.
+    for column in ("elevation_m", "slope_deg", "aspect_deg"):
+        if column not in terrain.columns:
+            continue
         measured = out["h3_index_res9"].map(
             dict(zip(terrain["h3_index"], terrain[column])),
         )
         out[column] = measured.fillna(out[column])
-    out["elevation_range_m"] = out["h3_index_res9"].map(
-        dict(zip(terrain["h3_index"], terrain["elevation_range_m"])),
-    ).fillna(0.0)
-    matched = int(out["h3_index_res9"].isin(set(terrain["h3_index"])).sum())
+
+    # Columns the mock never had. These get NaN where unmeasured rather than a
+    # filled-in default, except where zero is the physically right answer for a
+    # cell with no measured relief. A silent default here would be the worst of
+    # both worlds: a number that looks measured and is not.
+    for column, fill in (
+        ("elevation_range_m", 0.0),
+        ("elevation_std_m", 0.0),
+        ("slope_std_deg", 0.0),
+        ("slope_max_deg", None),
+        ("slope_frac_gt_5", None),
+        ("slope_frac_gt_10", None),
+        ("slope_frac_gt_20", None),
+        ("aspect_consistency", None),
+        ("aspect_defined_frac", None),
+        ("northness", 0.0),
+        ("eastness", 0.0),
+        ("profile_curvature", 0.0),
+        ("plan_curvature", 0.0),
+        ("total_curvature", 0.0),
+        ("tri_m", None),
+        ("vrm", None),
+        ("roughness_m", None),
+        ("tpi_30m", None),
+        ("heat_load_index", None),
+        ("twi", None),
+        ("spi", None),
+        ("hand_m", None),
+        ("flow_accumulation_dem", None),
+        ("flow_accumulation_max", None),
+        ("sky_view_factor", None),
+        ("shelter_sx_deg", None),
+        ("tpi_150m", None),
+        ("tpi_500m", None),
+        ("tpi_2000m", None),
+        ("pixel_size_m", None),
+        ("flow_pixel_size_m", None),
+    ):
+        source = "flow_accumulation" if column == "flow_accumulation_dem" else column
+        if source not in terrain.columns:
+            continue
+        mapped = out["h3_index_res9"].map(
+            dict(zip(terrain["h3_index"], terrain[source])),
+        )
+        out[column] = mapped if fill is None else mapped.fillna(fill)
+
+    matched = int(out["h3_index_res9"].isin(cells).sum())
+    new_cols = sum(1 for c in terrain.columns if c != "h3_index")
     logger.info(
-        "  terrain: %d of %d cells got measured elevation and slope",
-        matched, len(out),
+        "  terrain: %d of %d cells got measured terrain (%d parameters)",
+        matched, len(out), new_cols,
     )
+    if "aspect_deg" in terrain.columns:
+        logger.info(
+            "    aspect is now MEASURED on %d cells (it was a random field)", matched,
+        )
     return out
 
 
@@ -473,6 +572,61 @@ def _apply_landcover_attributes(
         "  landcover: %d of %d cells got a measured NLCD class",
         int(out["h3_index_res9"].isin(set(landcover["h3_index"])).sum()),
         len(out),
+    )
+    return out
+
+
+def _coast_layer(
+    state: StateBBox, hex_grid: pd.DataFrame, cache: SourceCache,
+) -> pd.DataFrame:
+    """Real per-cell distance and bearing to the ocean, or an empty frame.
+
+    ``distance_to_coast_km`` is the primary spatial driver of the salt-spray
+    model and of the marine term in corrosion, and until this layer existed it
+    was swept synthetically - which meant neither model could be compared
+    against an observed deposition field at all, because the quantity that
+    sets the answer was invented.
+
+    The coastline layer is ocean-only, and that is asserted rather than
+    assumed: the Great Lakes are fresh water and generate no sea salt, so lake
+    shorelines would hand a marine chloride source to cells a thousand
+    kilometres inland. See
+    :func:`~hazard_platform.sources.coastline.assert_ocean_only`.
+
+    Never fatal, as with the terrain, conductor and soils layers: a run with
+    no cache and no network must still produce hazards, on the swept distance,
+    with a warning rather than a traceback.
+    """
+    from hazard_platform.sources.coastline import (
+        assert_ocean_only,
+        fetch_coastline,
+    )
+
+    cells = hex_grid[["h3_index_res9", "centroid_lat", "centroid_lon"]].rename(
+        columns={"h3_index_res9": "h3_index"},
+    ).drop_duplicates("h3_index")
+    try:
+        coast = fetch_coastline(
+            cache_dir=cache.root / "coastline",
+            bbox=(state.min_lat, state.max_lat, state.min_lon, state.max_lon),
+        )
+        assert_ocean_only(coast)
+        lat = cells["centroid_lat"].to_numpy(dtype=float)
+        lon = cells["centroid_lon"].to_numpy(dtype=float)
+        out = cells[["h3_index"]].copy()
+        out["distance_to_coast_km"] = coast.distance_km(lat, lon)
+        out["coast_bearing_deg"] = coast.bearing_deg(lat, lon)
+    except Exception as exc:  # never fatal, see the docstring
+        logger.warning(
+            "coast layer unavailable (%s: %s); falling back to swept distance",
+            type(exc).__name__, exc,
+        )
+        return pd.DataFrame()
+    logger.info(
+        "coast: %d cells, distance %.1f-%.1f km (median %.1f)",
+        len(out), out["distance_to_coast_km"].min(),
+        out["distance_to_coast_km"].max(),
+        out["distance_to_coast_km"].median(),
     )
     return out
 
@@ -612,6 +766,8 @@ def _mock_support_frames(
     measured_terrain: pd.DataFrame | None = None,
     measured_soils: pd.DataFrame | None = None,
     measured_landcover: pd.DataFrame | None = None,
+    *,
+    use_routed_flow: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Build per-hazard support frames using the existing mock generators.
 
@@ -716,19 +872,53 @@ def _mock_support_frames(
         sup["ssurgo_awc_mm"].fillna(proxy_awc)
         if "ssurgo_awc_mm" in sup.columns else proxy_awc
     )
-    # Flow-accumulation proxy: no DEM-derived accumulation grid is wired
-    # yet, so gentle low-lying cells are treated as collecting more
-    # upslope area. Replace once foundation.spatial emits real MFD
-    # accumulation from the state DEM.
+    # Flow accumulation. The proxy below is a monotone function of elevation
+    # and slope - gentle low-lying cells are assumed to collect more upslope
+    # area - so it contains no drainage information: no basin, no channel, no
+    # convergence. ``sources.dem`` now routes D8 flow over a
+    # depression-filled DEM and reports the real thing.
+    #
+    # The routed value is NOT substituted by default, and the reason is
+    # calibration rather than confidence. The two quantities live on different
+    # scales - the proxy is clipped to [1, 500] "arbitrary units" while a
+    # routed count reaches six figures in a channel - and the flood index
+    # compares the TWI derived from it against ``cfg.terrain.twi_reference``,
+    # a threshold tuned against the proxy. Swapping the input silently shifts
+    # every TWI by a large constant and quietly retunes a calibrated index.
+    # So the routed column rides along under its own name for analysis and
+    # validation, and the switch is explicit.
     elev = sup["elevation_m"]
     elev_ref = float(elev.mean())
     flood_sup["reference_elevation_m"] = elev_ref
     relief_rank = (elev_ref - elev).clip(lower=0.0) / max(
         float(elev.std() or 1.0), 1.0,
     )
-    flood_sup["flow_accumulation"] = (
+    flood_sup["flow_accumulation_proxy"] = (
         10.0 + 40.0 * relief_rank / (1.0 + sup["slope_deg"].clip(lower=0.0))
     ).clip(1.0, 500.0)
+    routed = sup.get("flow_accumulation_dem")
+    if use_routed_flow and routed is not None and routed.notna().any():
+        flood_sup["flow_accumulation"] = routed.fillna(
+            flood_sup["flow_accumulation_proxy"],
+        )
+        logger.info(
+            "  flood: using ROUTED flow accumulation on %d cells "
+            "(median %.0f cells against a proxy median of %.0f) - the TWI "
+            "reference in the flood config was tuned on the proxy and needs "
+            "revalidating",
+            int(routed.notna().sum()), float(routed.median()),
+            float(flood_sup["flow_accumulation_proxy"].median()),
+        )
+    else:
+        flood_sup["flow_accumulation"] = flood_sup["flow_accumulation_proxy"]
+        if routed is not None and routed.notna().any():
+            logger.info(
+                "  flood: proxy flow accumulation retained (median %.0f); the "
+                "routed DEM value is available as flow_accumulation_dem "
+                "(median %.0f) - pass use_routed_flow=True to switch",
+                float(flood_sup["flow_accumulation_proxy"].median()),
+                float(routed.median()),
+            )
 
     # Frost heave support — soil texture drives ice lensing, terrain drives
     # the water supply to the freezing front.

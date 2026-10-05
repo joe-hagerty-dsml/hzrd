@@ -8,7 +8,7 @@ The layer exists to replace mock terrain in ``orchestration.state_runner``,
 where slope is the most consequential invention - it drives flood routing and
 the topographic wetness index, soil saturation, frost-heave drainage and the
 shrink-swell term in drought. Measured on Rhode Island, real per-cell slope at
-res 8 averages 2.65 degrees against a mock linspace of 0.5 to 20.
+res 8 averages 1.92 degrees against a mock linspace of 0.5 to 20.
 """
 
 from __future__ import annotations
@@ -97,6 +97,28 @@ class TestSlope:
         assert np.isnan(s[1]).all()
         assert np.nanmax(s) < 1.0, "a shoreline should not read as a cliff"
 
+    def test_the_shore_fixture_must_not_sit_at_its_own_mean(self) -> None:
+        """The fixture above cannot detect the defect it describes.
+
+        Its land is a uniform 10 m, so the mean-elevation fill the reader used
+        to apply was also 10 m and no step existed to difference. A constant
+        fill is a cliff only where the constant differs from the local ground
+        - which is everywhere on a real coast and nowhere on flat test data.
+        Here the land ramps, so a constant fill really would stand a wall in
+        the sea.
+        """
+        ramp = np.tile(np.linspace(0.0, 60.0, 40), (40, 1))
+        ramp[:, 25:] = -32.0
+        w = _window(ramp.tolist(), box=(-71.5, 41.5, -71.4935, 41.5065))
+        land = w.values > el.SEA_LEVEL_FLOOR_M
+        s = el.slope_degrees(w, land=land)
+        shore = s[:, 24]
+        interior = s[:, 5:20]
+        assert np.nanmax(shore) < 2.0 * np.nanmax(interior), (
+            "the shoreline column reads much steeper than the uniform ramp "
+            "behind it, so water is still being differenced as land"
+        )
+
 
 @pytest.mark.unit
 class TestCellTerrain:
@@ -113,7 +135,7 @@ class TestCellTerrain:
         sentinel. The first version masked only elevations below -1 m, so on the
         Rhode Island bbox it admitted 32.5 % of pixels - the Atlantic - as land
         at zero slope, and reported a mean slope of 1.39 degrees where the land
-        figure is 2.65. The earlier tests all passed, because none of them fed
+        figure is 1.92. The earlier tests all passed, because none of them fed
         in a zero-valued sea.
         """
         values = np.array([
@@ -177,6 +199,87 @@ class TestCellTerrain:
 
 
 @pytest.mark.unit
+class TestTheLandMaskIsBoundedBothWays:
+    """3DEP returns three distinct kinds of not-ground, found in this order.
+
+    The floor and the exact-zero rule came first (the Atlantic reading as flat
+    land). The ceiling and the despeckle came later, from Nantucket, and both
+    were invisible until a county TPI came out at 2.9e16.
+    """
+
+    def test_uninitialised_float32_garbage_is_not_land(self) -> None:
+        """``values > -1.0`` admits 5.24e36, which is what the raster holds."""
+        w = _window([[10.0, 5.24e36], [20.0, -1.43e19]])
+        mask = el.land_mask(w)
+        assert mask.tolist() == [[True, False], [True, False]]
+
+    def test_nan_and_infinity_are_not_land(self) -> None:
+        """Neither compares true against either bound, which is the point of
+        writing the test as a range rather than as a floor plus a sentinel."""
+        w = _window([[10.0, np.nan], [np.inf, -np.inf]])
+        assert el.land_mask(w).tolist() == [[True, False], [False, False]]
+
+    def test_everest_would_still_be_land(self) -> None:
+        """The ceiling has to be unreachable by real ground, not merely high.
+
+        Tested with the despeckle off, because a 2x2 patch holding 8 849 m
+        beside 0.5 m genuinely IS a spike - the two guards answer different
+        questions and mixing them in one fixture tests neither.
+        """
+        w = _window([[8849.0, 4421.0], [100.0, 0.5]])
+        assert el.land_mask(w, despeckle=False).all()
+
+    def test_a_smooth_high_altitude_surface_survives_both_guards(self) -> None:
+        """Park County MT: 3 389 m, and the despeckle removes 1 pixel in 1.66
+        million without lowering the maximum at all."""
+        high = np.full((30, 30), 4000.0) + np.tile(np.arange(30) * 2.0, (30, 1))
+        mask = el.land_mask(el.RasterWindow(high, -110.6, 45.4, -110.5, 45.5))
+        assert mask.all()
+
+    def test_an_isolated_spike_is_removed_but_a_real_mountain_is_not(self) -> None:
+        """The distinction the median makes.
+
+        On a uniformly steep surface the 5x5 median sits near the centre pixel,
+        so the deviation is small however steep the ground. Only an isolated
+        spire deviates - and on 3DEP's Nantucket raster every bad region is
+        exactly one pixel across.
+        """
+        ramp = np.tile(np.linspace(0.0, 2000.0, 40), (40, 1))
+        land_before = el.land_mask(el.RasterWindow(ramp.copy(), -71.5, 41.5, -71.4, 41.6))
+        spiked = ramp.copy()
+        spiked[20, 20] = 3000.0
+        after = el.land_mask(el.RasterWindow(spiked, -71.5, 41.5, -71.4, 41.6))
+        assert not after[20, 20], "the spike survived"
+        # ...and nothing else moved: a 2000 m ramp is real terrain.
+        removed = land_before & ~after
+        assert removed.sum() == 1
+
+    def test_the_despeckle_does_not_eat_the_coastline(self) -> None:
+        """Water is filled to the nearest land value before the median.
+
+        Compared against a -32 m sentinel instead, every shoreline pixel would
+        deviate by tens of metres and the guard would remove the coast.
+        """
+        values = np.full((30, 30), 60.0)
+        values[:, 20:] = -32.0
+        mask = el.land_mask(el.RasterWindow(values, -71.5, 41.5, -71.4, 41.6))
+        assert mask[:, :20].all(), "shoreline pixels were despeckled away"
+        assert not mask[:, 20:].any()
+
+    def test_despeckling_can_be_turned_off(self) -> None:
+        """So the effect of the guard is measurable rather than assumed."""
+        spiked = np.full((20, 20), 10.0)
+        spiked[10, 10] = 900.0
+        w = el.RasterWindow(spiked, -71.5, 41.5, -71.4, 41.6)
+        assert el.land_mask(w, despeckle=False)[10, 10]
+        assert not el.land_mask(w, despeckle=True)[10, 10]
+
+    def test_an_all_water_window_does_not_fail_the_despeckle(self) -> None:
+        w = _window([[0.0, 0.0], [-32.0, -32.0]])
+        assert not el.land_mask(w).any()
+
+
+@pytest.mark.unit
 class TestFetch:
     def test_the_cache_is_read_without_touching_the_network(self, tmp_path) -> None:
         cache = tmp_path / "dem.tif"
@@ -204,8 +307,33 @@ class TestFetch:
             def read(self): return b'{"error":{"code":400}}'
 
         monkeypatch.setattr(el.urllib.request, "urlopen", lambda *a, **k: _Resp())
-        with pytest.raises(RuntimeError, match="did not return a TIFF"):
-            el.fetch_elevation_raster(-71.5, 41.5, -71.4, 41.6, size=(4, 4))
+        with pytest.raises(RuntimeError, match="3DEP failed") as caught:
+            el.fetch_elevation_raster(
+                -71.5, 41.5, -71.4, 41.6, size=(4, 4), attempts=1,
+            )
+        assert "did not return a TIFF" in str(caught.value.__cause__)
+
+    def test_a_transient_failure_is_retried_and_then_succeeds(self, monkeypatch) -> None:
+        """A tiled read multiplies the exposure: one 500 on tile 24 of 25 must
+        not lose the whole run."""
+        payload = _tiff_bytes(np.full((4, 4), 7.0))
+        calls = {"n": 0}
+
+        class _Resp:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return None
+            def read(self):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise OSError("transient")
+                return payload
+
+        monkeypatch.setattr(el.urllib.request, "urlopen", lambda *a, **k: _Resp())
+        w = el.fetch_elevation_raster(
+            -71.5, 41.5, -71.4, 41.6, size=(4, 4), backoff_s=0.0,
+        )
+        assert calls["n"] == 3
+        assert w.values.mean() == pytest.approx(7.0)
 
 
 @pytest.mark.unit
@@ -233,9 +361,11 @@ class TestAgainstTheRealRhodeIslandDEM:
         """
         df = el.cell_terrain(window, resolution=8)
         assert len(df) > 3000
-        # Over LAND only: 2.65 deg mean, 2.10 median, 6.27 p95 at the time of
+        # Over LAND only: 1.92 deg mean, 1.81 median, 4.17 p95 at the time of
         # writing. Including the zero-valued Atlantic gave 1.39, which
-        # flattered it.
+        # flattered it; filling the Atlantic with the mean land elevation gave
+        # 2.65, which flattered it the other way by differencing a fictitious
+        # 30 m wall into every coastal pixel.
         assert df["slope_deg"].mean() < 4.0
         assert df["slope_deg"].quantile(0.95) < 12.0
 
