@@ -39,6 +39,11 @@ class GenerationConfig(BaseModel):
     whitecap_coefficient: float = Field(default=3.84e-6, gt=0)
     whitecap_exponent: float = Field(default=3.41, gt=0)
     whitecap_threshold_mps: float = Field(default=3.0, ge=0)
+    #: Sustained wind defining a "reference generation day". The whitecap
+    #: fraction at this speed normalises the source term to [0, 1], so the
+    #: deposition maxima mean the flux on such a day rather than the flux at
+    #: an unreachable 100 % whitecap coverage.
+    whitecap_reference_mps: float = Field(default=10.0, gt=0)
     # Above 1 this narrows the onshore acceptance lobe, reflecting that
     # aerosol transport concentrates downwind rather than spreading over a
     # half-plane.
@@ -54,9 +59,23 @@ class TransportConfig(BaseModel):
     ``base_length_km`` is the decay length in calm conditions; it stretches
     with wind speed, so the inland reach of a salt event is a property of
     the storm rather than a fixed geometric constant.
+
+    It is **calibrated against NADP**, not chosen. Measured on 180 New England
+    cells spanning 0 to 250 km inland, observed wet chloride deposition decays
+    with a length of 84.4 km (log-fit r = 0.84) and falls 8.4x from the coast
+    to 150 km inland. The shipped 2.0 km reproduced neither: an effective decay
+    of 4.4 km and a coast-to-inland contrast of 10^11. At 45.0 km the model
+    gives 84.6 km and 8.4x - both, and the contrast was not fitted, which is
+    what makes it evidence rather than a tautology.
+
+    Worth recording why the rank statistic did not catch this. Spearman against
+    the observed field is 0.747 at the old 2.0 km and 0.732 at the calibrated
+    45.0 km, so ranking very slightly PREFERS the setting whose gradient is
+    wrong by ten orders of magnitude. A scale-free statistic cannot see a scale
+    error; only the absolute comparison can.
     """
 
-    base_length_km: float = Field(default=2.0, gt=0)
+    base_length_km: float = Field(default=45.0, gt=0)
     wind_reference_mps: float = Field(default=10.0, gt=0)
     shelter_weight: float = Field(default=0.5, ge=0, le=1.0)
     coastal_lambda_per_km: float = Field(default=0.05, gt=0)
@@ -75,8 +94,19 @@ class DepositionConfig(BaseModel):
     this threshold, not zero and not a downpour.
     """
 
-    max_dry_flux_mg_m2_day: float = Field(default=40.0, gt=0)
-    max_wet_flux_mg_m2_day: float = Field(default=60.0, gt=0)
+    #: Flux on a reference generation day, not an absolute ceiling - the
+    #: source term is normalised by the whitecap fraction at
+    #: ``whitecap_reference_mps``, so these are reachable quantities.
+    #:
+    #: Scaled 1.5x from the shipped 40/60 to match NADP wet chloride on 180 New
+    #: England cells, after the transport decay was calibrated. Only the WET
+    #: maximum has an observation behind it: NADP's NTN collects precipitation
+    #: and measures no dry fallout at all. The dry maximum is scaled by the
+    #: same factor to preserve the model's wet/dry partition, which means it
+    #: inherits the calibration WITHOUT independent evidence - CASTNET dry
+    #: deposition is what would test it.
+    max_dry_flux_mg_m2_day: float = Field(default=60.0, gt=0)
+    max_wet_flux_mg_m2_day: float = Field(default=90.0, gt=0)
     dry_wind_reference_mps: float = Field(default=10.0, gt=0)
     scavenging_reference_mm: float = Field(default=3.0, gt=0)
     washoff_threshold_mm: float = Field(default=1.0, ge=0)

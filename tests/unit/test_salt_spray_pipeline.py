@@ -141,6 +141,10 @@ class TestGeneration:
         base = {
             "fetch_km": np.full(1, 50.0),
             "fetch_reference_km": 50.0,
+            # 1.0 keeps the whitecap term un-rescaled, so this test still reads
+            # as "each factor is necessary" rather than smuggling in the
+            # reference normalisation it is not about.
+            "whitecap_reference": 1.0,
         }
         full = kernels.source_strength(
             np.full(1, 0.2), np.full(1, 1.0), np.full(1, 1.0), **base,
@@ -159,6 +163,7 @@ class TestGeneration:
         near, far = kernels.source_strength(
             np.full(2, 0.2), np.full(2, 1.0), np.full(2, 1.0),
             fetch_km=np.array([5.0, 50.0]), fetch_reference_km=50.0,
+            whitecap_reference=1.0,
         )
         assert far > near
 
@@ -249,11 +254,19 @@ class TestTransport:
         assert exposed > sheltered
 
     def test_pipeline_decays_inland(self) -> None:
+        # 8 m/s, not 14. Surface load is clipped at
+        # ``max_surface_load_mg_m2`` (2000, IEC 60815's heavy-pollution ESDD),
+        # and once the deposition fluxes were calibrated against NADP a
+        # sustained 14 m/s onshore wind REACHES that cap - correctly, a gale
+        # does contaminate insulators to heavy pollution. But both cells then
+        # sit at 2000 and the comparison measures the clip instead of the
+        # decay. At 8 m/s the load plateaus near 1100 and stays
+        # discriminating. See ``test_sustained_storm_forcing_reaches_the_cap``.
         near = SaltSprayHazardPipeline().run(
-            _met(n_days=180, wind=14.0), _support(distance_to_coast_km=0.5),
+            _met(n_days=180, wind=8.0), _support(distance_to_coast_km=0.5),
         )
         far = SaltSprayHazardPipeline().run(
-            _met(n_days=180, wind=14.0), _support(distance_to_coast_km=30.0),
+            _met(n_days=180, wind=8.0), _support(distance_to_coast_km=30.0),
         )
         assert (
             near["airborne_salt_concentration"].mean()
@@ -309,14 +322,47 @@ class TestRainIsNonMonotonic:
         assert net[peak] > net[-1], "drizzle must beat a downpour"
 
     def test_pipeline_load_peaks_at_drizzle(self) -> None:
+        # 8 m/s for the reason given in ``test_pipeline_decays_inland``: at 14
+        # every precipitation level pins to the 2000 cap, so the drizzle peak
+        # this test exists to find is clipped flat and invisible.
         loads = {}
         for precip in (0.0, 0.5, 3.0, 20.0):
             gold = SaltSprayHazardPipeline().run(
-                _met(n_days=180, wind=14.0, precip=precip), _support(),
+                _met(n_days=180, wind=8.0, precip=precip), _support(),
             )
             loads[precip] = gold["surface_salt_load_mg_m2"].max()
         assert loads[0.5] > loads[0.0]
         assert loads[0.5] > loads[20.0]
+
+
+@pytest.mark.unit
+class TestTheCapIsReachable:
+    """The surface-load ceiling must be attainable under storm forcing.
+
+    Before the deposition fluxes were calibrated against NADP wet chloride the
+    source term was normalised by nothing, so it carried the raw Monahan
+    whitecap FRACTION - about 0.01 at 10 m/s - and every flux came out two to
+    three orders of magnitude low. One symptom was that
+    ``max_surface_load_mg_m2`` was unreachable: no weather could drive a
+    surface to IEC 60815's heavy-pollution ESDD. That is wrong, and this test
+    pins the corrected behaviour, because an unreachable cap is indistinguishable
+    from a correct one in every test that stays below it.
+    """
+
+    def test_sustained_storm_forcing_reaches_the_cap(self) -> None:
+        gold = SaltSprayHazardPipeline().run(
+            _met(n_days=180, wind=14.0), _support(distance_to_coast_km=0.5),
+        )
+        cap = SaltSprayHazardModelConfig().deposition.max_surface_load_mg_m2
+        assert gold["surface_salt_load_mg_m2"].max() == pytest.approx(cap)
+
+    def test_ordinary_forcing_stays_below_the_cap(self) -> None:
+        """...and it must not be reached by every breeze, or it is a constant."""
+        gold = SaltSprayHazardPipeline().run(
+            _met(n_days=180, wind=8.0), _support(distance_to_coast_km=0.5),
+        )
+        cap = SaltSprayHazardModelConfig().deposition.max_surface_load_mg_m2
+        assert gold["surface_salt_load_mg_m2"].max() < 0.9 * cap
 
 
 @pytest.mark.unit

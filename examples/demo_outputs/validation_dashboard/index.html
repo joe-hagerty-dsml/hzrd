@@ -38,21 +38,21 @@ Monitor, NOAA Storm Events) using real gridMET forcing.
 <h2>Validation status, all 16 models</h2>
 <table><tr><th>model</th><th>status</th><th>basis</th></tr>
 <tr><td>Drought</td><td><span class="badge" style="color:#1d6b28;background:#d7ecd9">VALIDATED</span></td><td class="note">US Drought Monitor D2+ onset, 169 events</td></tr>
+<tr><td>Thermal</td><td><span class="badge" style="color:#1d6b28;background:#d7ecd9">VALIDATED</span></td><td class="note">Storm Events heat AND cold scored separately: AUC 0.885 / 0.846</td></tr>
+<tr><td>Salt Spray</td><td><span class="badge" style="color:#1d6b28;background:#d7ecd9">VALIDATED</span></td><td class="note">NADP wet chloride, ABSOLUTE flux: median ratio 0.83, decay 84.6 vs 84.4 km</td></tr>
 <tr><td>Ice</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">NOAA Storm Events ice storms, 63 events</td></tr>
+<tr><td>Wind</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">Storm Events High/Strong Wind, 637 events: 0.822 vs a 0.931 baseline</td></tr>
+<tr><td>Wet Snow</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">Storm Events heavy snow, 453 events: 0.707 AUC but the best AP</td></tr>
+<tr><td>Soil Saturation</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">Storm Events floods as a loose proxy, 951 events: 0.719</td></tr>
+<tr><td>Flood Support</td><td><span class="badge" style="color:#8a5a00;background:#fdf0d5">BEATEN BY A TRIVIAL BASELINE</span></td><td class="note">USGS high-flow exceedance: 0.834 per gauge, but 0.748 pooled vs 0.793</td></tr>
 <tr><td>Corrosion</td><td><span class="badge" style="color:#29477d;background:#e3e9f5">CONFORMANCE ONLY</span></td><td class="note">ISO 9223 conformance; no public mass-loss data at scale</td></tr>
-<tr><td>Wind</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">ASOS gusts / Storm Events available, not attempted</td></tr>
-<tr><td>Wet Snow</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">SNODAS SWE available, not attempted</td></tr>
-<tr><td>Thermal</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">no outcome dataset identified</td></tr>
-<tr><td>Soil Saturation</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">SCAN/SMAP available, not attempted</td></tr>
-<tr><td>Flood Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">USGS streamgauges / NFIP available</td></tr>
-<tr><td>Frost Heave Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">frost-depth data sparse</td></tr>
-<tr><td>Wet-Dry Cycling</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">no outcome dataset identified</td></tr>
-<tr><td>Salt Spray</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">coupon data not machine-readable</td></tr>
-<tr><td>Wind-Induced Fatigue</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">needs cause-coded outages (TADS)</td></tr>
-<tr><td>Thermal Sag</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
-<tr><td>Galloping Support</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
-<tr><td>Snow Shedding</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
-<tr><td>Line Slap</td><td><span class="badge" style="color:#666;background:#eeeeee">UNVALIDATED</span></td><td class="note">BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Frost Heave Support</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">Frost/Freeze is ANTI-PHASE with heave (peaks April vs February)</td></tr>
+<tr><td>Wet-Dry Cycling</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">chronic soil cycling; no event is reported anywhere</td></tr>
+<tr><td>Wind-Induced Fatigue</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">damage accrues over years; found by inspection, not weather reports</td></tr>
+<tr><td>Thermal Sag</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">no dataset records the clearance; also BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Galloping Support</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">Storm Events has no code for it; also BLOCKED: asset attributes are mock</td></tr>
+<tr><td>Snow Shedding</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">unreported unless it causes an outage; also BLOCKED: assets are mock</td></tr>
+<tr><td>Line Slap</td><td><span class="badge" style="color:#4a3a72;background:#ede7f6">NO OBSERVED PROXY EXISTS</span></td><td class="note">clash appears only in outage logs; also BLOCKED: assets are mock</td></tr>
 </table>
 <p class="note">"BLOCKED" means validation is not merely unattempted: those four
 models depend on asset attributes — span, sag, design clearance, conductor

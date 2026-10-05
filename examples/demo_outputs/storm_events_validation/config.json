@@ -1,0 +1,49 @@
+{
+  "states": [
+    "RI",
+    "MA",
+    "KS",
+    "NE",
+    "CA",
+    "GA",
+    "AL",
+    "MT",
+    "CO",
+    "OK"
+  ],
+  "counties": 95,
+  "start": "2010-01-01",
+  "end": "2020-12-31",
+  "score_from": "2012-01-01",
+  "targets": {
+    "wind": [
+      "High Wind",
+      "Strong Wind"
+    ],
+    "snow": [
+      "Heavy Snow",
+      "Winter Storm",
+      "Blizzard",
+      "Lake-Effect Snow"
+    ],
+    "thermal": [
+      "Extreme Cold/Wind Chill",
+      "Cold/Wind Chill"
+    ],
+    "frost_heave": [
+      "Frost/Freeze"
+    ],
+    "flood": [
+      "Flood",
+      "Flash Flood"
+    ],
+    "soil": [
+      "Flood",
+      "Flash Flood"
+    ]
+  },
+  "proxy_notes": {
+    "frost_heave": "Frost/Freeze warnings mark freezing conditions, not measured soil heave",
+    "soil": "Flooding is a LOOSE proxy for soil saturation: saturated soil contributes to a flood but does not cause one alone, and floods occur on unsaturated ground. Read a modest score here as weaker evidence than the same number for flood itself."
+  }
+}
