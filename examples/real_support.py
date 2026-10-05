@@ -12,7 +12,7 @@ by a real-data reader, and the readers disagree with the sweeps sharply:
 ===================  =====================  ============================
 quantity             swept value            measured (Rhode Island)
 ===================  =====================  ============================
-slope_deg            linspace 0.4 .. 22     mean 2.65, p95 6.3
+slope_deg            linspace 0.4 .. 22     mean 3.07, p95 7.0 (8.9 m DEM)
 z0_m                 0.5 flat, or a sweep   mean 0.563, water 27.9 % of
                                             cells at 0.001
 clay_fraction        linspace 0.05 .. 0.60  mean 0.05 - RI soils are sandy
@@ -44,6 +44,7 @@ Set ``HZRD_DEMO_REAL_SUPPORT=0`` to force that path.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,9 +61,23 @@ logger = logging.getLogger(__name__)
 DEFAULT_CACHE = Path(__file__).parent / "demo_outputs" / "cache" / "sources"
 
 #: Support columns with no reader behind them yet, kept swept deliberately.
+#:
+#: ``flow_accumulation`` is the exception that needs stating: a reader DOES now
+#: exist for it - ``sources.dem`` routes D8 flow over a depression-filled DEM -
+#: and it is deliberately not substituted here. The synthesised proxy is
+#: clipped to [1, 500] "arbitrary units" while the routed count reaches 133 606
+#: cells on Rhode Island, and the flood index compares the TWI derived from it
+#: against a threshold tuned on the proxy. Swapping the input retunes a
+#: calibrated index by a side effect, so the routed value rides along under its
+#: own name until the flood index is revalidated against it.
+#:
+#: The size of what is being deferred: over 37 762 measured cells the proxy's
+#: rank correlation with the routed value is **-0.007**, and they share 0.0 %
+#: of their variance in log space. The proxy is a function of elevation and
+#: slope, so it contains no drainage information at all.
 SWEPT_BY_DESIGN: tuple[str, ...] = (
-    "flow_accumulation", "reference_elevation_m", "distance_to_coast_km",
-    "coast_bearing_deg", "marine_exposure", "marine_exposure_index",
+    "flow_accumulation", "reference_elevation_m",
+    "marine_exposure", "marine_exposure_index",
     "wind_exposure", "fetch_km", "gust_factor", "ra_mj_m2_day",
     "span_m", "attachment_height_m", "design_clearance_m",
     "conductor_diameter_m", "current_a", "damping_index",
@@ -80,13 +95,15 @@ class RealLayers:
     soils: pd.DataFrame = field(default_factory=pd.DataFrame)
     landcover: pd.DataFrame = field(default_factory=pd.DataFrame)
     conductor: pd.DataFrame = field(default_factory=pd.DataFrame)
+    coast: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def any_measured(self) -> bool:
         """True if at least one reader returned rows."""
         return any(
             not f.empty
-            for f in (self.terrain, self.soils, self.landcover, self.conductor)
+            for f in (self.terrain, self.soils, self.landcover,
+                      self.conductor, self.coast)
         )
 
     def summary(self) -> str:
@@ -96,6 +113,7 @@ class RealLayers:
             for name, f in (
                 ("terrain", self.terrain), ("soils", self.soils),
                 ("landcover", self.landcover), ("conductor", self.conductor),
+                ("coast", self.coast),
             )
         )
 
@@ -117,16 +135,64 @@ def grid_resolution(grid: pd.DataFrame) -> int:
     return int(h3.get_resolution(str(grid["h3_index_res9"].iloc[0])))
 
 
+#: In-process memo for :func:`load`, keyed on what actually changes the answer.
+#:
+#: Every dashboard builds a support frame per hazard, and ``load`` reads the
+#: full measured stack each time. That was cheap when the terrain layer was one
+#: 0.9 Mpx raster; it is not now that it reads **90 Mpx over 30 tiles** at 10 m
+#: and aggregates every pixel into H3. Sixteen hazards times a four-minute
+#: terrain read is an hour of identical work, and the layers do not vary by
+#: hazard at all - they are a property of the state and the resolution.
+#:
+#: The frames are handed out by reference, so a caller that mutates one would
+#: corrupt every later hazard. ``_apply_*_attributes`` in ``state_runner`` all
+#: copy before writing, which is what makes this safe.
+_LAYER_MEMO: dict[tuple[str, int, str, float], RealLayers] = {}
+
+
+#: Pixels per H3 cell the demo terrain read aims for.
+#:
+#: ``state_runner`` defaults to 10 m because a production run wants the finest
+#: terrain the service will give. A dashboard does not: it aggregates to the
+#: demo grid's own resolution, and 10 m over Rhode Island is 90 megapixels in
+#: 30 tiles whose H3 assignment alone takes **7.5 minutes** - for a res-8 grid
+#: where it buys roughly two thousand pixels per cell to compute a mean from.
+#:
+#: 200 pixels a cell is ample for the means and fractions a map shows, and it
+#: sizes the request from the grid instead of hardcoding a number that is wrong
+#: at some other resolution: ~60 m for res 8, ~23 m for res 9.
+#:
+#: What this costs, and it is disclosed rather than hidden: the scale-dependent
+#: statistics - ``slope_max_deg``, ``roughness_m``, ``vrm`` - are measured at a
+#: coarser pixel here than in a real state run, and will read lower. Every
+#: frame carries ``pixel_size_m`` so the two are never silently compared.
+DEMO_PIXELS_PER_CELL = 200
+
+#: Floor on the demo pixel size. Below this the request stops being cheap again.
+DEMO_MIN_PX_M = 10.0
+
+
+def demo_terrain_px_m(resolution: int) -> float:
+    """Pixel size that gives :data:`DEMO_PIXELS_PER_CELL` per H3 cell."""
+    import h3
+
+    area_m2 = h3.average_hexagon_area(resolution, unit="m^2")
+    return max(DEMO_MIN_PX_M, math.sqrt(area_m2 / DEMO_PIXELS_PER_CELL))
+
+
 def load(
     grid: pd.DataFrame,
     *,
     state_code: str = "RI",
     cache_root: Path | None = None,
+    terrain_px_m: float | None = None,
 ) -> RealLayers:
     """Fetch every measured layer for ``grid``, or return empties.
 
     Reuses ``state_runner``'s own layer functions rather than reimplementing
     them, so a dashboard shows exactly what a real state run would.
+
+    Memoised per ``(state, resolution, cache root)``; see :data:`_LAYER_MEMO`.
     """
     if not enabled():
         logger.info("real support disabled by HZRD_DEMO_REAL_SUPPORT")
@@ -134,13 +200,25 @@ def load(
     resolution = grid_resolution(grid)
     state = sr.bbox_for_state(state_code)
     cache = SourceCache(root=cache_root or DEFAULT_CACHE)
+    px_m = terrain_px_m or demo_terrain_px_m(resolution)
+    key = (state_code, resolution, str(cache.root), round(px_m, 3))
+    if key in _LAYER_MEMO:
+        logger.info(
+            "real support: reusing the measured layers for %s at res %d",
+            state_code, resolution,
+        )
+        return _LAYER_MEMO[key]
     layers = RealLayers(
-        terrain=sr._terrain_layer(state, resolution, cache),
+        terrain=sr._terrain_layer(
+            state, resolution, cache, terrain_px_m=px_m,
+        ),
         soils=sr._soils_layer(state, grid, cache),
         landcover=sr._landcover_layer(state, resolution, cache),
         conductor=sr._conductor_layer(state, resolution, cache),
+        coast=sr._coast_layer(state, grid, cache),
     )
     logger.info("real support at res %d: %s", resolution, layers.summary())
+    _LAYER_MEMO[key] = layers
     return layers
 
 
@@ -185,6 +263,25 @@ def overlay(
     put("elevation_m", _measured(key, layers.terrain, "elevation_m"))
     put("slope_deg", _measured(key, layers.terrain, "slope_deg"))
     put("elevation_range_m", _measured(key, layers.terrain, "elevation_range_m"))
+    # Aspect was a correlated random field scaled to 0-360 degrees, and it
+    # drives wind exposure, solar exposure and galloping shelter. Measured
+    # against the DEM over 41 681 Rhode Island cells, the mock's mean absolute
+    # angular error was 85.1 degrees where pure chance is 90, and the
+    # correlation of its direction components with the real ones was -0.018
+    # and +0.011 - so it carried no directional information whatsoever.
+    put("aspect_deg", _measured(key, layers.terrain, "aspect_deg"))
+    # Everything below had no mock at all; these columns exist only where the
+    # consuming support frame already declares them, so `put` no-ops otherwise.
+    for column in (
+        "slope_max_deg", "slope_std_deg", "elevation_std_m",
+        "northness", "eastness", "aspect_consistency",
+        "profile_curvature", "plan_curvature", "total_curvature",
+        "vrm", "tri_m", "roughness_m",
+        "tpi_30m", "tpi_150m", "tpi_500m", "tpi_2000m",
+        "heat_load_index", "sky_view_factor", "shelter_sx_deg",
+        "twi", "spi", "hand_m", "flow_accumulation_max",
+    ):
+        put(column, _measured(key, layers.terrain, column))
 
     put("clay_fraction", _measured(key, layers.soils, "clay_pct", scale=0.01))
     put("silt_fraction", _measured(key, layers.soils, "silt_pct", scale=0.01))
@@ -209,6 +306,14 @@ def overlay(
         z0 = nlcd.map(sr.NLCD_Z0_M)
         out["z0_m"] = z0.fillna(pd.Series(out["z0_m"], index=out.index))
         applied.append("z0_m")
+
+    # Distance to the ocean is the main spatial driver of salt spray and of
+    # corrosion's marine term, and it was swept until the coastline reader
+    # existed. Bearing matters too: the whitecap term asks whether the wind is
+    # blowing ONSHORE, which a single default bearing cannot express.
+    put("distance_to_coast_km",
+        _measured(key, layers.coast, "distance_to_coast_km"))
+    put("coast_bearing_deg", _measured(key, layers.coast, "coast_bearing_deg"))
 
     put("canopy_fraction",
         _measured(key, layers.landcover, "canopy_cover_pct", scale=0.01))
