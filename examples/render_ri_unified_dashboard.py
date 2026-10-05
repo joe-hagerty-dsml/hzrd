@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -56,6 +57,8 @@ from hazard_platform.sensitivity import (
     viz as sviz,
 )
 from hazard_platform.viz import interactive as viz
+from hazard_platform.viz import offline
+from hazard_platform.viz.hydrography_layers import add_hydrography_traces
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_all_hazards import (
@@ -68,18 +71,38 @@ from generate_all_hazards import (
 )
 from render_key_drivers_dashboard import RUNNERS
 from render_ri_full_dashboard import space_time_cube
+from terrain_overlays import (
+    WATER_HAZARDS,
+    build_hydrography,
+    build_surveyed_hydrography,
+    build_terrain,
+    terrain_section,
+)
 
 GOLD_SRC = Path(__file__).parent / "demo_outputs" / "ri_year_cumulative_dashboard" / "gold"
 CACHE = Path(__file__).parent / "demo_outputs" / "cache"
 OUT = Path(__file__).parent / "demo_outputs" / "ri_unified_dashboard"
-BASEMAP = "carto-positron"
+#: Basemap style. ``white-bg`` requests no tiles; every other style in the
+#: mapbox family fetches raster tiles from CARTO at render time, which is a
+#: blank map wherever that host is blocked. The domain outline is drawn instead
+#: - see ``viz.offline``.
+BASEMAP = offline.OFFLINE_BASEMAP
 
+#: MathJax typesets the analytical formula cards, and it is the one external
+#: dependency left. It is **optional by construction**: without it a formula
+#: renders as its own LaTeX source, which is readable, so a blocked CDN
+#: degrades this page rather than blanking it. Plotly cannot be optional the
+#: same way, because plotly IS the renderer.
 MATHJAX = (
     "<script>window.MathJax = {tex: {inlineMath: [['$','$']],"
     "displayMath: [['$$','$$']]}, svg: {fontCache: 'global'}};</script>"
     "<script src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'"
     " async></script>"
 )
+
+#: Set ``HZRD_DASHBOARD_OFFLINE=0`` to go back to the CDN tags and the tiled
+#: basemap - smaller pages, and they only work with network access.
+OFFLINE = os.environ.get("HZRD_DASHBOARD_OFFLINE", "1") != "0"
 
 US_STATES_URL = (
     "https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/"
@@ -663,6 +686,18 @@ def _run_sensitivity(spec):
 # ---------------------------------------------------------------------------
 # Page styles
 # ---------------------------------------------------------------------------
+#: Appended to the page CSS in offline mode. MathJax is omitted there, so the
+#: ``$$...$$`` blocks the formula cards emit stay as LaTeX source - this makes
+#: them look like the code they are rather than like broken prose.
+_OFFLINE_FORMULA_CSS = """
+ .formula, .deriv td { font-family: ui-monospace, SFMono-Regular, Menlo,
+   Consolas, monospace; font-size: 13px; color: #334; background: #f4f6f9;
+   padding: 6px 9px; border-radius: 4px; overflow-x: auto; }
+ .formula::before { content: "LaTeX (MathJax not loaded offline): ";
+   color: #889; font-family: inherit; font-size: 11px; }
+"""
+
+
 def _styles() -> str:
     return """<style>
 :root { --blue: #2b5797; --orange: #aa4d00; --green: #117a3a;
@@ -1158,7 +1193,7 @@ def _section8_validation(
 ) -> str:
     """Section 8: what this model has been shown to predict.
 
-    Placed on every hazard page, including the thirteen with nothing to show,
+    Placed on every hazard page, including those with nothing to show,
     because the absence is the finding for those. A page that carried skill
     metrics only where they were flattering would be advertising.
     """
@@ -1259,7 +1294,12 @@ def _section8_validation(
     return panel + exact_cards + rows
 
 
-def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
+def render_hazard_page(
+    spec, gold, ri, sens_ctx, ins, out_path: Path,
+    terrain: pd.DataFrame | None = None,
+    hydrography: pd.DataFrame | None = None,
+    surveyed: dict | None = None,
+) -> None:
     col = spec.index_col
     # Spatial figures
     chor = viz.choropleth(
@@ -1268,6 +1308,13 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
         title=f"{spec.label} — mean over 365 days, clipped to RI", height=520,
     )
     add_state_outline(chor, ri)
+    # Surveyed water on the MAIN spatial map too, for the hazards it bears on.
+    # Section 9 is where the terrain is explained; this is where a reader
+    # first looks, and "is the index high where the water is" is the question
+    # they bring to it. Rivers and NWI wetlands start hidden here as well, so
+    # the choropleth is not buried under 110 000 vertices on load.
+    if surveyed and spec.key in WATER_HAZARDS:
+        add_hydrography_traces(chor, surveyed)
     cube = space_time_cube(
         gold, value_col=col, color_scale=spec.color_scale,
         title=f"{spec.label} space-time cube (lon, lat, day → H)",
@@ -1394,13 +1441,30 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
 
     # Section 8 does not depend on the sensitivity context, so it is built for
     # every hazard including the ones with no sensitivity run - and especially
-    # for the thirteen with no measured skill, where the absence IS the finding.
+    # for those with no measured skill, where the absence IS the finding.
     sec8 = _section8_validation(spec, gold, _validation_artifacts())
+    # Section 9 — hazard draped over the measured DEM, with the hydrographic
+    # classes as toggleable traces. Skipped rather than faked when the terrain
+    # has not been built, because an empty 3D panel reads as "flat terrain".
+    sec9 = (
+        terrain_section(
+            spec, gold, terrain, hydrography, row_html=_row, basemap=BASEMAP,
+            outline=ri, surveyed=surveyed,
+        )
+        if terrain is not None and not terrain.empty
+        else (
+            '<div class="synth"><p>No 3D terrain panel: the measured terrain '
+            "has not been built. Run <code>python -c \"import sys; "
+            "sys.path.insert(0,'examples'); import terrain_overlays as t; "
+            't.build_terrain(); t.build_hydrography()"</code> first.</p></div>'
+        )
+    )
 
     out_path.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>RI year · {spec.label} · unified</title>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-{MATHJAX}{_styles()}
+{offline.plotly_script_tag(offline=OFFLINE)}
+{MATHJAX if not OFFLINE else ""}{_styles()}{
+    f"<style>{_OFFLINE_FORMULA_CSS}</style>" if OFFLINE else ""}
 </head><body>
 <header class="page">
   <p><a href="index.html">← Unified dashboard</a></p>
@@ -1426,6 +1490,7 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
   <a href="#uq">6. Uncertainty</a>
   <a href="#advanced">7. Spatio-temporal advanced</a>
   <a href="#validation">8. Validation</a>
+  <a href="#terrain3d">9. 3D terrain &amp; hydrography</a>
 </nav>
 
 <section id="overview"><h2>1. Overview</h2>{sec1}</section>
@@ -1436,6 +1501,10 @@ def render_hazard_page(spec, gold, ri, sens_ctx, ins, out_path: Path) -> None:
 <section id="uq"><h2>6. Uncertainty quantification</h2>{sec6}</section>
 <section id="advanced"><h2>7. Spatio-temporal advanced modelling — for data scientists &amp; hazard specialists</h2>{sec7}</section>
 <section id="validation"><h2>8. Validation — measured skill against observed outcomes</h2>{sec8}</section>
+<section id="terrain3d">
+  <h2>9. 3D terrain &amp; hydrography — the hazard on the ground it sits on</h2>
+  {sec9}
+</section>
 
 </body></html>
 """)
@@ -1505,8 +1574,9 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
     p = out_dir / "index.html"
     p.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>hzrd · RI · unified year dashboard</title>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-{MATHJAX}{_styles()}
+{offline.plotly_script_tag(offline=OFFLINE)}
+{MATHJAX if not OFFLINE else ""}{_styles()}{
+    f"<style>{_OFFLINE_FORMULA_CSS}</style>" if OFFLINE else ""}
 </head><body>
 <header class="page">
   <h1>Rhode Island · unified hazard dashboard</h1>
@@ -1575,12 +1645,33 @@ def main() -> int:
         if spec.key not in RUNNERS or spec.key not in golds: continue
         print(f"  {spec.label}...")
         sens_per_hazard[spec.key] = _run_sensitivity(spec)
+    # Built once for every page: the DEM read is the expensive part and the
+    # terrain does not change between hazards.
+    print("\nMeasuring terrain and hydrography (cached after the first run)...")
+    try:
+        terrain = build_terrain()
+        hydrography = build_hydrography()
+        surveyed = build_surveyed_hydrography()
+        print(
+            f"  terrain {len(terrain)} cells, hydrography {len(hydrography)} "
+            f"cells, surveyed {sum(len(v.get('features', [])) for v in surveyed.values())} "
+            f"features in {len(surveyed)} themes",
+        )
+    except Exception as exc:
+        # Never fatal, for the same reason the terrain layer in state_runner is
+        # not: a run with no cache and no network must still produce the other
+        # eight sections.
+        print(f"  terrain unavailable ({type(exc).__name__}: {exc}); "
+              "section 9 will say so")
+        terrain = hydrography = pd.DataFrame()
+        surveyed = {}
     print("\nRendering per-hazard unified pages...")
     for spec in HAZARDS:
         if spec.key not in golds: continue
         render_hazard_page(
             spec, golds[spec.key], ri, sens_per_hazard.get(spec.key),
             all_ins[spec.key], OUT / f"{spec.key}.html",
+            terrain=terrain, hydrography=hydrography, surveyed=surveyed,
         )
         print(f"  rendered {spec.label}")
     print("\nRendering unified index...")

@@ -25,7 +25,6 @@ import pytest
 
 from hazard_platform.viz import interactive
 
-
 # ---------------------------------------------------------------- fixtures
 
 
