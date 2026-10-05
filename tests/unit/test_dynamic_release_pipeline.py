@@ -18,7 +18,14 @@ from hazard_platform.features.dynamic_release_support.dynamic_release_validation
 )
 
 
-@pytest.fixture
+# Module-scoped, all three of them, because the `tables` fixture below runs the
+# whole DynamicReleaseSupportPipeline and that takes 11.7 s. Function scope
+# re-ran it for each of the 13 tests in this file - about 150 s of the unit
+# suite spent rebuilding an identical object. Every test here only READS the
+# tables (keys, columns, bounds) and `run_dynamic_release_validation` returns
+# fresh reports rather than annotating its input, so there is nothing to leak
+# between them. A test that starts mutating `tables` must take a copy.
+@pytest.fixture(scope="module")
 def domain_config():
     from hazard_platform.config.models import (
         BoundingBox, CoastMockConfig, DomainConfig, LandcoverMockConfig,
@@ -41,7 +48,7 @@ def domain_config():
     )
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def small_grid():
     return pd.DataFrame({
         "h3_index_res9": ["892a100d003ffff", "892a100d007ffff"],
@@ -53,7 +60,7 @@ def small_grid():
     })
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def tables(domain_config, small_grid):
     pipe = DynamicReleaseSupportPipeline(
         domain_config, DynamicReleaseSupportConfig(),
