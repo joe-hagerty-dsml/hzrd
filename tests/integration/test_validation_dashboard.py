@@ -26,6 +26,12 @@ sys.path.insert(0, str(REPO / "examples"))
 DEMO = REPO / "examples" / "demo_outputs"
 VALID_STATUSES = {
     "validated", "validated-with-caveats", "conformance-only", "unvalidated",
+    # A claim of ABSENCE, distinct from "not yet tested". Six models describe
+    # conductor-mechanical or chronic-chemical processes that no public network
+    # records, and one - frost heave - has a candidate proxy that measurement
+    # showed to be anti-phase with it. Calling those "unvalidated" implies the
+    # test exists and was skipped.
+    "no-observed-proxy",
 }
 
 #: A claim of validation has to be backed by a measured artefact. Keyed by the
@@ -34,7 +40,19 @@ EVIDENCE = {
     "drought": DEMO / "drought_validation" / "scores.csv",
     "ice": DEMO / "ice_validation" / "scores.csv",
     "corrosion": DEMO / "corrosion_validation" / "conformance.csv",
+    "wind": DEMO / "storm_events_validation" / "scores.csv",
+    "snow": DEMO / "storm_events_validation" / "scores.csv",
+    "soil": DEMO / "storm_events_validation" / "scores.csv",
+    "thermal": DEMO / "storm_events_validation" / "scores.csv",
+    "salt_spray": DEMO / "salt_spray_nadp_validation" / "scores.csv",
+    "flood": DEMO / "flood_streamflow_validation" / "scores.csv",
 }
+
+#: Statuses that assert an absence and therefore cannot have a measured
+#: artefact behind them. Kept explicit so it cannot be used as an escape hatch:
+#: a model may only sit here if no observed target exists, and the note has to
+#: say which target was considered and why it does not work.
+STATUSES_WITHOUT_EVIDENCE = {"unvalidated", "no-observed-proxy"}
 
 
 @pytest.fixture(scope="module")
@@ -119,7 +137,7 @@ class TestClaimsAreBacked:
     ) -> None:
         """Nothing may claim to be validated on the strength of a docstring."""
         for spec in registry.HAZARDS:
-            if spec.validation == "unvalidated":
+            if spec.validation in STATUSES_WITHOUT_EVIDENCE:
                 continue
             evidence = EVIDENCE.get(spec.key)
             assert evidence is not None, (
@@ -129,22 +147,55 @@ class TestClaimsAreBacked:
             if not evidence.exists():
                 pytest.skip(f"{evidence.name} not generated in this checkout")
 
-    def test_the_unvalidated_majority_is_not_quietly_shrinking(
+    def test_the_status_composition_is_exactly_as_declared(
         self, registry,
     ) -> None:
         """A tripwire, not a target.
 
-        Thirteen of sixteen models are untested. If that number falls, it should
-        fall because a validation was run and this test was updated
-        deliberately - not because a status was edited to look better.
+        This began as "thirteen of sixteen are untested" and is now the full
+        composition, because a single count only catches drift in one direction.
+        Any status change in any direction fails here and has to be made
+        deliberately, with the measurement that justifies it.
+
+        The 2026-09-30 round moved eight models: wind, wet snow, soil and
+        thermal against NOAA Storm Events, salt spray against NADP wet chloride,
+        flood against USGS high-flow exceedance, and six to no-observed-proxy
+        once Storm Events' 51 event types were enumerated and found to carry no
+        code for conductor-mechanical processes.
         """
-        unvalidated = sum(
-            1 for spec in registry.HAZARDS if spec.validation == "unvalidated"
+        from collections import Counter
+
+        got = Counter(spec.validation for spec in registry.HAZARDS)
+        expected = {
+            "validated": 3,                 # drought, thermal, salt_spray
+            # ice, wind, snow, soil, flood - each beaten by a trivial baseline
+            # on at least one headline metric, which is what the badge says.
+            "validated-with-caveats": 5,
+            "conformance-only": 1,          # corrosion
+            "no-observed-proxy": 7,
+        }
+        assert dict(got) == expected, (
+            f"status composition is {dict(got)}, expected {expected}. A change "
+            f"here must be deliberate: name the measurement that moved it."
         )
-        assert unvalidated == 13, (
-            f"{unvalidated} models are marked unvalidated, expected 13. If a "
-            f"model was genuinely validated, update this count and say so."
-        )
+
+    def test_every_no_proxy_note_names_what_was_considered(
+        self, registry,
+    ) -> None:
+        """"No proxy exists" is a strong claim and must show its work.
+
+        Without this, the status is a more comfortable place to park a model
+        than "unvalidated" while saying less.
+        """
+        for spec in registry.HAZARDS:
+            if spec.validation != "no-observed-proxy":
+                continue
+            note = spec.validation_note
+            assert "No observed proxy exists" in note, spec.key
+            assert len(note) > 90, (
+                f"{spec.key}: the note must say which dataset was considered "
+                f"and why it does not work, not merely that none does"
+            )
 
 
 @pytest.mark.integration
@@ -183,6 +234,11 @@ class TestThePagesCarryTheCaveats:
             ("0.551", "California, where drought has no skill"),
             ("0.934", "the baseline that beats the ice model"),
             ("BLOCKED", "the four models blocked by mock asset attributes"),
-            ("UNVALIDATED", "the untested majority"),
+            # Replaced the old "UNVALIDATED" probe when the last untested model
+            # was measured. The disclosure that matters now is the opposite
+            # one: that seven models have no observed target in existence, which
+            # must not be allowed to read as a clean bill of health.
+            ("NO OBSERVED PROXY EXISTS", "the seven with no observed target"),
+            ("0.748", "the flood model's pooled score, which a baseline beats"),
         ):
             assert probe in text, f"the page omits {why}"

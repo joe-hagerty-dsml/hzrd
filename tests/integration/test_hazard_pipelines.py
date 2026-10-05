@@ -562,7 +562,7 @@ class TestSaltSprayPipelineIntegration:
         )
         from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
         grid = _make_grid(3)
-        met = _make_met(grid, 120)
+        met = _shared_weather(_make_met(grid, 120), grid)
         support = grid.copy()
         # A coast-normal transect: shoreline, 10 km inland, 30 km inland.
         support["distance_to_coast_km"] = [0.3, 10.0, 30.0]
@@ -619,7 +619,7 @@ class TestSaltSprayPipelineIntegration:
             SaltSprayHazardPipeline,
         )
         grid = _make_grid(2)
-        met = _make_met(grid, 120)
+        met = _shared_weather(_make_met(grid, 120), grid)
         support = grid.copy()
         support["distance_to_coast_km"] = [0.5, 12.0]
         support["coast_bearing_deg"] = 200.0
@@ -745,6 +745,30 @@ class TestWindFatiguePipelineIntegration:
         # Aeolian fatigue: exactly the other way, and the gale is zero.
         assert aeolian[breezy] > 0.0
         assert aeolian[gale] == pytest.approx(0.0)
+
+
+def _shared_weather(met: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
+    """``met`` with every cell given the FIRST cell's weather, verbatim.
+
+    Needed wherever a test varies one support attribute across cells and then
+    asserts an ordering: :func:`_make_met` gives each cell its own series, so
+    "under identical forcing" in those tests was not true.
+
+    It did not matter while salt spray carried a 2 km inland decay length,
+    because ``exp(-d / L)`` then spanned a factor of ~10**6 over a 30 km
+    transect and swamped any weather difference. Calibrated against NADP the
+    decay is 45 km, the same transect spans only ~1.26x, and the per-cell
+    weather differences are LARGER than the effect under test - so the
+    ordering flipped and the assertion was measuring noise. Sharing one
+    weather series makes distance the only thing that differs.
+    """
+    first = grid["h3_index_res9"].iloc[0]
+    one = met[met["h3_index_res9"] == first].drop(columns=["h3_index_res9"])
+    out = pd.concat(
+        [one.assign(h3_index_res9=cell) for cell in grid["h3_index_res9"]],
+        ignore_index=True,
+    )
+    return out[met.columns]
 
 
 def _uniform_met(grid, n_days: int):

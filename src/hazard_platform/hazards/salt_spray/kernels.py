@@ -167,19 +167,40 @@ def source_strength(
     *,
     fetch_km: NDArray[np.float64],
     fetch_reference_km: float,
+    whitecap_reference: float,
 ) -> NDArray[np.float64]:
     """Airborne salt source reaching the cell's upwind edge, in ``[0, 1]``.
 
-    ``S = W * A * owf * min(fetch / fetch_ref, 1)``
+    ``S = min(W / W_ref, 1) * A * owf * min(fetch / fetch_ref, 1)``
 
     All four factors are necessary, so the product form is the physical
     statement: whitecaps need wind, the aerosol needs an onshore path,
     there has to be water upwind to generate it, and a short fetch limits
     how much the wind has had a chance to raise.
+
+    ``W`` is divided by ``whitecap_reference`` rather than used raw, and that
+    normalisation is the whole reason this function reads ``[0, 1]`` honestly.
+    The Monahan relation returns a whitecap *fraction*, which is about 0.01 at
+    10 m/s and whose physical ceiling is a few percent - whitecaps never cover
+    the sea. Using it undivided made ``S = 1`` mean "100 % of the ocean
+    surface is breaking", a state that cannot occur, so every downstream flux
+    was expressed as a fraction of an unreachable maximum.
+
+    Measured against NADP wet chloride on 180 New England cells, the undivided
+    form put the modelled flux **~500x below observation at the coast** while
+    still correlating with it at Spearman +0.62 - the signature of a scale
+    error rather than a structural one, and precisely the failure a rank
+    statistic cannot detect. With the division, ``S = 1`` means "a reference
+    generation day" and ``max_*_flux_mg_m2_day`` becomes a calibratable
+    physical quantity instead of an asymptote.
     """
     if fetch_reference_km <= 0:
         raise ValueError("fetch_reference_km must be positive")
-    w = np.clip(np.asarray(whitecap, dtype=np.float64), 0.0, 1.0)
+    if whitecap_reference <= 0:
+        raise ValueError("whitecap_reference must be positive")
+    w = np.clip(
+        np.asarray(whitecap, dtype=np.float64) / whitecap_reference, 0.0, 1.0,
+    )
     a = np.clip(np.asarray(alignment, dtype=np.float64), 0.0, 1.0)
     owf = np.clip(np.asarray(open_water_fraction, dtype=np.float64), 0.0, 1.0)
     fetch = np.clip(
