@@ -1,0 +1,944 @@
+[
+  {
+    "hazard": "drought",
+    "rows": 19447,
+    "positives": 169,
+    "counties": 50,
+    "recomposition": true,
+    "note": "re-composition of the five shipped drought terms",
+    "modulator": "component_dryness_persistence_n",
+    "baseline_features": [
+      "component_cwd_medium_n",
+      "component_spei_long_n",
+      "component_dryness_persistence_n",
+      "component_chronic_n",
+      "component_shrink_swell_n",
+      "centroid_lat_n",
+      "centroid_lon_n"
+    ],
+    "baseline_auc": {
+      "year": 0.7284981065916464,
+      "state": 0.8268840537886902
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.8268840537886902,
+        "trials": 15.0,
+        "mean_gain": -0.009920069352559069,
+        "std_gain": 0.0045777884764061725,
+        "p90_gain": -0.004197730283556368,
+        "max_gain": -0.002992653130691303
+      },
+      "interaction": {
+        "baseline_auc": 0.8268840537886902,
+        "trials": 15.0,
+        "mean_gain": -0.006956822732374642,
+        "std_gain": 0.0037332294356026787,
+        "p90_gain": -0.00251524147195077,
+        "max_gain": -0.0007822523733050923
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.001661738941122334,
+      "interaction": -9.888025917252109e-05
+    },
+    "candidate_counts": {
+      "static": 18,
+      "interaction": 19
+    },
+    "fold_standard_error": 0.028160400363112015,
+    "acceptance_floor": {
+      "static": 0.014080200181556007,
+      "interaction": 0.014080200181556007
+    },
+    "ranking": [
+      {
+        "column": "terrain_slope_frac_gt_20_n",
+        "form": "static",
+        "gain": 0.005110042679930316
+      },
+      {
+        "column": "terrain_slope_frac_gt_20_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.004815699207904478
+      },
+      {
+        "column": "terrain_vrm_n",
+        "form": "static",
+        "gain": 0.004760980853256269
+      },
+      {
+        "column": "terrain_elevation_range_m_n",
+        "form": "static",
+        "gain": 0.004119526967394149
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.003988435781885791
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_n",
+        "form": "static",
+        "gain": 0.003931020817354636
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0039033716760119574
+      },
+      {
+        "column": "terrain_elevation_range_m_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0038034471024391836
+      },
+      {
+        "column": "terrain_vrm_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0036525762898046432
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_n",
+        "form": "static",
+        "gain": 0.0026138826964805517
+      },
+      {
+        "column": "terrain_eastness_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.001174915118314801
+      },
+      {
+        "column": "terrain_heat_load_index_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0011094477788341495
+      },
+      {
+        "column": "terrain_twi_n",
+        "form": "static",
+        "gain": 0.0010820287008207474
+      },
+      {
+        "column": "terrain_northness_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0007681029983256371
+      },
+      {
+        "column": "terrain_twi_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": 0.0007582905527721007
+      },
+      {
+        "column": "terrain_heat_load_index_n",
+        "form": "static",
+        "gain": 0.0005078490289066595
+      },
+      {
+        "column": "terrain_eastness_n",
+        "form": "static",
+        "gain": 4.3069542287610396e-05
+      },
+      {
+        "column": "terrain_slope_frac_gt_5_n",
+        "form": "static",
+        "gain": -4.0476814299417185e-05
+      },
+      {
+        "column": "terrain_plan_curvature_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.00015979478096250777
+      },
+      {
+        "column": "terrain_northness_n",
+        "form": "static",
+        "gain": -0.00126371070327147
+      },
+      {
+        "column": "terrain_tpi_150m_n",
+        "form": "static",
+        "gain": -0.0016061823515501894
+      },
+      {
+        "column": "terrain_tpi_500m_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.0018504372951649861
+      },
+      {
+        "column": "terrain_tpi_150m_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.0024399035434309324
+      },
+      {
+        "column": "terrain_flow_accumulation_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.0024535343042355606
+      },
+      {
+        "column": "terrain_tpi_30m_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.002954153858746089
+      },
+      {
+        "column": "terrain_flow_accumulation_n",
+        "form": "static",
+        "gain": -0.0034327424042798205
+      },
+      {
+        "column": "terrain_tpi_500m_n",
+        "form": "static",
+        "gain": -0.003834589729847848
+      },
+      {
+        "column": "terrain_tpi_30m_n",
+        "form": "static",
+        "gain": -0.005005734330724487
+      },
+      {
+        "column": "terrain_twi_across_cells_std_n",
+        "form": "static",
+        "gain": -0.005257238448067247
+      },
+      {
+        "column": "terrain_twi_across_cells_std_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.00545900269919497
+      },
+      {
+        "column": "terrain_elevation_m_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.005585715519848544
+      },
+      {
+        "column": "terrain_total_curvature_n",
+        "form": "static",
+        "gain": -0.006263675726499551
+      },
+      {
+        "column": "terrain_total_curvature_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.006583776819806375
+      },
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": -0.007124324407572602
+      },
+      {
+        "column": "terrain_sky_view_factor_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.01007396398542082
+      },
+      {
+        "column": "terrain_profile_curvature_x_component_dryness_persistence_n",
+        "form": "interaction",
+        "gain": -0.011105575013209523
+      },
+      {
+        "column": "terrain_profile_curvature_n",
+        "form": "static",
+        "gain": -0.014473653227142669
+      }
+    ],
+    "accepted": [],
+    "verdict": "no terrain term beat the acceptance floor"
+  },
+  {
+    "hazard": "flood",
+    "rows": 60003,
+    "positives": 951,
+    "counties": 94,
+    "recomposition": false,
+    "note": "",
+    "modulator": "precipitation_n",
+    "baseline_features": [
+      "flood__flood_hazard_index",
+      "centroid_lat_n",
+      "centroid_lon_n",
+      "precipitation_n"
+    ],
+    "baseline_auc": {
+      "year": 0.8880466314387977,
+      "state": 0.9103440536240551
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.9103440536240551,
+        "trials": 15.0,
+        "mean_gain": -0.008472342849300932,
+        "std_gain": 0.004077889583602429,
+        "p90_gain": -0.004536295237297106,
+        "max_gain": -0.0012848980779285313
+      },
+      "interaction": {
+        "baseline_auc": 0.9103440536240551,
+        "trials": 15.0,
+        "mean_gain": 7.399105564280066e-06,
+        "std_gain": 0.00040184823496833066,
+        "p90_gain": 0.0005750779281072704,
+        "max_gain": 0.0006963127339706388
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.0013849707529999108,
+      "interaction": 0.0006262453874155093
+    },
+    "candidate_counts": {
+      "static": 16,
+      "interaction": 10
+    },
+    "fold_standard_error": 0.021423247301474022,
+    "acceptance_floor": {
+      "static": 0.010711623650737011,
+      "interaction": 0.010711623650737011
+    },
+    "ranking": [
+      {
+        "column": "terrain_slope_frac_gt_20_n",
+        "form": "static",
+        "gain": 0.0017707866317143717
+      },
+      {
+        "column": "terrain_slope_frac_gt_5_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0009089156531413289
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0008185797108465342
+      },
+      {
+        "column": "terrain_slope_frac_gt_5_n",
+        "form": "static",
+        "gain": 0.0007473737702788918
+      },
+      {
+        "column": "terrain_twi_across_cells_std_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.00047031784110707076
+      },
+      {
+        "column": "terrain_elevation_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0002685871523903094
+      },
+      {
+        "column": "terrain_spi_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.00024345453014851248
+      },
+      {
+        "column": "terrain_tpi_150m_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.00022674150570500817
+      },
+      {
+        "column": "terrain_vrm_n",
+        "form": "static",
+        "gain": 0.00018071899840510497
+      },
+      {
+        "column": "terrain_elevation_range_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0001564426103647376
+      },
+      {
+        "column": "terrain_total_curvature_x_precipitation_n",
+        "form": "interaction",
+        "gain": -4.329225244958934e-06
+      },
+      {
+        "column": "terrain_profile_curvature_x_precipitation_n",
+        "form": "interaction",
+        "gain": -6.766064195773414e-05
+      },
+      {
+        "column": "terrain_flow_accumulation_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0005224529148166734
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_n",
+        "form": "static",
+        "gain": -0.00170872263100319
+      },
+      {
+        "column": "terrain_tpi_30m_n",
+        "form": "static",
+        "gain": -0.0023158676779189147
+      },
+      {
+        "column": "terrain_twi_n",
+        "form": "static",
+        "gain": -0.00312189212204228
+      },
+      {
+        "column": "terrain_total_curvature_n",
+        "form": "static",
+        "gain": -0.003188079253860998
+      },
+      {
+        "column": "terrain_flow_accumulation_n",
+        "form": "static",
+        "gain": -0.003607974825526661
+      },
+      {
+        "column": "terrain_tpi_2000m_n",
+        "form": "static",
+        "gain": -0.004480617486237626
+      },
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": -0.004564917401681412
+      },
+      {
+        "column": "terrain_tpi_500m_n",
+        "form": "static",
+        "gain": -0.005283251469659134
+      },
+      {
+        "column": "terrain_tpi_150m_n",
+        "form": "static",
+        "gain": -0.006002621045155476
+      },
+      {
+        "column": "terrain_elevation_range_m_n",
+        "form": "static",
+        "gain": -0.008423938610855664
+      },
+      {
+        "column": "terrain_twi_across_cells_std_n",
+        "form": "static",
+        "gain": -0.00865784131991687
+      },
+      {
+        "column": "terrain_profile_curvature_n",
+        "form": "static",
+        "gain": -0.011939636628993333
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_n",
+        "form": "static",
+        "gain": -0.012765511651459782
+      }
+    ],
+    "accepted": [],
+    "verdict": "no terrain term beat the acceptance floor"
+  },
+  {
+    "hazard": "soil",
+    "rows": 60003,
+    "positives": 951,
+    "counties": 94,
+    "recomposition": false,
+    "note": "flooding is a loose proxy for soil saturation",
+    "modulator": "precipitation_n",
+    "baseline_features": [
+      "soil__hazard_index",
+      "centroid_lat_n",
+      "centroid_lon_n",
+      "precipitation_n"
+    ],
+    "baseline_auc": {
+      "year": 0.8674086761852708,
+      "state": 0.8810940197093551
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.8810940197093551,
+        "trials": 15.0,
+        "mean_gain": -0.015918040983259833,
+        "std_gain": 0.005791222584895468,
+        "p90_gain": -0.00860834424638961,
+        "max_gain": -0.006037856997460067
+      },
+      "interaction": {
+        "baseline_auc": 0.8810940197093551,
+        "trials": 15.0,
+        "mean_gain": -0.0005718920135289036,
+        "std_gain": 0.0004129029108348075,
+        "p90_gain": -0.00013919011743037676,
+        "max_gain": 0.0005085719086558305
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.005852896130711509,
+      "interaction": 6.397846915669994e-05
+    },
+    "candidate_counts": {
+      "static": 16,
+      "interaction": 10
+    },
+    "fold_standard_error": 0.027230536140445474,
+    "acceptance_floor": {
+      "static": 0.013615268070222737,
+      "interaction": 0.013615268070222737
+    },
+    "ranking": [
+      {
+        "column": "terrain_elevation_m_across_cells_std_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0012470824374215539
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_n",
+        "form": "static",
+        "gain": 0.0006678421002848101
+      },
+      {
+        "column": "terrain_twi_across_cells_std_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0005723367899438392
+      },
+      {
+        "column": "terrain_elevation_range_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0005234753086018618
+      },
+      {
+        "column": "terrain_spi_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0003851032065286253
+      },
+      {
+        "column": "terrain_flow_accumulation_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.00010025936371538258
+      },
+      {
+        "column": "terrain_total_curvature_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0002492705174939047
+      },
+      {
+        "column": "terrain_tpi_150m_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0002952693110133131
+      },
+      {
+        "column": "terrain_slope_frac_gt_5_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.00046111309835428216
+      },
+      {
+        "column": "terrain_profile_curvature_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0005460050584161769
+      },
+      {
+        "column": "terrain_tpi_30m_n",
+        "form": "static",
+        "gain": -0.0008803400279197016
+      },
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": -0.0008900860063516536
+      },
+      {
+        "column": "terrain_elevation_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0011091287747074796
+      },
+      {
+        "column": "terrain_flow_accumulation_n",
+        "form": "static",
+        "gain": -0.0013827667464892945
+      },
+      {
+        "column": "terrain_vrm_n",
+        "form": "static",
+        "gain": -0.00315667211307491
+      },
+      {
+        "column": "terrain_total_curvature_n",
+        "form": "static",
+        "gain": -0.0049937973161767735
+      },
+      {
+        "column": "terrain_slope_frac_gt_20_n",
+        "form": "static",
+        "gain": -0.00620705423647383
+      },
+      {
+        "column": "terrain_elevation_range_m_n",
+        "form": "static",
+        "gain": -0.006429437561183748
+      },
+      {
+        "column": "terrain_tpi_2000m_n",
+        "form": "static",
+        "gain": -0.006724878710275162
+      },
+      {
+        "column": "terrain_slope_frac_gt_5_n",
+        "form": "static",
+        "gain": -0.007161119505642355
+      },
+      {
+        "column": "terrain_tpi_150m_n",
+        "form": "static",
+        "gain": -0.007261662246810574
+      },
+      {
+        "column": "terrain_tpi_500m_n",
+        "form": "static",
+        "gain": -0.01036328997029512
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_n",
+        "form": "static",
+        "gain": -0.012094885062087557
+      },
+      {
+        "column": "terrain_twi_n",
+        "form": "static",
+        "gain": -0.01347330468707264
+      },
+      {
+        "column": "terrain_twi_across_cells_std_n",
+        "form": "static",
+        "gain": -0.014250176942423365
+      },
+      {
+        "column": "terrain_profile_curvature_n",
+        "form": "static",
+        "gain": -0.016615369218457632
+      }
+    ],
+    "accepted": [],
+    "verdict": "no terrain term beat the acceptance floor"
+  },
+  {
+    "hazard": "wind",
+    "rows": 59990,
+    "positives": 637,
+    "counties": 94,
+    "recomposition": false,
+    "note": "",
+    "modulator": "wind_speed_max_n",
+    "baseline_features": [
+      "wind__hazard_index",
+      "centroid_lat_n",
+      "centroid_lon_n",
+      "wind_speed_max_n"
+    ],
+    "baseline_auc": {
+      "year": 0.9341988814315312,
+      "state": 0.9247488770346391
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.9247488770346391,
+        "trials": 15.0,
+        "mean_gain": -0.004309255592726125,
+        "std_gain": 0.002715237307805127,
+        "p90_gain": -0.0017722786469035027,
+        "max_gain": 0.00341578207520421
+      },
+      "interaction": {
+        "baseline_auc": 0.9247488770346391,
+        "trials": 15.0,
+        "mean_gain": -0.002366570315474529,
+        "std_gain": 0.00229571471053027,
+        "p90_gain": -0.0004337230777559323,
+        "max_gain": 0.003723715903280911
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.0011595803156721775,
+      "interaction": 0.00029645874874058373
+    },
+    "candidate_counts": {
+      "static": 5,
+      "interaction": 5
+    },
+    "fold_standard_error": 0.009226624616111342,
+    "acceptance_floor": {
+      "static": 0.005,
+      "interaction": 0.005
+    },
+    "ranking": [
+      {
+        "column": "terrain_vrm_n",
+        "form": "static",
+        "gain": 0.00639242476930546
+      },
+      {
+        "column": "terrain_vrm_x_wind_speed_max_n",
+        "form": "interaction",
+        "gain": 0.0063535198501391
+      },
+      {
+        "column": "terrain_elevation_m_x_wind_speed_max_n",
+        "form": "interaction",
+        "gain": -0.002410731640557273
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_x_wind_speed_max_n",
+        "form": "interaction",
+        "gain": -0.002971390645923444
+      },
+      {
+        "column": "terrain_elevation_range_m_x_wind_speed_max_n",
+        "form": "interaction",
+        "gain": -0.003085970990173048
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_x_wind_speed_max_n",
+        "form": "interaction",
+        "gain": -0.0031967464231018594
+      },
+      {
+        "column": "terrain_elevation_range_m_n",
+        "form": "static",
+        "gain": -0.004939808787134736
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_n",
+        "form": "static",
+        "gain": -0.005076998578138481
+      },
+      {
+        "column": "terrain_slope_deg_across_cells_std_n",
+        "form": "static",
+        "gain": -0.005274861527614361
+      },
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": -0.0059939342467232315
+      }
+    ],
+    "accepted": [
+      {
+        "column": "terrain_vrm_n",
+        "form": "static",
+        "auc": 0.9311413018039446,
+        "gain": 0.00639242476930546
+      }
+    ],
+    "v2_auc": 0.9311413018039446,
+    "weight_spread_max": 0.12097062305701506,
+    "verdict": "weights unstable across folds",
+    "shippable": false
+  },
+  {
+    "hazard": "snow",
+    "rows": 60000,
+    "positives": 453,
+    "counties": 94,
+    "recomposition": false,
+    "note": "",
+    "modulator": "precipitation_n",
+    "baseline_features": [
+      "snow__snow_hazard_index",
+      "centroid_lat_n",
+      "centroid_lon_n",
+      "precipitation_n"
+    ],
+    "baseline_auc": {
+      "year": 0.8270595225690964,
+      "state": 0.8902817588346876
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.8902817588346876,
+        "trials": 15.0,
+        "mean_gain": -0.045271574859850575,
+        "std_gain": 0.007587198497458168,
+        "p90_gain": -0.03574269962377057,
+        "max_gain": -0.033131910084679306
+      },
+      "interaction": {
+        "baseline_auc": 0.8902817588346876,
+        "trials": 15.0,
+        "mean_gain": 0.0019178885238076981,
+        "std_gain": 0.0018249287937714073,
+        "p90_gain": 0.004148065677214041,
+        "max_gain": 0.005490071626014559
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.036470424602799104,
+      "interaction": 0.003669820165828249
+    },
+    "candidate_counts": {
+      "static": 5,
+      "interaction": 4
+    },
+    "fold_standard_error": 0.0172133999020611,
+    "acceptance_floor": {
+      "static": 0.00860669995103055,
+      "interaction": 0.00860669995103055
+    },
+    "ranking": [
+      {
+        "column": "terrain_heat_load_index_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.006131289728137257
+      },
+      {
+        "column": "terrain_elevation_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.0011969570971321897
+      },
+      {
+        "column": "terrain_northness_x_precipitation_n",
+        "form": "interaction",
+        "gain": 0.00030748499512367466
+      },
+      {
+        "column": "terrain_heat_load_index_n",
+        "form": "static",
+        "gain": -0.0007206407953235239
+      },
+      {
+        "column": "terrain_elevation_range_m_x_precipitation_n",
+        "form": "interaction",
+        "gain": -0.0029689112852349098
+      },
+      {
+        "column": "terrain_elevation_m_across_cells_std_n",
+        "form": "static",
+        "gain": -0.022761026466669332
+      },
+      {
+        "column": "terrain_northness_n",
+        "form": "static",
+        "gain": -0.024193684981864805
+      },
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": -0.027648395818732352
+      },
+      {
+        "column": "terrain_elevation_range_m_n",
+        "form": "static",
+        "gain": -0.027761491265385296
+      }
+    ],
+    "accepted": [],
+    "verdict": "no terrain term beat the acceptance floor"
+  },
+  {
+    "hazard": "thermal_heat",
+    "rows": 59977,
+    "positives": 118,
+    "counties": 94,
+    "recomposition": false,
+    "note": "",
+    "modulator": "temperature_extremity_n",
+    "baseline_features": [
+      "thermal__thermal_hazard_index",
+      "centroid_lat_n",
+      "centroid_lon_n",
+      "temperature_extremity_n"
+    ],
+    "baseline_auc": {
+      "year": 0.7300647530809887,
+      "state": 0.9234318399736845
+    },
+    "noise_floor": {
+      "static": {
+        "baseline_auc": 0.9234318399736845,
+        "trials": 15.0,
+        "mean_gain": -0.0770647448987569,
+        "std_gain": 0.02411186052883481,
+        "p90_gain": -0.05325166214530164,
+        "max_gain": -0.03410465255492934
+      },
+      "interaction": {
+        "baseline_auc": 0.9234318399736845,
+        "trials": 15.0,
+        "mean_gain": -0.036518270023010196,
+        "std_gain": 0.01032425081026963,
+        "p90_gain": -0.025717993238267,
+        "max_gain": -0.0184458551134985
+      }
+    },
+    "selection_adjusted_floor": {
+      "static": -0.049094986685308525,
+      "interaction": -0.023757496021516937
+    },
+    "candidate_counts": {
+      "static": 5,
+      "interaction": 6
+    },
+    "fold_standard_error": 0.01175622999373057,
+    "acceptance_floor": {
+      "static": 0.005878114996865285,
+      "interaction": 0.005878114996865285
+    },
+    "ranking": [
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "gain": 0.007047946359177493
+      },
+      {
+        "column": "terrain_eastness_n",
+        "form": "static",
+        "gain": 0.005375748281304715
+      },
+      {
+        "column": "terrain_northness_n",
+        "form": "static",
+        "gain": -0.00011382245277369307
+      },
+      {
+        "column": "terrain_eastness_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.0011050967257999478
+      },
+      {
+        "column": "terrain_shelter_sx_deg_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.002076621421224334
+      },
+      {
+        "column": "terrain_elevation_m_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.013378454267806372
+      },
+      {
+        "column": "terrain_northness_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.01379274306496725
+      },
+      {
+        "column": "terrain_sky_view_factor_n",
+        "form": "static",
+        "gain": -0.018142692459001908
+      },
+      {
+        "column": "terrain_heat_load_index_n",
+        "form": "static",
+        "gain": -0.02739375128263044
+      },
+      {
+        "column": "terrain_sky_view_factor_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.030664142167422415
+      },
+      {
+        "column": "terrain_heat_load_index_x_temperature_extremity_n",
+        "form": "interaction",
+        "gain": -0.03156249193805205
+      }
+    ],
+    "accepted": [
+      {
+        "column": "terrain_elevation_m_n",
+        "form": "static",
+        "auc": 0.930479786332862,
+        "gain": 0.007047946359177493
+      }
+    ],
+    "v2_auc": 0.930479786332862,
+    "weight_spread_max": 0.1581452301901537,
+    "verdict": "weights unstable across folds",
+    "shippable": false
+  }
+]
