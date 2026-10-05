@@ -98,17 +98,76 @@ def test_runner_end_to_end_with_stubbed_gridmet(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr(runner, "_tx_fetch", _stub_transmission)
 
-    # Stub the 3DEP elevation fetch for the same reason: left live, this test
-    # pulls a 4 MB raster over the network on every run. The synthetic surface
-    # tilts east so slope is non-zero and the overlay has something to measure.
-    def _stub_dem(min_lon, min_lat, max_lon, max_lat, **_kwargs):
-        from hazard_platform.sources.elevation import RasterWindow
+    # Stub the 3DEP terrain read for the same reason: left live, this test
+    # pulls hundreds of megabytes of tiled raster on every run. The stub
+    # returns the full parameter set rather than just elevation and slope,
+    # because the overlay under test is what distributes those columns onto the
+    # shared support frame - including the two that replace outright
+    # inventions, aspect (a random field) and routed flow accumulation (a
+    # function of elevation and slope).
+    def _stub_dem_terrain(min_lon, min_lat, max_lon, max_lat, *, resolution, **_kw):
+        import h3
 
-        rows = cols = 60
-        ramp = np.tile(np.linspace(0.0, 120.0, cols), (rows, 1))
-        return RasterWindow(ramp, min_lon, min_lat, max_lon, max_lat)
+        cells = sorted(
+            h3.geo_to_cells(
+                {
+                    "type": "Polygon",
+                    "coordinates": [[
+                        [min_lon, min_lat], [max_lon, min_lat],
+                        [max_lon, max_lat], [min_lon, max_lat], [min_lon, min_lat],
+                    ]],
+                },
+                resolution,
+            ),
+        )
+        n = len(cells)
+        idx = np.arange(n, dtype=float)
+        return pd.DataFrame({
+            "h3_index": cells,
+            "elevation_m": 10.0 + 0.5 * idx % 90.0,
+            "elevation_min_m": 5.0,
+            "elevation_max_m": 95.0,
+            "elevation_range_m": 12.0,
+            "elevation_std_m": 3.0,
+            "slope_deg": 1.0 + (idx % 7),
+            "slope_std_deg": 1.5,
+            "slope_max_deg": 12.0 + (idx % 11),
+            "slope_frac_gt_5": 0.1,
+            "slope_frac_gt_10": 0.03,
+            "slope_frac_gt_20": 0.0,
+            # Measured aspect, swept across the full circle so a consumer that
+            # mishandles its circularity has somewhere to go wrong.
+            "aspect_deg": (idx * 37.0) % 360.0,
+            "aspect_consistency": 0.6,
+            "aspect_defined_frac": 0.98,
+            "northness": 0.01,
+            "eastness": -0.01,
+            "profile_curvature": 1e-4,
+            "plan_curvature": -1e-4,
+            "total_curvature": 0.0,
+            "tri_m": 0.4,
+            "vrm": 1e-4,
+            "roughness_m": 0.2,
+            "tpi_30m": 0.05,
+            "heat_load_index": 0.76,
+            "land_pixels": 1000.0,
+            "water_pixels": 0.0,
+            "pixel_size_m": 10.0,
+            "flow_accumulation": 50.0 + 500.0 * (idx % 13),
+            "flow_accumulation_max": 2000.0,
+            "twi": 9.0 + (idx % 5),
+            "spi": 1.0,
+            "hand_m": 0.2 + (idx % 17),
+            "sky_view_factor": 0.98,
+            "shelter_sx_deg": 1.2,
+            "tpi_150m": 0.3,
+            "tpi_500m": -0.5,
+            "tpi_2000m": 1.0,
+            "flow_pixels": 100.0,
+            "flow_pixel_size_m": 30.0,
+        })
 
-    monkeypatch.setattr(runner, "_dep_fetch", _stub_dem)
+    monkeypatch.setattr(runner, "_dem_cell_terrain", _stub_dem_terrain)
 
     # And the SSURGO lookup, for the third time in this test - every real-data
     # source added has silently made it non-hermetic until stubbed. The synthetic
