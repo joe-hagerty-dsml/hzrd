@@ -19,8 +19,21 @@ It reports three things:
    verification against a document, not validation against nature, and it is the
    strongest claim available for a standards-based model.
 2. **Reachable range, then and now.** How much of the corrosivity span the
-   platform can express with the old pinned chemistry against measured NADP
+   platform can express with the old pinned chemistry against measured
    deposition sampled at every county centroid in the lower 48.
+
+   The measured side is now NADP's **TDep total** deposition rather than NTN
+   wet, because ISO 9223's dose-response is specified on wet plus dry and
+   feeding it wet-only is a units error dressed as conservatism. Over 3,086
+   counties that moves the expressible span from **8.12 % to 8.91 %** and the
+   chloride range from 0.023-9.43 to 0.030-9.14 mg/m2/day. ``wet_only=True``
+   reproduces the old figures so the two are compared rather than asserted.
+
+   The gain is small, and the reason matters more than the number: county
+   CENTROIDS sit inland of the shoreline where marine deposition peaks, so
+   the sampled range stays far below ISO's classification range (chloride to
+   500, sulfur to 90 mg/m2/day). Two of five categories remain reachable.
+   Total deposition fixes the quantity, not the sampling geometry.
 3. **The gradient NADP actually supplies**, coastal against interior - the
    spatial signal that was entirely absent before and that any future
    validation against measured mass loss would have to work through.
@@ -32,7 +45,9 @@ changed is that it is now worth validating: before, there was no spatial signal
 for an observation to disagree with.
 
 And NADP measures **wet deposition only**, while ISO 9223's inputs are wet plus
-dry. Sea salt and SO2 arrive largely dry, so these values understate total
+dry. Dry deposition is the minority arm but not a negligible one - a measured
+8.4 % of total chloride across CONUS, 20.0 % within 25 km of the coast, and
+27.6 % for sulfur - so NTN wet-only values understate total
 deposition most where corrosivity is highest - the categories below are a floor,
 not an estimate.
 
@@ -43,6 +58,7 @@ Usage::
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -51,7 +67,7 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.corrosivity import kernels as C
-from hazard_platform.sources import nadp
+from hazard_platform.sources import nadp, tdep
 
 OUTPUT = Path(__file__).parent / "demo_outputs" / "corrosion_validation"
 
@@ -105,24 +121,53 @@ def conformance() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _county_deposition() -> pd.DataFrame:
-    """Measured NADP deposition at every county centroid in the lower 48."""
+def _county_deposition(*, wet_only: bool = False) -> pd.DataFrame:
+    """Measured deposition at every county centroid in the lower 48.
+
+    TOTAL deposition by default, from NADP's TDep surfaces, because ISO 9223's
+    dose-response is specified on wet plus dry. ``wet_only=True`` reproduces
+    the NTN-only figures this harness used to report, which is how the two are
+    compared rather than asserted about.
+    """
     gaz = pd.read_csv(CACHE / "gaz_counties_2023.csv", dtype={"fips": str})
-    chloride = nadp.fetch_deposition_grid(
-        nadp.CHLORIDE, NADP_YEAR, cache_dir=CACHE / "nadp",
-    )
-    sulfate = nadp.fetch_deposition_grid(
-        nadp.SULFATE, NADP_YEAR, cache_dir=CACHE / "nadp",
-    )
     lats = gaz["lat"].to_numpy(dtype=float)
     lons = gaz["lon"].to_numpy(dtype=float)
     out = gaz[["fips", "state", "name", "lat", "lon"]].copy()
-    out["chloride_mg_m2_day"] = nadp.chloride_mg_m2_day(
-        chloride.sample_points(lats, lons),
-    )
-    out["so2_mg_m2_day"] = nadp.sulfur_dioxide_mg_m2_day(
-        sulfate.sample_points(lats, lons),
-    )
+    if wet_only:
+        chloride = nadp.fetch_deposition_grid(
+            nadp.CHLORIDE, NADP_YEAR, cache_dir=CACHE / "nadp",
+        )
+        sulfate = nadp.fetch_deposition_grid(
+            nadp.SULFATE, NADP_YEAR, cache_dir=CACHE / "nadp",
+        )
+        out["chloride_mg_m2_day"] = nadp.chloride_mg_m2_day(
+            chloride.sample_points(lats, lons),
+        )
+        out["so2_mg_m2_day"] = nadp.sulfur_dioxide_mg_m2_day(
+            sulfate.sample_points(lats, lons),
+        )
+    else:
+        chloride = tdep.fetch_tdep_grid(
+            tdep.CHLORIDE_TOTAL, NADP_YEAR, cache_dir=CACHE / "tdep",
+        )
+        sulfur = tdep.fetch_tdep_grid(
+            tdep.SULFUR_TOTAL, NADP_YEAR, cache_dir=CACHE / "tdep",
+        )
+        # Verified positionally against NTN before use: a mis-projected grid
+        # returns plausible numbers for the wrong counties.
+        ntn = nadp.fetch_deposition_grid(
+            nadp.CHLORIDE, NADP_YEAR, cache_dir=CACHE / "nadp",
+        )
+        wet = tdep.fetch_tdep_grid(
+            tdep.CHLORIDE_WET, NADP_YEAR, cache_dir=CACHE / "tdep",
+        )
+        tdep.cross_check_against_ntn(wet, ntn, lats, lons)
+        out["chloride_mg_m2_day"] = tdep.mg_m2_day(
+            chloride.sample_points(lats, lons),
+        )
+        out["so2_mg_m2_day"] = tdep.sulfur_dioxide_mg_m2_day(
+            sulfur.sample_points(lats, lons),
+        )
     return out.dropna(subset=["chloride_mg_m2_day", "so2_mg_m2_day"])
 
 
@@ -223,6 +268,14 @@ def marine_gradient(deposition: pd.DataFrame) -> dict[str, float]:
 
 def main() -> int:
     """Report conformance and the reachable range."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--wet-only", action="store_true",
+        help="use NTN wet deposition instead of TDep total, reproducing the "
+             "figures this harness reported before total deposition existed",
+    )
+    args = parser.parse_args()
+    wet_only = args.wet_only
     OUTPUT.mkdir(parents=True, exist_ok=True)
 
     table = conformance()
@@ -237,7 +290,7 @@ def main() -> int:
     agree = bool(table["agrees"].all())
     print(f"\n  all environments land in the category ISO describes: {agree}")
 
-    deposition = _county_deposition()
+    deposition = _county_deposition(wet_only=args.wet_only)
     span = reachable_range(deposition)
     gradient = marine_gradient(deposition)
 
@@ -268,8 +321,17 @@ def main() -> int:
     print("\n  Still NOT validated against observed corrosion: public measured")
     print("  mass-loss data is not machine-readable at scale. What changed is")
     print("  that there is now a spatial signal for an observation to disagree")
-    print("  with. And NADP is WET deposition only, so these categories are a")
-    print("  floor - sea salt and SO2 arrive largely dry.")
+    print("  with.")
+    if wet_only:
+        print("  These figures are from NTN WET deposition only, so they are a")
+        print("  floor: wet-only omits the dry arm, a measured 8.4% of total")
+        print("  chloride across CONUS and 20.0% within 25 km of the coast.")
+    else:
+        print("  The deposition is TDep TOTAL - the quantity ISO 9223")
+        print("  specifies - so these are no longer a wet-only floor. TDep's")
+        print("  dry arm is CMAQ bias-adjusted toward CASTNET, so it trades a")
+        print("  weaker provenance for the right quantity. Pass --wet-only to")
+        print("  reproduce the NTN figures.")
 
     (OUTPUT / "reachable_range.json").write_text(json.dumps(span, indent=2))
     (OUTPUT / "marine_gradient.json").write_text(json.dumps(gradient, indent=2))
