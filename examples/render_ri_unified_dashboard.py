@@ -192,10 +192,20 @@ def compute_insights(spec, gold: pd.DataFrame) -> dict:
     mid_lon = float(centroids["centroid_lon"].median())
     north_mask = centroids["centroid_lat"] >= mid_lat
     east_mask = centroids["centroid_lon"] >= mid_lon
-    north_mean = float(mean_by_cell[north_mask.values].mean())
-    south_mean = float(mean_by_cell[~north_mask.values].mean())
-    east_mean = float(mean_by_cell[east_mask.values].mean())
-    west_mean = float(mean_by_cell[~east_mask.values].mean())
+    # A side can be empty - a single-cell domain puts every cell north of its
+    # own median - and the mean of nothing is NaN, which then flows into the
+    # orientation sentence and both exposure ratios. An empty side carries no
+    # contrast, so it reports the overall mean.
+    overall = float(mean_by_cell.mean())
+
+    def _side_mean(mask: np.ndarray) -> float:
+        side = mean_by_cell[mask]
+        return float(side.mean()) if len(side) else overall
+
+    north_mean = _side_mean(north_mask.values)
+    south_mean = _side_mean(~north_mask.values)
+    east_mean = _side_mean(east_mask.values)
+    west_mean = _side_mean(~east_mask.values)
 
     # Temporal
     daily_mean = g.groupby("date")[col].mean()
@@ -249,6 +259,33 @@ def compute_insights(spec, gold: pd.DataFrame) -> dict:
 # ---------------------------------------------------------------------------
 # Synthesis prose (actuary voice) per section
 # ---------------------------------------------------------------------------
+def _safe_ratio(numerator: float, denominator: float) -> float:
+    """``numerator / denominator``, NaN when that is not a number.
+
+    The previous form divided by ``max(denominator, 1e-9)``, which turns a
+    zero denominator into a ratio of order 1e9 and then prints it as a
+    confident "1000000000.00" rather than admitting it is undefined.
+    """
+    if not np.isfinite(numerator) or not np.isfinite(denominator):
+        return float("nan")
+    if denominator == 0.0:
+        return float("nan")
+    return float(numerator / denominator)
+
+
+def _ratio(value: float, *, digits: int = 2, suffix: str = "") -> str:
+    """A ratio for a KPI tile, or an em dash when it is undefined.
+
+    The shipped code returned NaN whenever the median hex carried no burden
+    and then formatted it, so such a domain printed "nan x" at the reader. An
+    em dash says "not defined here"; "nan" says the page is broken, and a
+    fabricated 0 or 1 would be worse than either.
+    """
+    if value is None or not np.isfinite(value):
+        return "&mdash;"
+    return f"{value:.{digits}f}{suffix}"
+
+
 def _orient(north: float, south: float, east: float, west: float) -> str:
     """Plain-English compass direction of the heaviest exposure."""
     parts = []
@@ -281,12 +318,13 @@ def _synthesis_panel(title: str, kpis: list[tuple[str, str]], prose: str) -> str
 
 def _overview_synthesis(spec, ins) -> str:
     plain = HAZARD_PLAIN.get(spec.key, {"noun": spec.label.lower(), "verb": "exposed", "season": "the year"})
-    burden_ratio = (ins["cum_max"] / ins["cum_med"]) if ins["cum_med"] > 0 else float("nan")
+    burden_ratio = _safe_ratio(ins["cum_max"], ins["cum_med"])
     kpis = [
         ("Hexes inside RI", f"{ins['n_cells']:,}"),
         ("Daily H peak", f"{ins['daily_peak']:.3f}"),
         ("Daily H mean", f"{ins['daily_mean']:.3f}"),
-        ("Cum. burden — worst hex / median", f"{burden_ratio:.1f}×"),
+        ("Cum. burden — worst hex / median",
+         _ratio(burden_ratio, digits=1, suffix="×")),
         ("Hot-zone share", f"{ins['hot_share']*100:.0f}%"),
         ("Elevated-day count", f"{ins['elevated_days']} days"),
     ]
@@ -299,9 +337,15 @@ def _overview_synthesis(spec, ins) -> str:
         f"365 days carried an elevated cross-state signal "
         f"(daily mean above the 0.5 marker), giving a working sense of how "
         f"often this hazard pushed the state into a watch posture.</p>"
-        f"<p>Cumulative exposure is materially <i>not</i> uniform: the worst "
-        f"hex accumulated {burden_ratio:.1f}× the median cell's burden, and the "
-        f"top 10% of hexes shouldered {ins['hot_share']*100:.0f}% of the "
+        f"<p>Cumulative exposure is materially <i>not</i> uniform: "
+        + (
+            f"the worst hex accumulated {burden_ratio:.1f}× the median "
+            f"cell's burden"
+            if np.isfinite(burden_ratio) else
+            "the median hex accumulated nothing at all, so a worst-to-median "
+            "ratio does not exist"
+        )
+        + f", and the top 10% of hexes shouldered {ins['hot_share']*100:.0f}% of the "
         f"state's total cumulative exposure. <b>Action focus</b>: the spatial "
         f"and temporal panels below identify <i>which</i> hexes are in that hot "
         f"decile and <i>when</i> in the year the heaviest accumulation arrived, "
@@ -314,20 +358,33 @@ def _overview_synthesis(spec, ins) -> str:
 def _spatial_synthesis(spec, ins) -> str:
     orient = _orient(ins["north_mean"], ins["south_mean"],
                      ins["east_mean"], ins["west_mean"])
-    contrast = max(abs(ins["north_mean"] - ins["south_mean"]),
-                   abs(ins["east_mean"] - ins["west_mean"])) / max(ins["daily_mean"], 1e-9)
+    spread = max(abs(ins["north_mean"] - ins["south_mean"]),
+                 abs(ins["east_mean"] - ins["west_mean"]))
+    contrast = _safe_ratio(spread, ins["daily_mean"])
+    if not np.isfinite(contrast):
+        contrast = 0.0
     kpis = [
         ("Hot-zone share of total exposure", f"{ins['hot_share']*100:.0f}%"),
         ("Hot-zone hex count", f"{int(ins['hot_fraction_cells']*ins['n_cells'])}"),
-        ("N/S exposure ratio", f"{ins['north_mean']/max(ins['south_mean'],1e-9):.2f}"),
-        ("E/W exposure ratio", f"{ins['east_mean']/max(ins['west_mean'],1e-9):.2f}"),
-        ("90/50 percentile ratio", f"{ins['concentration_ratio']:.2f}×"),
+        ("N/S exposure ratio",
+         _ratio(_safe_ratio(ins["north_mean"], ins["south_mean"]))),
+        ("E/W exposure ratio",
+         _ratio(_safe_ratio(ins["east_mean"], ins["west_mean"]))),
+        ("90/50 percentile ratio",
+         _ratio(ins["concentration_ratio"], suffix="×")),
     ]
     prose = (
         f"<p>Spatially, the heaviest <b>{HAZARD_PLAIN.get(spec.key, {'noun': spec.label})['noun']}</b> "
-        f"is concentrated in <b>{orient}</b>. The 90th-percentile hex carried "
-        f"{ins['concentration_ratio']:.2f}× the cumulative exposure of the median "
-        f"hex — a {contrast*100:.0f}% relative gradient between the cleanest and "
+        f"is concentrated in <b>{orient}</b>. "
+        + (
+            f"The 90th-percentile hex carried "
+            f"{ins['concentration_ratio']:.2f}× the cumulative exposure of "
+            f"the median hex"
+            if np.isfinite(ins["concentration_ratio"]) else
+            "The median hex carried no cumulative exposure at all, so the "
+            "90/50 ratio is undefined rather than large"
+        )
+        + f" — a {contrast*100:.0f}% relative gradient between the cleanest and "
         f"dirtiest quadrants of the state.</p>"
         f"<p><b>Where risk is propagating</b>: the {int(ins['hot_fraction_cells']*100)}% of hexes that fall "
         f"into the top decile of cumulative exposure are the spatial corridors "
@@ -1294,6 +1351,28 @@ def _section8_validation(
     return panel + exact_cards + rows
 
 
+def add_surveyed_water(
+    fig: go.Figure, surveyed: dict | None, hazard_key: str,
+) -> bool:
+    """Draw the surveyed hydrography on a map, for the hazards it bears on.
+
+    Section 9 is where the terrain is explained; the section-2 choropleth is
+    where a reader looks first, and "is the index high where the water
+    actually is" is the question they bring to it. Rivers and NWI wetlands
+    start hidden here as they do there, so the map is not buried under 110 000
+    vertices on load.
+
+    Gated on :data:`WATER_HAZARDS` rather than drawn everywhere: a lake on the
+    galloping page would imply a relevance that is not there.
+
+    Returns whether anything was drawn, so a caller can say so.
+    """
+    if not surveyed or hazard_key not in WATER_HAZARDS:
+        return False
+    add_hydrography_traces(fig, surveyed)
+    return True
+
+
 def render_hazard_page(
     spec, gold, ri, sens_ctx, ins, out_path: Path,
     terrain: pd.DataFrame | None = None,
@@ -1308,13 +1387,7 @@ def render_hazard_page(
         title=f"{spec.label} — mean over 365 days, clipped to RI", height=520,
     )
     add_state_outline(chor, ri)
-    # Surveyed water on the MAIN spatial map too, for the hazards it bears on.
-    # Section 9 is where the terrain is explained; this is where a reader
-    # first looks, and "is the index high where the water is" is the question
-    # they bring to it. Rivers and NWI wetlands start hidden here as well, so
-    # the choropleth is not buried under 110 000 vertices on load.
-    if surveyed and spec.key in WATER_HAZARDS:
-        add_hydrography_traces(chor, surveyed)
+    add_surveyed_water(chor, surveyed, spec.key)
     cube = space_time_cube(
         gold, value_col=col, color_scale=spec.color_scale,
         title=f"{spec.label} space-time cube (lon, lat, day → H)",
