@@ -62,19 +62,22 @@ DEFAULT_CACHE = Path(__file__).parent / "demo_outputs" / "cache" / "sources"
 
 #: Support columns with no reader behind them yet, kept swept deliberately.
 #:
-#: ``flow_accumulation`` is the exception that needs stating: a reader DOES now
+#: ``flow_accumulation`` is the exception that needs stating: a reader DOES
 #: exist for it - ``sources.dem`` routes D8 flow over a depression-filled DEM -
-#: and it is deliberately not substituted here. The synthesised proxy is
+#: and the raw column is still not substituted here, because the proxy is
 #: clipped to [1, 500] "arbitrary units" while the routed count reaches 133 606
-#: cells on Rhode Island, and the flood index compares the TWI derived from it
-#: against a threshold tuned on the proxy. Swapping the input retunes a
-#: calibrated index by a side effect, so the routed value rides along under its
-#: own name until the flood index is revalidated against it.
+#: cells on Rhode Island. Over 37 762 measured cells the proxy's rank
+#: correlation with the routed value is **-0.007** and they share 0.0 % of
+#: their log variance: the proxy is a function of elevation and slope, so it
+#: contains no drainage information at all.
 #:
-#: The size of what is being deferred: over 37 762 measured cells the proxy's
-#: rank correlation with the routed value is **-0.007**, and they share 0.0 %
-#: of their variance in log space. The proxy is a function of elevation and
-#: slope, so it contains no drainage information at all.
+#: What the deferral no longer covers is the TWI. The measured ``twi`` column
+#: below IS overlaid, and ``hazards.flood`` now prefers it over deriving one
+#: from ``flow_accumulation`` - see ``flood/config.py`` for the measured
+#: distributions and for why ``twi_reference`` needed no retune. So the
+#: quantity the flood index actually consumes is measured; only the raw
+#: accumulation count, which feeds flow concentration and ponding, is still
+#: swept.
 SWEPT_BY_DESIGN: tuple[str, ...] = (
     "flow_accumulation", "reference_elevation_m",
     "marine_exposure", "marine_exposure_index",

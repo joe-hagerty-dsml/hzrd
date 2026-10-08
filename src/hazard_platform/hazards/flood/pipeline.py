@@ -232,6 +232,11 @@ class FloodHazardPipeline:
             "flow_accumulation": _num(
                 "flow_accumulation", cfg.terrain.default_flow_accumulation,
             ),
+            # A MEASURED TWI if the support carries one, NaN otherwise. NaN
+            # rather than a default, because the point is to distinguish
+            # "measured" from "absent" - a default here would silently look
+            # like a measurement. See the use site in ``_run_panel``.
+            "twi": _num("twi", float("nan")),
             "hsg": _text("hsg", "B"),
             "awc_mm": _num("awc_mm", cfg.runoff.default_awc_mm),
         }
@@ -654,9 +659,21 @@ class FloodHazardPipeline:
 
         # Section 7: terrain routing. TWI, relief and susceptibility are
         # time-invariant, so they stay (n_cells, 1) and broadcast.
-        twi = kernels.topographic_wetness_index(
+        #
+        # A MEASURED TWI wins over one derived from ``flow_accumulation``.
+        # ``sources.dem`` routes D8 flow over a depression-filled DEM and
+        # computes ln(a/tan b) with a as specific catchment area - area per
+        # unit contour width, in metres - which is the defined quantity. The
+        # fallback feeds raw cell counts to the same formula, which is
+        # dimensionally wrong though monotone in them, and in a mock run those
+        # counts come from a proxy that is a function of elevation and slope
+        # with a rank correlation of -0.007 against routed flow. So this is
+        # not a choice between two calibrations; one of them is TWI.
+        measured_twi = support["twi"][pos][:, None]
+        derived_twi = kernels.topographic_wetness_index(
             flow_accum_col, slope_col, cfg.terrain.twi_epsilon,
         )
+        twi = np.where(np.isfinite(measured_twi), measured_twi, derived_twi)
         relief = kernels.relief_position(
             support["elevation_m"][pos][:, None],
             support["reference_elevation_m"][pos][:, None],
