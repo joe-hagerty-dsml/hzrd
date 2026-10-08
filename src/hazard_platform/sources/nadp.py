@@ -29,14 +29,29 @@ pixel to reach centres.
 What this is NOT: wet deposition only
 -------------------------------------
 NTN measures **wet** deposition - what precipitation brings down. ISO 9223's
-inputs are TOTAL deposition, wet plus dry. The omission is not uniform: near
-coasts, chloride arrives largely as dry-deposited sea-salt aerosol, and industrial
-sulfur arrives largely as dry-deposited SO2. So these values are real
-measurements that systematically UNDERSTATE total deposition, most where
-corrosivity is highest. Dry deposition would come from CASTNET, whose values are
+inputs are TOTAL deposition, wet plus dry. So these values are real
+measurements that systematically UNDERSTATE total deposition.
+
+**How much, measured rather than asserted.** This module used to say chloride
+"arrives largely as dry-deposited sea-salt aerosol" near coasts and sulfur
+"largely as dry-deposited SO2". NADP's TDep surfaces say otherwise: the dry
+share of total chloride is **8.4 %** across CONUS at the median (p90 18.9 %),
+rising to **20.0 %** within 25 km of the coast and settling near 7-8 %
+beyond 50 km. For sulfur it is **27.6 %**. So the direction was right - the
+omission does grow toward the coast, roughly tripling - and the magnitude was
+overstated: dry is the minority arm everywhere TDep measures. (TDep's dry arm
+is CMAQ output, so these shares are themselves modelled; see
+:mod:`hazard_platform.sources.tdep`.) Dry deposition would come from CASTNET, whose values are
 themselves inferred from concentrations rather than measured directly.
 
-Reported categories should therefore be read as a floor, not an estimate.
+Reported categories built on these grids alone should therefore be read as a
+floor, not an estimate - which is why
+:mod:`hazard_platform.sources.tdep` exists and is tried first. TDep publishes
+``cl_tw`` and ``s_tw``, the total deposition ISO 9223 actually specifies;
+measured at 3,086 county centroids it runs **1.36x** these wet-only chloride
+values and **1.39x** the sulfur, and moves the share of the ISO corrosivity
+span the model can express from **8.12 % to 8.91 %**. This module remains the
+fallback, and the only direct measurement of the two.
 """
 
 from __future__ import annotations

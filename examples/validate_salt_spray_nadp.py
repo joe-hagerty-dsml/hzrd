@@ -25,9 +25,15 @@ Three things are measured:
 Two scope limits are stated rather than hidden. NTN is a **wet-only** network:
 it collects precipitation, not dry fallout, so the observation is compared
 against the model's ``chloride_wet_mg_m2_day`` and says nothing about the dry
-flux - which is the larger term near the coast. And NTN sites are inland by
-design, sited away from local sources, so the very near-shore end of the
-gradient is thinly sampled.
+flux. ``validate_salt_spray_tdep.py`` covers that arm against NADP's TDep
+surfaces, and it corrected a claim this file used to make: the dry flux is
+NOT "the larger term near the coast". TDep puts dry at **5.5 %** of total
+chloride on this very transect, against the shipped model's 58 %, and
+calibrating it cut ``max_dry_flux_mg_m2_day`` 60.0 -> 4.73. The wet arm below
+is unaffected - bitwise identical - because the two maxima scale independently.
+
+And NTN sites are inland by design, sited away from local sources, so the very
+near-shore end of the gradient is thinly sampled.
 
 Usage::
 

@@ -98,14 +98,37 @@ class DepositionConfig(BaseModel):
     #: source term is normalised by the whitecap fraction at
     #: ``whitecap_reference_mps``, so these are reachable quantities.
     #:
-    #: Scaled 1.5x from the shipped 40/60 to match NADP wet chloride on 180 New
-    #: England cells, after the transport decay was calibrated. Only the WET
-    #: maximum has an observation behind it: NADP's NTN collects precipitation
-    #: and measures no dry fallout at all. The dry maximum is scaled by the
-    #: same factor to preserve the model's wet/dry partition, which means it
-    #: inherits the calibration WITHOUT independent evidence - CASTNET dry
-    #: deposition is what would test it.
-    max_dry_flux_mg_m2_day: float = Field(default=60.0, gt=0)
+    #: **The wet maximum** is 1.5x the originally shipped 60.0, fitted to NADP
+    #: NTN wet chloride on 180 New England cells after the transport decay was
+    #: calibrated. NTN is a direct measurement of the quantity, and the model
+    #: lands at a median ratio of 0.829 against it.
+    #:
+    #: **The dry maximum** was for a while the same 1.5x applied to 40.0,
+    #: purely to preserve the model's own wet/dry partition - a number with no
+    #: observation behind it, which is what ``validate_salt_spray_tdep.py``
+    #: was written to fix. Against NADP's TDep ``cl_dw`` surface on the same
+    #: 176 cells, 60.0 put the modelled dry flux at **12.7x** observed (p10
+    #: 6.2, p90 40.5) and the dry share of total deposition at **58.2 %**
+    #: against TDep's **5.5 %**. The model had dry deposition dominating where
+    #: the reference says it is a small minority even on a coastal transect.
+    #: ``dry_deposition`` is ``F_max * C * velocity_factor``, strictly linear
+    #: in this parameter, so the correction solves in closed form: 60.0 /
+    #: 12.68 = **4.73**, which puts the median ratio at 1.00 (p10 0.49, p90
+    #: 3.2) and the partition at 9.9 %.
+    #:
+    #: Read it as "moved from no evidence onto the best available reference",
+    #: not as a measurement. TDep's dry surface is CMAQ output bias-adjusted
+    #: toward CASTNET, so this is partly model-against-model. The one direct
+    #: measurement brackets it only from below: CASTNET's filter pack catches
+    #: particulate chloride and undersamples the coarse mode that carries most
+    #: sea-salt mass, so TDep dry runs 3.8x CASTNET's inland and 13.2x within
+    #: 25 km of the coast - and the chloride it does catch is 64.7 % depleted
+    #: against sodium, because sea-salt chloride volatilises as HCl.
+    #:
+    #: The wet arm is untouched by this and stays bitwise identical; what does
+    #: change is everything fed by ``total_flux`` - surface salt load and ESDD
+    #: fall 2.6x and the index reorders at Spearman 0.89 against the old one.
+    max_dry_flux_mg_m2_day: float = Field(default=4.73, gt=0)
     max_wet_flux_mg_m2_day: float = Field(default=90.0, gt=0)
     dry_wind_reference_mps: float = Field(default=10.0, gt=0)
     scavenging_reference_mm: float = Field(default=3.0, gt=0)
