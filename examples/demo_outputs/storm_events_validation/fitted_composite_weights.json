@@ -1,0 +1,168 @@
+{
+  "ridge": 0.0005,
+  "max_spread": 0.09,
+  "wind": {
+    "events": 637,
+    "rows": 309072,
+    "year": {
+      "shipped_auc": 0.8169360161073769,
+      "refit_auc": 0.8531938035148154,
+      "refit_auc_std": 0.027067157281518556,
+      "best_single": "wind_speed_max",
+      "best_single_auc": 0.9284036621812289,
+      "refit_minus_best_single": -0.0752098586664135,
+      "weight_spread_max": 0.009132529992116473,
+      "folds": 9
+    },
+    "state": {
+      "shipped_auc": 0.8457293682530115,
+      "refit_auc": 0.8729734529090738,
+      "refit_auc_std": 0.04865666021079382,
+      "best_single": "wind_speed_max",
+      "best_single_auc": 0.9194906737603394,
+      "refit_minus_best_single": -0.04651722085126564,
+      "weight_spread_max": 0.04131232206674801,
+      "folds": 9
+    },
+    "unregularised_weight_mean": {
+      "a_pressure": 0.9719,
+      "b_exceedance": 0.0249,
+      "c_variability": 0.0024,
+      "d_cumulative": 0.0008,
+      "e_fatigue": 0.0
+    },
+    "unregularised_spread_max": 0.14679066408548636,
+    "fitted_weights": {
+      "a_pressure": 0.2464,
+      "b_exceedance": 0.1976,
+      "c_variability": 0.1973,
+      "d_cumulative": 0.1903,
+      "e_fatigue": 0.1684
+    },
+    "verdict": "DO NOT SHIP"
+  },
+  "snow": {
+    "events": 453,
+    "rows": 128028,
+    "year": {
+      "shipped_auc": 0.7464873942755647,
+      "refit_auc": 0.7462084424425123,
+      "refit_auc_std": 0.07216192409592319,
+      "best_single": "cold_and_wet",
+      "best_single_auc": 0.9207899017286627,
+      "refit_minus_best_single": -0.17458145928615043,
+      "weight_spread_max": 0.010262484518689469,
+      "folds": 9
+    },
+    "state": {
+      "shipped_auc": 0.7431965138573617,
+      "refit_auc": 0.770687723269607,
+      "refit_auc_std": 0.14590784004699797,
+      "best_single": "cold_and_wet",
+      "best_single_auc": 0.9200140841499493,
+      "refit_minus_best_single": -0.14932636088034235,
+      "weight_spread_max": 0.01460385184899976,
+      "folds": 9
+    },
+    "unregularised_weight_mean": {
+      "d1_precip": 0.9995,
+      "d2_sticking": 0.0002,
+      "d3_retention": 0.0001,
+      "d4_cumulative": 0.0001,
+      "d5_chronic": 0.0,
+      "d6_anomaly": 0.0
+    },
+    "unregularised_spread_max": 0.001959182312406882,
+    "fitted_weights": {
+      "d1_precip": 0.191,
+      "d2_sticking": 0.1548,
+      "d3_retention": 0.1568,
+      "d4_cumulative": 0.1546,
+      "d5_chronic": 0.1213,
+      "d6_anomaly": 0.2214
+    },
+    "verdict": "DO NOT SHIP"
+  },
+  "soil": {
+    "events": 951,
+    "rows": 309072,
+    "year": {
+      "shipped_auc": 0.7296699209645606,
+      "refit_auc": 0.7623404908500893,
+      "refit_auc_std": 0.028271444059995036,
+      "best_single": "precipitation",
+      "best_single_auc": 0.8966444993429502,
+      "refit_minus_best_single": -0.13430400849286095,
+      "weight_spread_max": 0.051172409807694774,
+      "folds": 9
+    },
+    "state": {
+      "shipped_auc": 0.7545022253333021,
+      "refit_auc": 0.783519797632166,
+      "refit_auc_std": 0.12981615229965682,
+      "best_single": "precipitation",
+      "best_single_auc": 0.8861434293957269,
+      "refit_minus_best_single": -0.10262363176356093,
+      "weight_spread_max": 0.06520753941691443,
+      "folds": 10
+    },
+    "unregularised_weight_mean": {
+      "a_saturation": 0.9468,
+      "b_exceedance": 0.0313,
+      "c_anomaly": 0.0219,
+      "d_lateral": 0.0,
+      "e_persistence": 0.0
+    },
+    "unregularised_spread_max": 0.21253824596100535,
+    "fitted_weights": {
+      "a_saturation": 0.2075,
+      "b_exceedance": 0.1092,
+      "c_anomaly": 0.3274,
+      "d_lateral": 0.1509,
+      "e_persistence": 0.205
+    },
+    "verdict": "DO NOT SHIP"
+  },
+  "flood": {
+    "events": 951,
+    "rows": 309072,
+    "year": {
+      "shipped_auc": 0.8817582962953939,
+      "refit_auc": 0.8661075443329136,
+      "refit_auc_std": 0.016556797872056085,
+      "best_single": "flood__total_runoff_mm",
+      "best_single_auc": 0.8993726900664021,
+      "refit_minus_best_single": -0.03326514573348849,
+      "weight_spread_max": 0.009344958907844259,
+      "folds": 9
+    },
+    "state": {
+      "shipped_auc": 0.9042870137892528,
+      "refit_auc": 0.8934241635312459,
+      "refit_auc_std": 0.07581638053932888,
+      "best_single": "flood__burst_intensity",
+      "best_single_auc": 0.9108907904186504,
+      "refit_minus_best_single": -0.017466626887404524,
+      "weight_spread_max": 0.06140429071304039,
+      "folds": 10
+    },
+    "unregularised_weight_mean": {
+      "w_runoff": 0.5204,
+      "w_burst": 0.3694,
+      "w_antecedent": 0.078,
+      "w_susceptibility": 0.0322,
+      "w_ponding": 0.0,
+      "w_groundwater": 0.0
+    },
+    "unregularised_spread_max": 0.3205602056566999,
+    "fitted_weights": {
+      "w_runoff": 0.1913,
+      "w_burst": 0.2643,
+      "w_antecedent": 0.1259,
+      "w_susceptibility": 0.1155,
+      "w_ponding": 0.1988,
+      "w_groundwater": 0.1043
+    },
+    "verdict": "DO NOT SHIP"
+  }
+}
