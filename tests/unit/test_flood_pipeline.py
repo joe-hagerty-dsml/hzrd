@@ -606,3 +606,96 @@ class TestPanelCellIndependence:
                 alone,
                 skip=skip,
             )
+
+
+@pytest.mark.unit
+class TestTheMeasuredTwiWins:
+    """A ``twi`` column in the support beats one derived from flow accumulation.
+
+    ``sources.dem`` computes ln(a/tan b) with ``a`` as specific catchment area
+    in metres, which is the defined quantity. The fallback feeds raw cell
+    counts to the same formula - dimensionally wrong, though monotone in them -
+    and in a mock run those counts come from a proxy whose rank correlation
+    with routed flow is -0.007 over 37,762 cells. These are not two
+    calibrations of one thing; one of them is TWI.
+    """
+
+    @staticmethod
+    def _with_twi(twi: float | np.ndarray, **kwargs) -> pd.DataFrame:
+        support = _support(**kwargs)
+        support["twi"] = twi
+        return support
+
+    def test_a_measured_twi_changes_the_susceptibility(self) -> None:
+        met = _met()
+        derived = FloodHazardPipeline().run(met, _support())
+        # 14.0 is inside the range sources.dem produces on Rhode Island
+        # (p1 7.29 to p99 14.91) and well above the derived value here.
+        measured = FloodHazardPipeline().run(met, self._with_twi(14.0))
+        assert (
+            measured["inundation_susceptibility"].iloc[0]
+            > derived["inundation_susceptibility"].iloc[0]
+        )
+
+    def test_the_measured_value_is_used_not_merely_blended(self) -> None:
+        """Two supports differing only in flow accumulation must give the same
+        susceptibility once a measured TWI is supplied."""
+        met = _met()
+        low = FloodHazardPipeline().run(
+            met, self._with_twi(11.0, flow_accumulation=4.0),
+        )
+        high = FloodHazardPipeline().run(
+            met, self._with_twi(11.0, flow_accumulation=400.0),
+        )
+        assert low["inundation_susceptibility"].iloc[0] == pytest.approx(
+            high["inundation_susceptibility"].iloc[0],
+        )
+
+    def test_an_absent_twi_column_falls_back(self) -> None:
+        """Mock and offline runs carry no measured TWI and must still work."""
+        support = _support()
+        assert "twi" not in support.columns
+        gold = FloodHazardPipeline().run(_met(), support)
+        assert gold["inundation_susceptibility"].notna().all()
+
+    def test_a_nan_twi_falls_back_for_that_cell(self) -> None:
+        """``dem.cell_terrain`` is an outer join, so a cell can legitimately
+        have an elevation and no routed hydrology. That must fall back, not
+        produce a NaN susceptibility."""
+        gold = FloodHazardPipeline().run(
+            _met(), self._with_twi(float("nan")),
+        )
+        derived = FloodHazardPipeline().run(_met(), _support())
+        assert gold["inundation_susceptibility"].notna().all()
+        assert gold["inundation_susceptibility"].iloc[0] == pytest.approx(
+            derived["inundation_susceptibility"].iloc[0],
+        )
+
+    def test_one_nan_cell_does_not_void_the_measured_ones(self) -> None:
+        """A NaN in a vectorised panel is the kind of thing that spreads."""
+        met = pd.concat([
+            _met(cell=_panel_cell(0)), _met(cell=_panel_cell(1)),
+        ], ignore_index=True)
+        support = pd.concat([
+            self._with_twi(float("nan"), cell=_panel_cell(0)),
+            self._with_twi(14.0, cell=_panel_cell(1)),
+        ], ignore_index=True)
+        measured_both = pd.concat([
+            self._with_twi(14.0, cell=_panel_cell(0)),
+            self._with_twi(14.0, cell=_panel_cell(1)),
+        ], ignore_index=True)
+        mixed = FloodHazardPipeline().run(met, support)
+        clean = FloodHazardPipeline().run(met, measured_both)
+        assert mixed["inundation_susceptibility"].notna().all()
+        second = mixed[mixed["h3_index_res9"] == _panel_cell(1)]
+        reference = clean[clean["h3_index_res9"] == _panel_cell(1)]
+        assert second["inundation_susceptibility"].iloc[0] == pytest.approx(
+            reference["inundation_susceptibility"].iloc[0],
+        )
+
+    def test_the_reference_is_reachable_on_measured_values(self) -> None:
+        """Measured on 6,959 Rhode Island res-8 cells, 12.0 sits at the 92.4th
+        percentile of the measured TWI and at the 100th of the proxy's - so
+        under the proxy the TWI term could never express its top value."""
+        reference = FloodHazardModelConfig().terrain.twi_reference
+        assert 7.29 < reference < 14.91
