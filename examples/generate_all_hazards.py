@@ -579,7 +579,7 @@ VALIDATION_BADGES: dict[str, dict[str, str]] = {
     # conductor-mechanical or chronic-chemical processes that no public network
     # records as events - NOAA Storm Events has no code for conductor galloping,
     # line slap, snow shedding, aeolian fatigue, thermal sag or soil shrink-swell
-    # cycling, and its 51 event types were checked rather than assumed. Calling
+    # cycling, and its 54 event types were checked rather than assumed. Calling
     # that "not yet tested" implies the test exists and was skipped; it does not
     # exist, and saying so is the honest status.
     "no-observed-proxy": {
@@ -598,7 +598,10 @@ HAZARDS: list[HazardSpec] = [
             "state. A raw gridMET wind maximum scores 0.931 and beats it. The "
             "model's score is a FLOOR, not a verdict: this pipeline is written "
             "for hourly wind and gridMET supplies one record per day, so its "
-            "gust and duration terms see a single value where they expect 24."
+            "gust and duration terms see a single value where they expect 24. "
+            "REFITTING THE WEIGHTS DOES NOT CLOSE THE GAP: blocked CV reaches "
+            "0.873 by state against the wind maximum's 0.919, still -0.047 "
+            "short, so the shipped weights were not the problem."
         ),
     ),
     HazardSpec(
@@ -641,7 +644,10 @@ HAZARDS: list[HazardSpec] = [
             "precision - 0.0299 against precipitation's 0.0174 - so it is "
             "better than they are at the top of the ranking and worse across "
             "the whole of it, which is the ordering an alerting threshold "
-            "cares about and AUC averages away."
+            "cares about and AUC averages away. Refitting the six weights "
+            "reaches 0.771 by state against cold-and-wet's 0.920 - still "
+            "-0.149, the widest gap of the four composites tested, so the "
+            "hand-chosen weights were not what held it back."
         ),
     ),
     HazardSpec(
@@ -649,12 +655,13 @@ HAZARDS: list[HazardSpec] = [
         validation="validated-with-caveats",
         validation_note=(
             "vs NOAA Storm Events Flood / Flash Flood as a LOOSE proxy, 95 "
-            "counties, 951 events: AUC 0.719 against 0.895 for raw "
+            "counties, 951 events: AUC 0.733 against 0.895 for raw "
             "precipitation. The proxy is the main caveat - a flood report is "
             "evidence that water arrived somewhere, not that this cell's soil "
             "profile was saturated - so this is weak evidence either way. Soil "
             "moisture stations (SCAN, USCRN) are the measurement that would "
-            "settle it."
+            "settle it. Refitting the five weights reaches 0.784 by state "
+            "against precipitation's 0.886, still -0.103 short."
         ),
     ),
     HazardSpec(
@@ -695,7 +702,7 @@ HAZARDS: list[HazardSpec] = [
         "snow_shedding_support_index", "Tealgrn",
         validation="no-observed-proxy",
         validation_note=(
-            "No observed proxy exists. Storm Events' 51 event types were "
+            "No observed proxy exists. Storm Events' 54 event types were "
             "enumerated and none records conductor snow shedding - the unloading "
             "is mechanical and goes unreported unless it causes an outage. Doubly "
             "blocked: this model also rests on asset attributes (span, attachment "
@@ -731,7 +738,14 @@ HAZARDS: list[HazardSpec] = [
             "when any one of them is running high. Against Storm Events flood "
             "reports the same model scores 0.885 to precipitation's 0.895 - a "
             "tie - but that label is partly a map of where people live, which "
-            "is the reason for preferring the gauges."
+            "is the reason for preferring the gauges. Refitting the six "
+            "weights against those reports is SHARPER than the tie suggests: "
+            "the best single predictor is one of the index's OWN components, "
+            "burst_intensity at 0.911 by state against the composite's 0.904 "
+            "and a refit's 0.893. The composite is diluted by its weaker "
+            "terms rather than beaten from outside - unregularised, runoff "
+            "and burst take ~0.88 of the weight while ponding goes to exactly "
+            "0."
         ),
     ),
     HazardSpec(
@@ -766,9 +780,12 @@ HAZARDS: list[HazardSpec] = [
             "contrast x8.0 against x8.4. Before calibration the same model ran "
             "2,427x LOW while still correlating at Spearman +0.62: the source term "
             "used the raw whitecap fraction as though 100 % whitecap coverage were "
-            "reachable, and the inland decay length was 2 km. Only the WET flux has "
-            "an observation - NTN measures no dry deposition - so the dry term "
-            "inherits the calibration with no independent evidence."
+            "reachable, and the inland decay length was 2 km. The DRY flux is "
+            "calibrated separately against NADP TDep, which had the shipped model "
+            "12.7x high and splitting deposition 58 % dry against TDep's 5.5 %; "
+            "cutting the dry maximum 60.0 -> 4.73 mg/m2/day puts the ratio at 1.00. "
+            "TDep's dry arm is CMAQ bias-adjusted toward CASTNET, so that half is "
+            "model-against-model and weaker than the NTN wet comparison."
         ),
     ),
     HazardSpec(

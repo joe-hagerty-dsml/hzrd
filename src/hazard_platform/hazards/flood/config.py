@@ -177,21 +177,79 @@ class HazardIndexConfig(BaseModel):
     the label responds to, so the apparent gain was the missing third of it.
     See ``examples/fit_terrain_v2.py``.
 
-    **Routed flow accumulation is available and is NOT substituted.**
-    ``sources.dem`` routes D8 flow over a depression-filled DEM, and the
-    synthesised proxy in ``orchestration.state_runner`` has a rank correlation
-    of **-0.007** with it over 37 762 Rhode Island cells - the proxy is a
-    function of elevation and slope, so it carries no drainage information at
-    all. The routed value rides along as ``flow_accumulation_dem`` and
-    ``use_routed_flow=True`` switches it in.
+    **The measured TWI is now used where one exists.** This was deferred for
+    a while on the grounds that switching would silently retune
+    :attr:`TerrainConfig.twi_reference`. Measured rather than assumed, on
+    6 959 Rhode Island res-8 cells, that worry turns out to be both smaller
+    and stranger than it looked:
 
-    It is off by default because :attr:`TerrainConfig.twi_reference` is tuned
-    against the proxy's scale: the proxy is clipped to [1, 500] "arbitrary
-    units" while a routed count reaches 133 606 cells, so swapping the input
-    shifts every TWI by a large constant and silently retunes a calibrated
-    threshold. Switching it is a recalibration, and there is as yet no
-    outcome-based evidence that it improves the index - the terrain fits above
-    found none.
+    ==========================  =======  =========================
+    TWI source                  median   where 12.0 sits
+    ==========================  =======  =========================
+    proxy flow accumulation        5.58   100.0th pct - NEVER saturates
+    1-D formula on routed counts   7.17    98.0th pct
+    measured raster ln(a/tan b)    8.57    92.4th pct - 7.6 % saturate
+    ==========================  =======  =========================
+
+    So the shipped reference needs no retune: on the measured distribution it
+    lands at the 92nd percentile, which is a sensible place for a saturating
+    term. On the PROXY distribution it was unreachable - the TWI term could
+    never express its top value, making it a linear rescaling of a quantity
+    that carries no drainage information. ``sources.dem``'s routed D8 flow has
+    a rank correlation of **-0.007** with that proxy over 37 762 cells.
+
+    The pipeline therefore prefers a ``twi`` column from the support and falls
+    back to deriving one from ``flow_accumulation``. ``sources.dem`` computes
+    ln(a/tan b) with ``a`` as specific catchment area - area per unit contour
+    width, in metres - which is the defined quantity; the fallback feeds raw
+    cell counts to the same formula, dimensionally wrong though monotone in
+    them. This is a correctness fix, not a calibration choice.
+
+    **It buys no measured skill, and that is reported rather than hidden.**
+    Against observed USGS high-flow exceedance on 31 Rhode Island gauges the
+    pooled AUC moves 0.7642 -> 0.7649 and the per-gauge mean 0.7767 -> 0.7768.
+    Two reasons, both structural. The term is one of three inside a static
+    per-cell susceptibility carrying weight ``w_susceptibility``, so the index
+    itself only reorders at Spearman 0.9997. And a static per-cell term cannot
+    change a within-gauge ranking at all, while the label is each gauge's own
+    95th percentile - so this validation is close to blind to the change by
+    construction. Across cells the two TWIs rank at only rho = 0.50, which is
+    where the difference actually lives; both divide by tan(slope), and that
+    shared slope term is what keeps even that correlation as high as it is.
+
+    ``flow_accumulation`` itself is still the proxy in a mock run, and
+    ``use_routed_flow=True`` in ``orchestration.state_runner`` switches the
+    column as well for the other terms that read it - flow concentration and
+    ponding.
+
+    **Refitting these weights does not help, measured.**
+    ``examples/fit_composite_weights.py`` fits them to NOAA Storm Events with
+    blocked cross-validation, against the bar that matters: the best SINGLE
+    predictor available, counting the shipped index, every baseline and every
+    individual component. Scoring a refit against the hand-chosen weights is
+    the comfortable comparison and says nothing - a refit almost always wins
+    that one.
+
+    Over 951 events on 94 counties, 2012-2020 the result is sharper than the
+    old "ties precipitation" summary. The shipped index scores 0.904 by
+    state, a refit reaches 0.893 - and the best single predictor is one of the
+    index's OWN components: ``burst_intensity`` at **0.911**, with
+    ``total_runoff_mm`` at 0.899 by year. Both beat the composite that
+    contains them. The composite is diluted by its weaker terms rather than
+    beaten by an outside baseline, and the unregularised fit says the same
+    thing from the other direction: runoff and burst take ~0.88 of the weight
+    between them while ponding goes to exactly 0 and susceptibility to 0.03.
+    That is consistent with the terrain work's finding that a static per-cell
+    term cannot help a within-unit score.
+
+    Nothing was shipped. Two cautions for anyone re-running it. The fitted
+    weights come out close to uniform at the default ridge and that is a
+    regularisation artefact, not evidence the terms are equally informative:
+    a rare-event log loss is tiny, so the penalty dominates. Unregularised
+    they differentiate sharply and the across-fold spread blows up, i.e. they
+    are then fitted to the folds. And the verdict is unchanged across three
+    orders of magnitude of ridge, which is what makes this a robust null
+    rather than an artefact.
     """
 
     w_runoff: float = 0.25

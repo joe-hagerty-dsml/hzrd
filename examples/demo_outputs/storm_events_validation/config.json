@@ -30,9 +30,6 @@
       "Extreme Cold/Wind Chill",
       "Cold/Wind Chill"
     ],
-    "frost_heave": [
-      "Frost/Freeze"
-    ],
     "flood": [
       "Flood",
       "Flash Flood"
@@ -43,7 +40,6 @@
     ]
   },
   "proxy_notes": {
-    "frost_heave": "Frost/Freeze warnings mark freezing conditions, not measured soil heave",
     "soil": "Flooding is a LOOSE proxy for soil saturation: saturated soil contributes to a flood but does not cause one alone, and floods occur on unsaturated ground. Read a modest score here as weaker evidence than the same number for flood itself."
   }
 }

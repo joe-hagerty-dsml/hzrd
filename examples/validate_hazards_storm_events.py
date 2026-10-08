@@ -95,6 +95,50 @@ THERMAL_TERMS = (
     "temperature_anomaly",              # c8
 )
 
+#: The terms each composite actually blends, named by their GOLD column.
+#:
+#: The pipelines min-max normalise these into ``_*_norm`` intermediates and
+#: drop those before writing gold, so a fit has to start from the source
+#: columns and renormalise. Carrying only the final index instead - which is
+#: what this harness did for every target but thermal - means a fit can only
+#: blend the POST-SIGMOID output, which is both a weaker test and a different
+#: model shape from the repo's ``sigmoid(weighted sum - center)`` convention.
+#: Four composites that fail to beat one of their own inputs cannot be
+#: diagnosed, let alone refitted, without these.
+WIND_TERMS = (
+    "dynamic_pressure_pa",        # c1
+    "exceedance_count_7d",        # c2
+    "variability_7d",             # c3
+    "windowed_cumulative_7d",     # c4
+    "fatigue_damage",             # c5
+)
+
+SNOW_TERMS = (
+    "wet_snow_precipitation",       # c1
+    "sticking_efficiency",          # c2
+    "wetness_retention",            # c3
+    "cumulative_snow_exposure_7d",  # c4
+    "chronic_snow_functional",      # c5
+    "snow_anomaly",                 # c6
+)
+
+SOIL_TERMS = (
+    "saturation_ratio_adjusted",  # c1
+    "exceedance_count_7d",        # c2
+    "anomaly_theta",              # c3
+    "cumulative_surplus_fc",      # c4
+    "wet_day_count_7d",           # c5
+)
+
+FLOOD_TERMS = (
+    "total_runoff_mm",              # c1
+    "burst_intensity",              # c2
+    "antecedent_wetness_index",     # c3
+    "inundation_susceptibility",    # c4
+    "ponding_proxy_mm",             # c5
+    "shallow_groundwater_proxy",    # c6
+)
+
 STATES = ("RI", "MA", "KS", "NE", "CA", "GA", "AL", "MT", "CO", "OK")
 
 START = datetime.date(2010, 1, 1)
@@ -141,6 +185,7 @@ TARGETS: tuple[Target, ...] = (
         event_types=("High Wind", "Strong Wind"),
         predictors=("hazard_index",),
         baselines=("wind_speed_max", "gust_estimate"),
+        components=WIND_TERMS,
     ),
     Target(
         key="snow", label="Wet Snow",
@@ -148,6 +193,7 @@ TARGETS: tuple[Target, ...] = (
         predictors=("snow_hazard_index",),
         baselines=("precipitation", "cold_and_wet"),
         months=COLD_MONTHS,
+        components=SNOW_TERMS,
     ),
     # Heat and cold are scored SEPARATELY and deliberately. Pooling them hides
     # the defect: measured on a controlled -25 C to +40 C sweep this index runs
@@ -195,12 +241,14 @@ TARGETS: tuple[Target, ...] = (
         event_types=("Flood", "Flash Flood"),
         predictors=("flood_hazard_index",),
         baselines=("precipitation", "liquid_precipitation_mm"),
+        components=FLOOD_TERMS,
     ),
     Target(
         key="soil", label="Soil Saturation",
         event_types=("Flood", "Flash Flood"),
         predictors=("hazard_index",),
         baselines=("precipitation",),
+        components=SOIL_TERMS,
         proxy_note=(
             "Flooding is a LOOSE proxy for soil saturation: saturated soil "
             "contributes to a flood but does not cause one alone, and floods "
@@ -419,18 +467,26 @@ def main(argv: list[str] | None = None) -> int:
     sample["month"] = sample["date"].dt.month
     sample = sample[sample["date"] >= pd.Timestamp(SCORE_FROM)].reset_index(drop=True)
 
+    # The labels are attached to the PERSISTED sample, not only to the frame
+    # each target is scored on. Without them the sample is scoreable but not
+    # re-fittable: anything downstream - a weight fit, a feature-set change,
+    # a new metric - has to re-fetch and re-join Storm Events to recover the
+    # outcome, and will do it slightly differently. One target's month filter
+    # stays a scoring-time concern, since the column itself is month-agnostic.
+    for target in TARGETS:
+        column = f"event__{target.tag}"
+        flags = labels[labels["event_type"].isin(target.event_types)]
+        flags = flags.assign(**{column: True})[
+            ["fips", "date", column]
+        ].drop_duplicates(["fips", "date"])
+        sample = sample.merge(flags, on=["fips", "date"], how="left")
+        sample[column] = sample[column].fillna(value=False).astype(bool)
+
     tables = []
     for target in TARGETS:
-        flags = labels[labels["event_type"].isin(target.event_types)]
-        flags = flags.assign(**{f"event__{target.tag}": True})[
-            ["fips", "date", f"event__{target.tag}"]
-        ].drop_duplicates(["fips", "date"])
-        part = sample.merge(flags, on=["fips", "date"], how="left")
-        part[f"event__{target.tag}"] = (
-            part[f"event__{target.tag}"].fillna(value=False).astype(bool)
-        )
-        part = part[part["month"].isin(target.months)]
-        if part[f"event__{target.tag}"].sum() == 0:
+        column = f"event__{target.tag}"
+        part = sample[sample["month"].isin(target.months)]
+        if part[column].sum() == 0:
             print(f"  {target.label}: no events in the sample; not scored")
             continue
         tables.append(score_target(part, target))
