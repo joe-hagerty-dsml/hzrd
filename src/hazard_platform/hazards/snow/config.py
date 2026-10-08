@@ -70,7 +70,32 @@ class ChronicConfig(BaseModel):
 
 
 class HazardIndexConfig(BaseModel):
-    """Hazard index component weights (Section 13)."""
+    """Hazard index component weights (Section 13).
+
+    **Refitting these weights does not help, measured.**
+    ``examples/fit_composite_weights.py`` fits them to NOAA Storm Events with
+    blocked cross-validation, against the bar that matters: the best SINGLE
+    predictor available, counting the shipped index, every baseline and every
+    individual component. Scoring a refit against the hand-chosen weights is
+    the comfortable comparison and says nothing - a refit almost always wins
+    that one.
+
+    Over 453 events on 94 counties, 2012-2020: the shipped index scores 0.743
+    by state, a refit reaches 0.771, and a two-line ``cold_and_wet``
+    predictor - precipitation times a near-freezing temperature window -
+    scores **0.920**. The refit loses by 0.149, the widest gap of the four
+    composites tested. This is the same finding ice produced, and the same
+    response applies: report it rather than refit until the composite wins.
+
+    Nothing was shipped. Two cautions for anyone re-running it. The fitted
+    weights come out close to uniform at the default ridge and that is a
+    regularisation artefact, not evidence the terms are equally informative:
+    a rare-event log loss is tiny, so the penalty dominates. Unregularised
+    they differentiate sharply and the across-fold spread blows up, i.e. they
+    are then fitted to the folds. And the verdict is unchanged across three
+    orders of magnitude of ridge, which is what makes this a robust null
+    rather than an artefact.
+    """
 
     d1_precip: float = Field(default=0.25, description="Wet snow precipitation weight")
     d2_sticking: float = Field(default=0.15, description="Sticking efficiency weight")

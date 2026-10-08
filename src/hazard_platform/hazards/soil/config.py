@@ -100,7 +100,32 @@ class ClimatologyConfig(BaseModel):
 
 
 class HazardIndexConfig(BaseModel):
-    """Hazard index component weights."""
+    """Hazard index component weights.
+
+    **Refitting these weights does not help, measured.**
+    ``examples/fit_composite_weights.py`` fits them to NOAA Storm Events with
+    blocked cross-validation, against the bar that matters: the best SINGLE
+    predictor available, counting the shipped index, every baseline and every
+    individual component. Scoring a refit against the hand-chosen weights is
+    the comfortable comparison and says nothing - a refit almost always wins
+    that one.
+
+    Over 951 events on 94 counties, 2012-2020: the shipped index scores 0.755
+    by state, a refit reaches 0.784, and raw ``precipitation`` scores
+    **0.886**. The refit loses by 0.103. Read with the proxy caveat already
+    attached to this hazard - the label is Flood / Flash Flood, a loose proxy
+    for saturation - so the gap is partly that precipitation predicts FLOODS
+    better than a saturation index does, which is not quite the same claim.
+
+    Nothing was shipped. Two cautions for anyone re-running it. The fitted
+    weights come out close to uniform at the default ridge and that is a
+    regularisation artefact, not evidence the terms are equally informative:
+    a rare-event log loss is tiny, so the penalty dominates. Unregularised
+    they differentiate sharply and the across-fold spread blows up, i.e. they
+    are then fitted to the folds. And the verdict is unchanged across three
+    orders of magnitude of ridge, which is what makes this a robust null
+    rather than an artefact.
+    """
 
     a_saturation: float = Field(default=0.30, description="Saturation ratio weight")
     b_exceedance: float = Field(default=0.20, description="Threshold exceedance weight")
