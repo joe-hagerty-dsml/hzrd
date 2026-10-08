@@ -389,3 +389,106 @@ def test_run_hazards_dict_form_still_returns_every_gold() -> None:
         sr._HAZARD_SEQUENCE = original
     assert sorted(got) == sorted(names)
 
+
+
+@pytest.mark.unit
+class TestTheDepositionTiers:
+    """Corrosion's ISO 9223 chemistry comes from the best source reachable.
+
+    The tiers are not interchangeable and the difference is not cosmetic:
+    TDep supplies the TOTAL deposition ISO 9223 specifies, NTN supplies only
+    the wet arm, and a run that silently fell back would report categories
+    that are a floor while looking identical to one that did not. So the tier
+    actually used is returned, not just logged.
+    """
+
+    LATS = np.array([41.8, 42.0])
+    LONS = np.array([-71.4, -72.0])
+
+    @staticmethod
+    def _grid(value: float):
+        from hazard_platform.sources.nadp import DepositionGrid
+
+        return DepositionGrid(
+            values=np.full((800, 1200), value), ion="x", year=2019,
+            origin_x=-2364000.0, origin_y=3174000.0, pixel_size_m=4000.0,
+        )
+
+    def test_tdep_total_is_preferred(self, monkeypatch, tmp_path) -> None:
+        from hazard_platform.orchestration import state_runner
+
+        monkeypatch.setattr(
+            state_runner._tdep, "fetch_tdep_grid",
+            lambda *a, **k: self._grid(1.0),
+        )
+        chloride, sulfur, source = state_runner._sample_deposition(
+            self.LATS, self.LONS, tmp_path,
+        )
+        assert source == "NADP TDep total"
+        # 1 kg/ha/yr of chloride is 100/365.25 mg/m2/day.
+        assert chloride[0] == pytest.approx(100.0 / 365.25)
+        # ...and 1 kg-S/ha/yr is that times 64.06/32.06 as SO2.
+        assert sulfur[0] == pytest.approx(100.0 / 365.25 * 64.06 / 32.06)
+
+    def test_the_sulfur_stoichiometry_differs_from_the_ntn_path(self) -> None:
+
+        """TDep's total is elemental S; NTN measures the sulfate ion.
+
+        Using NTN's factor on ``s_tw`` would understate sulfur threefold, and
+        both are plausible-looking numbers in the same units.
+        """
+        from hazard_platform.sources import nadp, tdep
+
+        assert tdep.SULFUR_TO_SO2 == pytest.approx(1.998, abs=1e-3)
+        assert nadp.SULFATE_TO_SO2 == pytest.approx(0.667, abs=1e-3)
+        assert tdep.SULFUR_TO_SO2 / nadp.SULFATE_TO_SO2 == pytest.approx(
+            3.0, abs=0.01,
+        )
+
+    def test_an_unreachable_tdep_falls_back_to_ntn_wet(
+        self, monkeypatch, tmp_path,
+    ) -> None:
+        from hazard_platform.orchestration import state_runner
+
+        def boom(*args, **kwargs):
+            raise OSError("gaftp is down")
+
+        monkeypatch.setattr(state_runner._tdep, "fetch_tdep_grid", boom)
+        monkeypatch.setattr(
+            state_runner._nadp, "fetch_deposition_grid",
+            lambda *a, **k: self._grid(1.0),
+        )
+        chloride, sulfur, source = state_runner._sample_deposition(
+            self.LATS, self.LONS, tmp_path,
+        )
+        assert source == "NADP NTN wet"
+        assert chloride[0] == pytest.approx(100.0 / 365.25)
+        assert sulfur[0] == pytest.approx(100.0 / 365.25 * (32.06 / 96.06)
+                                          * (64.06 / 32.06))
+
+    def test_both_unreachable_reports_constant_and_returns_nothing(
+        self, monkeypatch, tmp_path,
+    ) -> None:
+        from hazard_platform.orchestration import state_runner
+
+        def boom(*args, **kwargs):
+            raise OSError("offline")
+
+        monkeypatch.setattr(state_runner._tdep, "fetch_tdep_grid", boom)
+        monkeypatch.setattr(state_runner._nadp, "fetch_deposition_grid", boom)
+        chloride, sulfur, source = state_runner._sample_deposition(
+            self.LATS, self.LONS, tmp_path,
+        )
+        assert (chloride, sulfur, source) == (None, None, "constant")
+
+    def test_a_failed_tier_never_raises(self, monkeypatch, tmp_path) -> None:
+        from hazard_platform.orchestration import state_runner
+
+        """Deposition is an enrichment, not a dependency; losing it must not
+        take a whole state run down."""
+        def boom(*args, **kwargs):
+            raise RuntimeError("TDep did not return a zip")
+
+        monkeypatch.setattr(state_runner._tdep, "fetch_tdep_grid", boom)
+        monkeypatch.setattr(state_runner._nadp, "fetch_deposition_grid", boom)
+        state_runner._sample_deposition(self.LATS, self.LONS, tmp_path)

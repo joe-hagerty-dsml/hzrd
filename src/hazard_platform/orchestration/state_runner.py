@@ -70,6 +70,7 @@ from hazard_platform.orchestration.state_bbox import (
 from hazard_platform.sources import GridMETReader
 from hazard_platform.sources import landcover as _nlcd
 from hazard_platform.sources import nadp as _nadp
+from hazard_platform.sources import tdep as _tdep
 from hazard_platform.sources.base import ReadRequest
 from hazard_platform.sources.cache import SourceCache, default_cache_dir
 from hazard_platform.sources.dem import (
@@ -1094,6 +1095,60 @@ def _coast_bearing_proxy(sup: pd.DataFrame) -> pd.Series:
 NADP_DEPOSITION_YEAR = 2019
 
 
+def _sample_deposition(
+    lats: np.ndarray, lons: np.ndarray, root: Path,
+) -> tuple[np.ndarray | None, np.ndarray | None, str]:
+    """Chloride and SO2-equivalent deposition, from the best source reachable.
+
+    Returns ``(chloride, so2_equivalent, source_name)`` in mg/(m^2 day), or
+    ``(None, None, ...)`` when nothing is reachable. Tiers are tried in order
+    and the one used is returned so the caller can name it: a run that quietly
+    fell back to wet-only would report ISO 9223 categories that are a floor
+    while looking identical to one that did not.
+    """
+    try:
+        chloride = _tdep.fetch_tdep_grid(
+            _tdep.CHLORIDE_TOTAL, NADP_DEPOSITION_YEAR,
+            cache_dir=root / "tdep",
+        )
+        sulfur = _tdep.fetch_tdep_grid(
+            _tdep.SULFUR_TOTAL, NADP_DEPOSITION_YEAR, cache_dir=root / "tdep",
+        )
+    except Exception as exc:
+        logger.warning(
+            "TDep total deposition unavailable (%s: %s); falling back to NTN "
+            "wet deposition, which understates total most on the coast",
+            type(exc).__name__, exc,
+        )
+    else:
+        return (
+            _tdep.mg_m2_day(chloride.sample_points(lats, lons)),
+            # NOT the NTN stoichiometry: TDep's total is elemental sulfur
+            # while NTN measures the sulfate ion.
+            _tdep.sulfur_dioxide_mg_m2_day(sulfur.sample_points(lats, lons)),
+            "NADP TDep total",
+        )
+
+    try:
+        chloride = _nadp.fetch_deposition_grid(
+            _nadp.CHLORIDE, NADP_DEPOSITION_YEAR, cache_dir=root / "nadp",
+        )
+        sulfate = _nadp.fetch_deposition_grid(
+            _nadp.SULFATE, NADP_DEPOSITION_YEAR, cache_dir=root / "nadp",
+        )
+    except Exception as exc:  # never fatal, as with every other real layer
+        logger.warning(
+            "NADP deposition unavailable (%s: %s); corrosion falls back to "
+            "constant chemistry", type(exc).__name__, exc,
+        )
+        return None, None, "constant"
+    return (
+        _nadp.chloride_mg_m2_day(chloride.sample_points(lats, lons)),
+        _nadp.sulfur_dioxide_mg_m2_day(sulfate.sample_points(lats, lons)),
+        "NADP NTN wet",
+    )
+
+
 def _chem_frame_from_met(
     met: pd.DataFrame, *, cache: SourceCache | None = None,
 ) -> pd.DataFrame:
@@ -1105,11 +1160,30 @@ def _chem_frame_from_met(
     express 3.5 % of the real corrosivity span, with no marine, industrial or
     urban gradient. They remain as the offline fallback.
 
-    Two honest limits on what NADP fixes. The grids are **wet deposition only**,
-    while ISO 9223's inputs are wet plus dry - and sea salt and SO2 arrive
-    largely dry, so the measured values understate total deposition most where
-    corrosivity is highest. And they are **annual**, so every day of a run gets
-    that year's value; there is no seasonal cycle in deposition here.
+    Three tiers, best first, each one logged so a run says which it used:
+
+    1.  **NADP TDep total deposition** (``cl_tw``, ``s_tw``), which is what
+        ISO 9223 actually asks for - wet plus dry. Note ``s_tw`` is elemental
+        sulfur, not sulfate: there IS no ``so4_tw``, and applying NTN's
+        sulfate stoichiometry to it would understate sulfur threefold.
+    2.  **NTN wet deposition**, if TDep is unreachable. This is a direct
+        measurement but of only one arm, so wet-only understates total
+        deposition - by a measured 8.4 % of total chloride across CONUS,
+        rising to 20.0 % within 25 km of the coast, and 27.6 % for sulfur.
+        The omission grows toward the coast, which is where corrosivity is
+        highest. Categories built on this tier are a floor.
+    3.  **Constants**, offline.
+
+    TDep is a measurement-model fusion rather than a measurement - its dry arm
+    is CMAQ bias-adjusted toward CASTNET - so tier 1 trades a weaker
+    provenance for the right quantity. That is the correct trade here, because
+    ISO 9223's dose-response was fitted against total deposition, and feeding
+    it wet-only is a units error dressed as conservatism. The fusion is
+    anchored: TDep's own wet arm agrees with NTN's to log-log r = 0.983 and a
+    median ratio of 0.994 over 74 CASTNET sites.
+
+    Still annual either way, so every day of a run gets that year's value;
+    there is no seasonal cycle in deposition here.
 
     The measured fields are written to their own ``iso_*`` columns rather than
     overwriting the loading inputs, because the loading blend mixes deposition
@@ -1130,30 +1204,18 @@ def _chem_frame_from_met(
             "and the corrosion rate falls back to constant chemistry",
         )
         return out
-    try:
-        # The hazard-runner lambdas carry no cache, so fall back to the
-        # configured cache root rather than refetching 2 MB grids per run.
-        root = (cache.root if cache is not None else default_cache_dir()) / "nadp"
-        chloride = _nadp.fetch_deposition_grid(
-            _nadp.CHLORIDE, NADP_DEPOSITION_YEAR, cache_dir=root,
-        )
-        sulfate = _nadp.fetch_deposition_grid(
-            _nadp.SULFATE, NADP_DEPOSITION_YEAR, cache_dir=root,
-        )
-    except Exception as exc:  # never fatal, as with every other real layer
-        logger.warning(
-            "NADP deposition unavailable (%s: %s); corrosion falls back to "
-            "constant chemistry", type(exc).__name__, exc,
-        )
-        return out
-
+    # The hazard-runner lambdas carry no cache, so fall back to the
+    # configured cache root rather than refetching 2 MB grids per run.
+    root = cache.root if cache is not None else default_cache_dir()
     cells = met[["h3_index_res9", "centroid_lat", "centroid_lon"]].drop_duplicates(
         "h3_index_res9",
     )
     lats = cells["centroid_lat"].to_numpy(dtype=float)
     lons = cells["centroid_lon"].to_numpy(dtype=float)
-    cl_mg = _nadp.chloride_mg_m2_day(chloride.sample_points(lats, lons))
-    s_mg = _nadp.sulfur_dioxide_mg_m2_day(sulfate.sample_points(lats, lons))
+
+    cl_mg, s_mg, source = _sample_deposition(lats, lons, root)
+    if cl_mg is None:
+        return out
     by_cell_cl = dict(zip(cells["h3_index_res9"], cl_mg, strict=True))
     by_cell_s = dict(zip(cells["h3_index_res9"], s_mg, strict=True))
     out["iso_chloride_deposition_mg_m2_day"] = out["h3_index_res9"].map(by_cell_cl)
@@ -1162,9 +1224,9 @@ def _chem_frame_from_met(
     )
     measured = int(out["iso_chloride_deposition_mg_m2_day"].notna().sum())
     logger.info(
-        "NADP %d deposition: %d of %d rows measured; chloride %.3f-%.3f, "
+        "%s %d deposition: %d of %d rows measured; chloride %.3f-%.3f, "
         "SO2-equivalent %.3f-%.3f mg/m2/day",
-        NADP_DEPOSITION_YEAR, measured, len(out),
+        source, NADP_DEPOSITION_YEAR, measured, len(out),
         float(np.nanmin(cl_mg)) if measured else float("nan"),
         float(np.nanmax(cl_mg)) if measured else float("nan"),
         float(np.nanmin(s_mg)) if measured else float("nan"),
