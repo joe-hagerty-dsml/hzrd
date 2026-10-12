@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -92,6 +93,8 @@ SAMPLE = (
     / "sample.parquet"
 )
 OUTPUT = Path(__file__).parent / "demo_outputs" / "storm_events_validation"
+
+logger = logging.getLogger(__name__)
 
 GROUPS = ("year", "state")
 
@@ -254,6 +257,42 @@ def build_label(
     return out.copy()
 
 
+def assert_sample_matches_config(frame: pd.DataFrame) -> None:
+    """Refuse to fit a sample that is not the one ``config.json`` describes.
+
+    ``sample.parquet`` is gitignored and regenerable, while ``scores.csv`` and
+    ``config.json`` are tracked - so a smaller re-run (``--counties-per-state
+    2`` while testing something) silently leaves a local sample that disagrees
+    with the committed scores. Fitting on it produces real-looking weights
+    from a fraction of the data and says nothing about it.
+
+    This has already happened once: a determinism check overwrote the
+    95-county sample with a 20-county one, and only the tracked files could be
+    restored from git.
+    """
+    config_path = OUTPUT / "config.json"
+    if not config_path.exists():
+        logger.warning(
+            "no config.json beside the sample; cannot verify it is the run "
+            "the committed scores describe",
+        )
+        return
+    expected = json.loads(config_path.read_text()).get("counties")
+    if expected is None:
+        return
+    found = int(frame["fips"].nunique())
+    # config.json records the counties SELECTED; a few yield no gridMET land
+    # cells and are skipped, so a small shortfall is expected and a large one
+    # is a different run.
+    if found < expected - 5:
+        raise SystemExit(
+            f"sample.parquet holds {found} counties but config.json describes "
+            f"{expected}. This is a smaller run than the committed scores "
+            f"came from - re-run validate_hazards_storm_events.py with the "
+            f"full roster before fitting."
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Refit each composite and report whether it beats its best ingredient."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -270,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
               "validate_hazards_storm_events.py first")
         return 1
     frame = pd.read_parquet(SAMPLE)
+    assert_sample_matches_config(frame)
     wanted = {h.strip() for h in args.hazards.split(",") if h.strip()}
     report: dict[str, object] = {"ridge": args.ridge,
                                  "max_spread": args.max_spread}
