@@ -42,6 +42,33 @@ sparse label. A high score is not ambiguous.
 Usage::
 
     python examples/validate_hazards_storm_events.py [--counties-per-state 5]
+
+Determinism, verified rather than assumed
+-----------------------------------------
+Two independent runs of this harness over the same 20-county roster produce
+**bitwise identical** output: every numeric column of ``sample.parquet`` and
+all twelve scores agree exactly. Worth pinning, because the run is threaded
+and the measured-layer memo in ``examples/real_support.py`` has a
+check-then-act race: with six workers, six threads call ``load()`` before any
+of them populates ``_LAYER_MEMO``, so the 3DEP read happens six times instead
+of once. That is wasted work - one redundant DEM read per worker - and it is
+NOT a correctness problem, because every thread is asked for the same state,
+resolution and pixel size and so computes the same layers. The determinism
+check is what establishes that rather than arguing it.
+
+A caution on comparing scores across time
+-----------------------------------------
+The committed ``scores.csv`` ages even when nobody touches this file. Between
+the 2026-09-30 run and the 2026-10-08 one, soil moved **0.7191 -> 0.7335**,
+flood 0.8848 -> 0.8845 and wind +0.0003, while snow and thermal were
+identical; frost_heave vanished because it had been removed from
+:data:`TARGETS` after the earlier run. The soil delta is attributable to the
+commit window and **not** to any single commit that has been identified - an
+earlier note claimed the DEM corrections, which the RI gold comparison argues
+against, since soil moved 0.0000 there on measured Rhode Island terrain. So:
+date a committed artefact against the commits in its window before
+attributing a delta, and do not narrow the attribution further than the
+evidence does.
 """
 
 from __future__ import annotations

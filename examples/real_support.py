@@ -196,6 +196,17 @@ def load(
     them, so a dashboard shows exactly what a real state run would.
 
     Memoised per ``(state, resolution, cache root)``; see :data:`_LAYER_MEMO`.
+
+    **The memo is check-then-act and not thread-safe.** Called from a threaded
+    harness - ``validate_hazards_storm_events.py`` uses six workers - every
+    thread can miss the memo before any of them populates it, so the 3DEP read
+    happens once per worker instead of once. Measured: six DEM reads for a
+    20-county run. That is wasted work and NOT a correctness problem, because
+    each thread asks for the same state, resolution and pixel size and so
+    computes identical layers; the harness's determinism check confirms the
+    output is bitwise identical across runs. A lock would remove the waste,
+    but it would also serialise the first read behind one thread, so the
+    trade is deliberate rather than overlooked.
     """
     if not enabled():
         logger.info("real support disabled by HZRD_DEMO_REAL_SUPPORT")
