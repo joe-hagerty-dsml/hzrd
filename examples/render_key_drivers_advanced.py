@@ -4,7 +4,7 @@ Builds on ``render_key_drivers_dashboard.py`` with three new pillars:
 
   • **Analytical formulas & symbolic derivatives** — every hazard now ships
     with a canonical sympy formulation whose partial derivatives are derived
-    symbolically and rendered inline as **LaTeX** equations (MathJax-typeset
+    symbolically and rendered inline as **MathML** equations (natively drawn
     in the dashboard) alongside the numerical finite-difference value, so
     the user sees the actual math driving the sensitivity, not just a number.
 
@@ -21,8 +21,9 @@ Builds on ``render_key_drivers_dashboard.py`` with three new pillars:
     and the resulting distributions are overlaid so the user sees how much
     the choice of model formulation alone changes the answer.
 
-The dashboard typesets every equation through MathJax 3 (CDN-loaded in the
-page head), and uses Carto Positron for the basemap convention everywhere
+The dashboard renders every equation as presentation MathML, generated from
+the sympy expressions and drawn natively by the browser, so no typesetter is
+loaded. It uses Carto Positron for the basemap, the convention everywhere
 choropleths live elsewhere in the suite.
 """
 
@@ -70,12 +71,16 @@ from render_key_drivers_dashboard import (
 OUT = Path(__file__).parent / "demo_outputs" / "key_drivers_advanced"
 
 
-MATHJAX = (
-    "<script>window.MathJax = {tex: {inlineMath: [['$','$']], "
-    "displayMath: [['$$','$$']]}, svg: {fontCache: 'global'}};</script>"
-    "<script src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'"
-    " async></script>"
-)
+#: The equations are presentation MathML now, emitted by
+#: ``sensitivity.viz.analytical_formula_card_html`` straight from the sympy
+#: expressions, so there is nothing to typeset and the MathJax CDN tag that
+#: used to live here is gone. It had become worse than redundant: it would
+#: have loaded a megabyte over the network to look for ``$$`` blocks the
+#: cards no longer emit.
+#:
+#: NOTE this page is otherwise still CDN-dependent - plotly and its basemap
+#: tiles - unlike the unified dashboard. Only the mathematics is fixed here.
+MATHJAX = ""
 
 
 def _baseline_dict(manifest) -> dict[str, float]:

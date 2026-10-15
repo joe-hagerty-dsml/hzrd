@@ -88,17 +88,20 @@ OUT = Path(__file__).parent / "demo_outputs" / "ri_unified_dashboard"
 #: - see ``viz.offline``.
 BASEMAP = offline.OFFLINE_BASEMAP
 
-#: MathJax typesets the analytical formula cards, and it is the one external
-#: dependency left. It is **optional by construction**: without it a formula
-#: renders as its own LaTeX source, which is readable, so a blocked CDN
-#: degrades this page rather than blanking it. Plotly cannot be optional the
-#: same way, because plotly IS the renderer.
-MATHJAX = (
-    "<script>window.MathJax = {tex: {inlineMath: [['$','$']],"
-    "displayMath: [['$$','$$']]}, svg: {fontCache: 'global'}};</script>"
-    "<script src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'"
-    " async></script>"
-)
+#: No typesetter. The formula cards emit presentation MathML generated from
+#: the sympy expressions (``AnalyticalModel.formula_mathml``), which browsers
+#: render natively.
+#:
+#: This replaced a MathJax tag from ``cdn.jsdelivr.net``, which used to be the
+#: one external dependency on the page. Making the dashboards self-contained
+#: removed it, and the cards then showed their own LaTeX source under a
+#: "MathJax not loaded offline" label - honest, but the mathematics was no
+#: longer rendering, which is the whole point of the section. MathML costs
+#: 14.9 KB across all 14 models against roughly a megabyte for the MathJax
+#: bundle, needs no network in either mode, and is generated from the
+#: expression rather than parsed back out of LaTeX. The LaTeX is kept as each
+#: element's ``title`` for copying, and as the fallback a browser without
+#: MathML shows.
 
 #: Set ``HZRD_DASHBOARD_OFFLINE=0`` to go back to the CDN tags and the tiled
 #: basemap - smaller pages, and they only work with network access.
@@ -743,15 +746,20 @@ def _run_sensitivity(spec):
 # ---------------------------------------------------------------------------
 # Page styles
 # ---------------------------------------------------------------------------
-#: Appended to the page CSS in offline mode. MathJax is omitted there, so the
-#: ``$$...$$`` blocks the formula cards emit stay as LaTeX source - this makes
-#: them look like the code they are rather than like broken prose.
-_OFFLINE_FORMULA_CSS = """
- .formula, .deriv td { font-family: ui-monospace, SFMono-Regular, Menlo,
-   Consolas, monospace; font-size: 13px; color: #334; background: #f4f6f9;
-   padding: 6px 9px; border-radius: 4px; overflow-x: auto; }
- .formula::before { content: "LaTeX (MathJax not loaded offline): ";
-   color: #889; font-family: inherit; font-size: 11px; }
+#: Styling for the MathML formula cards. No longer mode-dependent: the same
+#: markup renders with or without network, so there is nothing to apologise
+#: for and no monospace "this is source, not maths" treatment.
+#:
+#: ``overflow-x`` matters - galloping's formula is the widest at 3.1 KB of
+#: MathML and will not fit a narrow column, and a formula clipped at the page
+#: edge is worse than one a reader can scroll.
+_FORMULA_CSS = """
+ .formula { background: #f4f6f9; padding: 10px 12px; border-radius: 4px;
+   overflow-x: auto; }
+ .formula math { font-size: 1.05em; }
+ .dt td math { font-size: 0.95em; }
+ math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math",
+   serif; }
 """
 
 
@@ -1536,8 +1544,7 @@ def render_hazard_page(
     out_path.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>RI year · {spec.label} · unified</title>
 {offline.plotly_script_tag(offline=OFFLINE)}
-{MATHJAX if not OFFLINE else ""}{_styles()}{
-    f"<style>{_OFFLINE_FORMULA_CSS}</style>" if OFFLINE else ""}
+{_styles()}<style>{_FORMULA_CSS}</style>
 </head><body>
 <header class="page">
   <p><a href="index.html">← Unified dashboard</a></p>
@@ -1648,8 +1655,7 @@ def render_index(out_dir: Path, golds, sens_per_hazard, all_ins) -> Path:
     p.write_text(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>hzrd · RI · unified year dashboard</title>
 {offline.plotly_script_tag(offline=OFFLINE)}
-{MATHJAX if not OFFLINE else ""}{_styles()}{
-    f"<style>{_OFFLINE_FORMULA_CSS}</style>" if OFFLINE else ""}
+{_styles()}<style>{_FORMULA_CSS}</style>
 </head><body>
 <header class="page">
   <h1>Rhode Island · unified hazard dashboard</h1>
