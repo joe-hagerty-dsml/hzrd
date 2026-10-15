@@ -6,7 +6,8 @@ import pytest
 import sympy as sp
 
 from hazard_platform.sensitivity.analytical import (
-    ANALYTICAL_MODELS, AnalyticalModel, analytical_table,
+    ANALYTICAL_MODELS,
+    analytical_table,
 )
 from hazard_platform.sensitivity.parameters import ALL_MANIFESTS
 
@@ -95,3 +96,84 @@ def test_analytical_parameter_names_overlap_manifest() -> None:
         manifest_names = {p.name for p in ALL_MANIFESTS[hazard].parameters}
         for sym_name in model.symbols:
             assert sym_name in manifest_names, (hazard, sym_name)
+
+
+@pytest.mark.unit
+class TestMathMLRendering:
+    """The formula cards used to be LaTeX typeset by MathJax from a CDN.
+    Making the dashboards self-contained removed the CDN, and the cards then
+    displayed their own source instead of rendering - the mathematics section
+    stopped showing mathematics. These pin the replacement."""
+
+    def test_every_model_emits_a_complete_math_element(self) -> None:
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        for key, model in ANALYTICAL_MODELS.items():
+            out = model.formula_mathml()
+            assert out.startswith("<math "), key
+            assert out.endswith("</math>"), key
+            assert 'display="block"' in out, key
+            assert "http://www.w3.org/1998/Math/MathML" in out, key
+
+    def test_every_partial_of_every_model_converts(self) -> None:
+        """A formula that renders while one of its partials throws would
+        leave a blank cell in the derivative table and no error anywhere."""
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        for key, model in ANALYTICAL_MODELS.items():
+            for parameter in model.symbols:
+                out = model.partial_mathml(parameter)
+                assert out.startswith("<math "), f"{key}.{parameter}"
+
+    def test_no_named_entities_survive(self) -> None:
+        """sympy emits &InvisibleTimes; and friends. They happen to be in the
+        HTML5 named character reference list, so a browser parsing the page
+        as HTML resolves them - but not under XHTML or XML serialisation, and
+        an unresolved entity renders as literal text in the middle of an
+        equation."""
+        import re
+
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        pattern = re.compile(r"&[A-Za-z][A-Za-z0-9]*;")
+        for key, model in ANALYTICAL_MODELS.items():
+            assert not pattern.search(model.formula_mathml()), key
+            for parameter in model.symbols:
+                assert not pattern.search(model.partial_mathml(parameter))
+
+    def test_a_partial_uses_the_partial_sign_not_the_differential_d(
+        self,
+    ) -> None:
+        """``sympy.Derivative`` renders U+2146, the differential d of an
+        ORDINARY derivative. These formulations are multivariable, so the
+        operator has to be U+2202."""
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        model = ANALYTICAL_MODELS["wind"]
+        out = model.partial_mathml(next(iter(model.symbols)))
+        assert "&#x2202;" in out or "∂" in out
+        assert "\u2146" not in out  # the ordinary-derivative d
+
+    def test_the_latex_methods_still_work(self) -> None:
+        """Kept deliberately: the LaTeX is what a reader copies into a paper,
+        and it is the title attribute the card falls back to."""
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        model = ANALYTICAL_MODELS["wind"]
+        assert model.formula_latex().startswith("H ")
+        assert "\\partial" in model.partial_latex(next(iter(model.symbols)))
+
+    def test_mathml_is_far_smaller_than_a_typesetter(self) -> None:
+        """The whole set has to stay small enough to inline on 16 pages."""
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        total = sum(
+            len(m.formula_mathml()) for m in ANALYTICAL_MODELS.values()
+        )
+        assert total < 60_000, total
+
+    def test_an_lhs_with_markup_characters_is_escaped(self) -> None:
+        from hazard_platform.sensitivity.analytical import ANALYTICAL_MODELS
+
+        out = ANALYTICAL_MODELS["wind"].formula_mathml(lhs="H<&>")
+        assert "<mi>H&lt;&amp;&gt;</mi>" in out
