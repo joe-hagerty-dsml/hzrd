@@ -242,8 +242,16 @@ def analytical_formula_card_html(
     derivative values, and a model description.
 
     Returned as an HTML string for embedding inside the dashboard page.
-    MathJax is loaded by the dashboard <head> so the ``$$...$$`` blocks
-    render as proper equations.
+
+    The equations are **presentation MathML**, generated from the sympy
+    expressions. They were ``$$...$$`` LaTeX typeset by MathJax from a CDN
+    until the dashboards were made self-contained, at which point the CDN
+    went away and the cards rendered their own source instead. MathML needs
+    no typesetter, so the page carries no script for this at all.
+
+    The LaTeX is kept as each element's ``title``, so it is still one hover
+    away for anyone copying a formula into a paper, and it is what a browser
+    without MathML support falls back to showing.
     """
     H0 = model.evaluate({k: float(v) for k, v in baseline.items()
                          if k in model.symbols})
@@ -258,8 +266,9 @@ def analytical_formula_card_html(
         try:
             d_ana = model.evaluate_partial(pname, baseline)
             partial_tex = model.partial_latex(pname)
+            partial_html = model.partial_mathml(pname)
         except Exception:
-            d_ana, partial_tex = float("nan"), ""
+            d_ana, partial_tex, partial_html = float("nan"), "", ""
         if num_by_param is not None and pname in num_by_param.index:
             d_num = float(num_by_param.loc[pname, "dH_dx"])
             elast = float(num_by_param.loc[pname, "elasticity"])
@@ -268,7 +277,7 @@ def analytical_formula_card_html(
         rows_html.append(
             "<tr>"
             f"<td>{_html.escape(pname)}</td>"
-            f"<td>$$ {partial_tex} $$</td>"
+            f"<td title=\"{_html.escape(partial_tex)}\">{partial_html}</td>"
             f"<td class='num'>{d_ana: .4f}</td>"
             f"<td class='num'>{d_num: .4f}</td>"
             f"<td class='num'>{elast: .4f}</td>"
@@ -276,10 +285,11 @@ def analytical_formula_card_html(
         )
     table_rows = "\n".join(rows_html)
     formula_tex = model.formula_latex()
+    formula_html = model.formula_mathml()
     return f"""
 <div class="formula-card">
   <h3>Canonical formulation</h3>
-  <div class="formula">$$ {formula_tex} $$</div>
+  <div class="formula" title="{_html.escape(formula_tex)}">{formula_html}</div>
   <p class="muted">{_html.escape(model.description)}</p>
   <p>Baseline H = <b>{H0:.4f}</b> · derivatives evaluated at the baseline parameter values.</p>
   <table class="dt">
