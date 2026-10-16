@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import logging
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -246,6 +247,23 @@ def _wet_dry_support(grid: pd.DataFrame) -> pd.DataFrame:
     return _with_real(s)
 
 
+def _tropical_cyclone_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Elevation and coast geometry; the storms come from the track catalog.
+
+    The only hazard here whose support carries no swept weather at all. Its
+    forcing is HURDAT2, so what a cell needs is the static geometry that
+    decides whether surge could reach it - and on a real run ``_with_real``
+    replaces all three of these with measured 3DEP elevation and Natural
+    Earth coast distance and bearing.
+    """
+    s = grid.copy()
+    n = len(s)
+    s["elevation_m"] = np.linspace(1.0, 120.0, n)
+    s["distance_to_coast_km"] = np.linspace(0.2, 40.0, n)
+    s["coast_bearing_deg"] = 200.0
+    return _with_real(s)
+
+
 def _salt_spray_support(grid: pd.DataFrame) -> pd.DataFrame:
     """Coast-normal transect: shoreline to 30 km inland, coast to the SSW."""
     s = grid.copy()
@@ -456,6 +474,43 @@ def run_snow_shedding(ctx: RunContext) -> pd.DataFrame:
     )
     return SnowSheddingSupportPipeline(SnowSheddingModelConfig()).run(
         precursors, ctx.grid, source_forcing="historical",
+    )
+
+
+def run_tropical_cyclone(ctx: RunContext) -> pd.DataFrame:
+    """Tropical cyclone exposure from the HURDAT2 best-track archive.
+
+    The ONLY hazard driven by real observed events rather than by the shared
+    met frame. On a demo run every other index here is computed from
+    synthesised weather; this one reads the actual storms of the run's
+    calendar year, so a reader comparing panels is comparing two different
+    kinds of thing. The dashboard says so.
+
+    A missing or unreachable catalog yields a zero field with
+    ``coverage_flag`` false rather than a failed run - but zero from absence
+    of data is not a quiet season, and the pipeline logs the difference.
+    """
+    from hazard_platform.hazards.tropical_cyclone import (
+        TropicalCycloneHazardPipeline,
+    )
+    from hazard_platform.sources import hurdat2
+
+    cache = (
+        Path(__file__).parent / "demo_outputs" / "cache" / "validation"
+        / "hurdat2"
+    )
+    try:
+        tracks = hurdat2.fetch_tracks(cache_dir=cache, min_year=ctx.start.year)
+        tracks = tracks[tracks["timestamp"].dt.year <= ctx.end.year]
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "HURDAT2 unavailable (%s: %s); the tropical cyclone hazard "
+            "reports zero everywhere and flags itself uncovered",
+            type(exc).__name__, exc,
+        )
+        tracks = None
+    return TropicalCycloneHazardPipeline().run(
+        ctx.met, _tropical_cyclone_support(ctx.grid), tracks,
     )
 
 
@@ -819,6 +874,40 @@ HAZARDS: list[HazardSpec] = [
             "phase spacing that set contact risk are still INVENTED, and measured "
             "on real HIFLD lines only 4.6 % of Rhode Island cells carry conductor "
             "at all."
+        ),
+    ),
+    HazardSpec(
+        "tropical_cyclone", "Tropical Cyclone", run_tropical_cyclone,
+        "tropical_cyclone_hazard_index", "Turbo",
+        absolute_cols=(
+            ("peak_wind_mps", "m/s"),
+            ("tropical_storm_hours", "hours"),
+            ("saffir_simpson_category", "category"),
+        ),
+        validation="validated-with-caveats",
+        validation_note=(
+            "vs reported Storm Events property damage on 386 county-days "
+            "across 16 Atlantic and Gulf states, 2016-2020. THE COMPOSITE "
+            "LOSES TO ONE OF ITS OWN TERMS: integrated wind energy scores "
+            "Spearman +0.254 against the composite's +0.237, and a paired "
+            "bootstrap puts the gap at +0.017 with a 95 % interval of "
+            "[-0.003, +0.040] - leaning against the composite without "
+            "clearing it, so 386 county-days cannot resolve the two. Not "
+            "refitted on that sample: weights ship on fold stability and "
+            "there is none to check here. The wind FIELD is on firmer "
+            "ground - it reproduces documented landfalls at city scale "
+            "(Sandy 70 kt at Atlantic City, Michael 101 kt at Panama City) "
+            "and carries 3.3x the damage information of a bare distance to "
+            "the storm centre. Scored on severity deliberately: against "
+            "mere OCCURRENCE the field adds nothing over distance (0.9688 "
+            "vs 0.9693) because that label has no magnitude. Surge exposure "
+            "is an exposure, not a surge height, and this is ATLANTIC ONLY, "
+            "so a Pacific-facing cell reads as safe when it is unobserved. "
+            "A BLANK PANEL HERE IS USUALLY THE CALENDAR: the Atlantic season "
+            "runs June to November, so any run outside it correctly scores "
+            "zero everywhere. Zero from no storms and zero from an "
+            "unreachable catalog look identical on a map and are not the "
+            "same thing - coverage_flag separates them."
         ),
     ),
 ]
