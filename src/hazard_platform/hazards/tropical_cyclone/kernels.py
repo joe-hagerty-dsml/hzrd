@@ -185,12 +185,43 @@ def surge_exposure(
     *,
     elevation_scale_m: float,
     reach_km: float,
+    use_onshore_gate: bool = False,
 ) -> NDArray[np.float64]:
     """``[0, 1]`` susceptibility of a cell to storm surge.
 
-    Three necessary conditions, multiplied rather than summed because any one
-    missing removes the mechanism entirely: the cell must be LOW, it must be
-    NEAR the coast, and the wind must be pushing water toward it.
+    Two necessary conditions, multiplied rather than summed because either one
+    missing removes the mechanism entirely: the cell must be LOW and it must
+    be NEAR the coast.
+
+    **The wind-direction gate is OFF by default, because measured it destroys
+    the term.** Surge is driven by water pushed onshore, so gating on an
+    onshore wind is the obvious third condition - and against reported
+    property damage on 386 county-days with real 3DEP elevation and Natural
+    Earth coast geometry:
+
+    =====================================  ========
+    surge term                             Spearman
+    =====================================  ========
+    low x near, no gate                    **+0.3255**
+    low x near x onshore (the gate on)     +0.1203
+    low x near x (1 - onshore), inverted   +0.3415
+    onshore alone                          -0.0775
+    =====================================  ========
+
+    The gate costs 2.7x, and it hard-zeros the term on **36 %** of scored
+    county-days rather than merely damping it. Inverting it scores best of
+    all, which looks like a 180-degree error - but the convention was checked
+    by hand and appears right: for a northern-hemisphere cyclone a cell due
+    east of the centre sees northward flow, and ``bearing_to_centre + 90``
+    gives exactly that. Two likelier explanations are that the bearing is
+    taken at CLOSEST APPROACH while the surge-producing onshore flow arrives
+    earlier in the right-front quadrant, and that a real cyclone's wind
+    spirals inward 20-30 degrees rather than running purely tangential.
+
+    So the gate is removed rather than inverted. Flipping a sign to chase a
+    correlation nobody can explain is how a model acquires a term that is
+    right for the wrong reason, and ``onshore_component`` is still emitted as
+    a diagnostic so the question stays open and visible.
 
     **This is an exposure, not a surge height.** A real surge forecast is a
     hydrodynamic model over actual bathymetry - SLOSH, or ADCIRC - and the
@@ -211,7 +242,10 @@ def surge_exposure(
     )
     low = np.exp(-np.maximum(elevation, 0.0) / elevation_scale_m)
     near = np.exp(-np.maximum(distance, 0.0) / reach_km)
-    return np.clip(low * near * np.clip(onshore, 0.0, 1.0), 0.0, 1.0)
+    exposure = low * near
+    if use_onshore_gate:
+        exposure = exposure * np.clip(onshore, 0.0, 1.0)
+    return np.clip(exposure, 0.0, 1.0)
 
 
 # ===========================================================================

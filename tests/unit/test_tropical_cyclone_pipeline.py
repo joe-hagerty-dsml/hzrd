@@ -208,9 +208,9 @@ class TestSurgeExposure:
             np.array([90.0]), np.array([180.0]),
         )[0] == pytest.approx(0.0, abs=1e-12)
 
-    def test_all_three_conditions_are_necessary(self) -> None:
-        """Multiplicative, not summed: high ground, far inland or an
-        offshore wind each removes the mechanism on its own."""
+    def test_both_static_conditions_are_necessary(self) -> None:
+        """Multiplicative, not summed: high ground or far inland each removes
+        the mechanism on its own."""
         kwargs = {"elevation_scale_m": 6.0, "reach_km": 10.0}
         full = kernels.surge_exposure(
             np.array([1.0]), np.array([0.5]), np.array([1.0]), **kwargs,
@@ -218,9 +218,34 @@ class TestSurgeExposure:
         for label, args in (
             ("high ground", (np.array([200.0]), np.array([0.5]), np.array([1.0]))),
             ("far inland", (np.array([1.0]), np.array([300.0]), np.array([1.0]))),
-            ("offshore wind", (np.array([1.0]), np.array([0.5]), np.array([0.0]))),
         ):
             assert kernels.surge_exposure(*args, **kwargs)[0] < 0.1 * full, label
+
+    def test_the_onshore_gate_is_off_by_default(self) -> None:
+        """Measured on 386 county-days with real 3DEP terrain, gating on an
+        onshore wind drops the term's Spearman against property damage from
+        +0.3255 to +0.1203 and hard-zeros 36 % of them. Physically it is the
+        obvious third condition; empirically it destroys the term, so it is
+        off and the evidence is in the kernel docstring."""
+        kwargs = {"elevation_scale_m": 6.0, "reach_km": 10.0}
+        offshore = kernels.surge_exposure(
+            np.array([1.0]), np.array([0.5]), np.array([0.0]), **kwargs,
+        )[0]
+        assert offshore > 0.0, "an offshore wind must not zero the exposure"
+
+    def test_the_gate_still_works_when_switched_on(self) -> None:
+        """Off by default is not the same as removed - the term is kept so
+        the open question stays testable rather than deleted."""
+        kwargs = {"elevation_scale_m": 6.0, "reach_km": 10.0,
+                  "use_onshore_gate": True}
+        onshore = kernels.surge_exposure(
+            np.array([1.0]), np.array([0.5]), np.array([1.0]), **kwargs,
+        )[0]
+        offshore = kernels.surge_exposure(
+            np.array([1.0]), np.array([0.5]), np.array([0.0]), **kwargs,
+        )[0]
+        assert offshore == 0.0
+        assert onshore > 0.0
 
     def test_a_missing_elevation_reduces_exposure(self) -> None:
         """An unmeasured cell must not invent a hazard."""
