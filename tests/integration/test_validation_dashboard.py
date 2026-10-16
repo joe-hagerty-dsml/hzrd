@@ -46,6 +46,7 @@ EVIDENCE = {
     "thermal": DEMO / "storm_events_validation" / "scores.csv",
     "salt_spray": DEMO / "salt_spray_nadp_validation" / "scores.csv",
     "flood": DEMO / "flood_streamflow_validation" / "scores.csv",
+    "tropical_cyclone": DEMO / "tropical_cyclone_validation" / "scores.json",
 }
 
 #: Statuses that assert an absence and therefore cannot have a measured
@@ -168,9 +169,13 @@ class TestClaimsAreBacked:
         got = Counter(spec.validation for spec in registry.HAZARDS)
         expected = {
             "validated": 3,                 # drought, thermal, salt_spray
-            # ice, wind, snow, soil, flood - each beaten by a trivial baseline
-            # on at least one headline metric, which is what the badge says.
-            "validated-with-caveats": 5,
+            # ice, wind, snow, soil, flood, tropical_cyclone - each beaten by
+            # a trivial baseline or by one of their own inputs on at least one
+            # headline metric, which is what the badge says. Tropical cyclone
+            # joined them in the 2026-10 round: its composite scores Spearman
+            # +0.237 against property damage while its own integrated wind
+            # energy term scores +0.254.
+            "validated-with-caveats": 6,
             "conformance-only": 1,          # corrosion
             "no-observed-proxy": 7,
         }
