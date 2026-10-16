@@ -244,3 +244,52 @@ class TestTheCompositeDeclarationsAreConsistent:
             available = {field.name for field in schema.fields}
             missing = [t for t in composite.terms if t not in available]
             assert not missing, f"{composite.key}: {missing}"
+
+
+@pytest.mark.unit
+class TestAConstantPredictorIsNotScored:
+    """A predictor that does not vary cannot correlate with anything, and the
+    honest output is NaN with a reason rather than a small number.
+
+    This exists because of a real failure. ``surge_exposure`` was measured on
+    a run whose elevation and coast distance had fallen back to constants, so
+    it was EXACTLY constant across every county - and it scored +0.0159, a
+    tie-handling artefact indistinguishable from a weak positive signal. It
+    was reported with a caveat and moved past. Re-measured with the input
+    actually varying, the same term scores +0.3255 and is the strongest in
+    the model. A caveat was not enough; the check has to be mechanical.
+    """
+
+    @staticmethod
+    def _guard():
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "examples"))
+        from validate_tropical_cyclone import spread_or_nan
+
+        return spread_or_nan
+
+    def test_a_constant_predictor_scores_nan(self) -> None:
+        guard = self._guard()
+        assert np.isnan(guard(np.full(500, 0.25), "constant"))
+
+    def test_an_all_zero_predictor_scores_nan(self) -> None:
+        """The exact shape the surge term took: zero everywhere."""
+        guard = self._guard()
+        assert np.isnan(guard(np.zeros(500), "all zero"))
+
+    def test_a_varying_predictor_is_scored(self) -> None:
+        guard = self._guard()
+        assert np.isfinite(guard(np.linspace(0.0, 1.0, 500), "varying"))
+
+    def test_a_tiny_but_real_spread_is_still_scored(self) -> None:
+        """The guard must catch constants, not merely small ranges - a term
+        can be weak and still informative."""
+        guard = self._guard()
+        values = np.linspace(0.40, 0.41, 500)
+        assert np.isfinite(guard(values, "narrow"))
+
+    def test_an_all_nan_predictor_scores_nan(self) -> None:
+        guard = self._guard()
+        assert np.isnan(guard(np.full(50, np.nan), "all nan"))

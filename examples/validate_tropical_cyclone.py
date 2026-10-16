@@ -100,9 +100,48 @@ def parse_damage(text: object) -> float:
         return float("nan")
 
 
+#: A predictor whose values span less than this, relative to their own
+#: scale, is treated as constant and scored NaN rather than a number.
+DEGENERATE_SPREAD = 1e-9
+
+
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
     """Rank correlation, ties averaged."""
     return float(pd.Series(a).corr(pd.Series(b), method="spearman"))
+
+
+def spread_or_nan(values: np.ndarray, label: str) -> float:
+    """Score a predictor, but only once it is established that it VARIES.
+
+    This exists because of a specific failure. ``surge_exposure`` was first
+    measured on a run whose elevation and coast distance had fallen back to
+    constants, so the term was EXACTLY constant across every county - and it
+    scored +0.0159, a tie-handling artefact that reads exactly like a weak
+    positive signal. It was reported with a caveat and moved past. Measured
+    again with the input actually varying it scores +0.3255, twenty times
+    larger and the strongest term in the model.
+
+    A caveat was not enough, because the number still looked like evidence.
+    The guard has to be mechanical: a predictor that does not vary cannot
+    correlate with anything, and the honest output is NaN with a reason,
+    not a small number with a footnote.
+    """
+    array = np.asarray(values, dtype=np.float64)
+    finite = array[np.isfinite(array)]
+    if finite.size == 0:
+        logger.warning("%s is entirely non-finite; not scored", label)
+        return float("nan")
+    spread = float(finite.max() - finite.min())
+    scale = max(abs(float(finite.max())), abs(float(finite.min())), 1.0)
+    if spread <= DEGENERATE_SPREAD * scale:
+        logger.warning(
+            "%s is CONSTANT at %.6g across all %d rows, so it cannot "
+            "correlate with anything - scored NaN rather than a number. "
+            "Check whether its input fell back to a default.",
+            label, float(finite[0]), finite.size,
+        )
+        return float("nan")
+    return spread
 
 
 def counties() -> pd.DataFrame:
@@ -244,7 +283,11 @@ def main(argv: list[str] | None = None) -> int:
     print("\nSpearman against log10(property damage):")
     scores = {}
     for term in TERMS:
-        value = spearman(paired[term].to_numpy(dtype=float), target)
+        column = paired[term].to_numpy(dtype=float)
+        value = (
+            spearman(column, target)
+            if np.isfinite(spread_or_nan(column, term)) else float("nan")
+        )
         scores[term] = value
         note = ""
         if term == COMPOSITE:
@@ -258,7 +301,11 @@ def main(argv: list[str] | None = None) -> int:
     singles = {
         k: v for k, v in scores.items()
         if k not in (COMPOSITE, "tropical_cyclone_favorability")
+        and np.isfinite(v)
     }
+    if not singles:
+        print("\nno single term varies; nothing to compare the composite to")
+        return 1
     best_name = max(singles, key=lambda k: singles[k])
     gap = bootstrap_difference(
         paired[best_name].to_numpy(dtype=float),
