@@ -80,6 +80,13 @@ class SurgeConfig(BaseModel):
     #: this is deliberately gentle.
     reach_km: float = Field(default=10.0, gt=0)
 
+    #: Gate the surge term on the wind blowing ONSHORE. Off, because measured
+    #: it costs the term 2.7x - Spearman against property damage falls from
+    #: +0.3255 to +0.1203 - and it hard-zeros 36 % of scored county-days
+    #: rather than damping them. See ``kernels.surge_exposure`` for why it is
+    #: removed rather than inverted, even though inverting scores best.
+    use_onshore_gate: bool = False
+
 
 class HazardIndexConfig(BaseModel):
     """Composite weights and the quiet-day gate.
@@ -112,11 +119,40 @@ class HazardIndexConfig(BaseModel):
     check. Four composites in this platform already lose to one of their own
     inputs; this one is recorded as a fifth rather than tuned until it wins.
 
-    Two caveats that limit what the table above can say. ``surge_exposure``
-    was measured with no DEM or coastline read, so elevation and coast
-    distance fell back to constants and the term was near-constant across
-    counties - its +0.0159 is uninformative rather than evidence against it.
-    And ``wind_damage_potential`` is rank-identical to ``peak_wind_mps`` by
+    **The surge row above was an artefact, and re-measuring it changed the
+    ranking.** That +0.0159 came from a run with no DEM or coastline, so
+    elevation and coast distance fell back to constants and the term was
+    EXACTLY constant - it carried literally no information, and the number
+    was a tie-handling artefact rather than a weak signal. Re-run with 3DEP
+    elevation over 256 coastal counties and Natural Earth coast geometry:
+
+    ===============================  ===========  ==========
+    term                             constant     real
+    ===============================  ===========  ==========
+    ``surge_exposure``               +0.0159 (!)  **+0.3255**
+    ``integrated_wind_energy``       +0.2541      +0.2541
+    ``tropical_cyclone_hazard_index`` +0.2365     +0.2460
+    ===============================  ===========  ==========
+
+    So with real terrain the STRONGEST single term is static coastal
+    exposure, not wind. A paired bootstrap puts surge above the composite by
+    +0.0819 with a 95 % interval of [-0.0328, +0.2022] and P = 0.915 -
+    leaning, unresolved, and the same verdict as before with a different
+    term in the lead. The weights still stand unfitted for the same reason:
+    386 county-days have no fold stability to check. What has changed is
+    that ``w_surge = 0.15`` was set believing surge a minor modulator, and
+    the next revision should start from it being the strongest term.
+
+    On the obvious objection - that distance to coast is really measuring
+    expensive coastal real estate - the confound was measured rather than
+    waved away. Using each county's total Storm Events record count as an
+    exposure and reporting proxy, controlling for it moves surge from
+    +0.3255 to **+0.3272** and energy from +0.2541 to +0.2672. The proxy is
+    weak, though: it correlates only +0.018 with log damage, so a real
+    control on population or insured value could still change this and has
+    not been done.
+
+    ``wind_damage_potential`` is rank-identical to ``peak_wind_mps`` by
     construction, because ``(V/Vref)**n`` is monotone in V: the damage
     exponent is INVISIBLE to any rank statistic, and only changes the
     spacing between terms inside the weighted sum.

@@ -251,6 +251,7 @@ class TropicalCycloneHazardPipeline:
             onshore,
             elevation_scale_m=cfg.surge.elevation_scale_m,
             reach_km=cfg.surge.reach_km,
+            use_onshore_gate=cfg.surge.use_onshore_gate,
         )
         # Surge exposure is a susceptibility. Without a storm it is not a
         # hazard, so it is gated on the wind rather than standing alone -
