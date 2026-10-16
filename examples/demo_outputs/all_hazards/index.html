@@ -16,6 +16,7 @@ a:hover { text-decoration: underline; }
 .v-caveat { background: #fdf0d5; color: #8a5a00; }
 .v-conf { background: #e3e9f5; color: #29477d; }
 .v-none { background: #eee; color: #666; }
+.v-noproxy { background: #ede7f6; color: #4a3a72; }
 .summary { background: #fafafa; border: 1px solid #e3e3e3; border-radius: 6px;
            padding: .8em 1.1em; margin: 1em 0 1.6em 0; font-size: .92em; }
 </style></head><body>
@@ -26,12 +27,24 @@ a:hover { text-decoration: underline; }
 a <em>domain-relative min-max composite</em>: it ranks cells within this run,
 and identical physical conditions give a different index value in a different
 run. <strong>No index is calibrated, so none is a probability.</strong>
-Of 16 models, <strong>2 have been compared against
-observed outcomes</strong> (drought vs the US Drought Monitor, AUC 0.802 - though
-it fails in California at 0.551; ice vs NOAA Storm Events, where a two-line
-baseline beats the model 0.934 to 0.919), 1 conforms to a standard without being
-tested against nature, and <strong>13 are unvalidated</strong> - four
-of those blocked because the asset attributes they rest on are still invented.
+Of 17 models, <strong>9 have been compared against
+observed outcomes</strong> - drought vs the US Drought Monitor at AUC 0.802
+though it fails in California at 0.551; ice vs NOAA Storm Events, where a
+two-line baseline beats it 0.934 to 0.919; and four of them beaten outright by a
+trivial baseline. 1 conforms to a standard without being tested
+against nature, <strong>7 have no observed target that
+exists</strong> - conductor galloping, line slap, snow shedding, aeolian
+fatigue, thermal sag and soil shrink-swell cycling are not recorded by any
+public network, and frost heave's one candidate proxy turned out to peak in
+April while heave peaks in February. That is a different statement from "not
+yet tried".
+<br><br>
+<strong>One model is validated in absolute units rather than by ranking.</strong>
+Salt spray's chloride flux is measured against NADP wet deposition in mg/m2/day -
+median model/observed 0.83, inland decay 84.6 km against an observed 84.4. That
+comparison is worth more than any AUC on this page, and it is the one that found
+the model had been running <em>2,427x low</em> while still correlating with
+observation at Spearman +0.62. A rank statistic cannot see a scale error.
 Quantities in physical units - ice load in kg/m, corrosion rate in um/yr,
 climatic water deficit in mm - are the only figures here that mean anything on
 their own.
@@ -53,8 +66,8 @@ dashboard</strong></a> &mdash; the measured skill of each model, the
 baselines it has to beat, and where it fails.
 </div>
 <p><a href="multi_hazard_compare.html"><strong>&#9656; Multi-hazard comparison (all indices)</strong></a></p>
-<h2>Wind <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Wind <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs NOAA Storm Events High/Strong Wind, 95 counties / 10 states / 2012-2020, 637 events: AUC 0.822 pooled, 0.816 by year, 0.846 by state. A raw gridMET wind maximum scores 0.931 and beats it. The model's score is a FLOOR, not a verdict: this pipeline is written for hourly wind and gridMET supplies one record per day, so its gust and duration terms see a single value where they expect 24. REFITTING THE WEIGHTS DOES NOT CLOSE THE GAP: blocked CV reaches 0.873 by state against the wind maximum's 0.919, still -0.047 short, so the shipped weights were not the problem.</p>
 <ul><li><a href="wind_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wind_time_series.html">Time Series</a></li>
 <li><a href="wind_distribution.html">Distribution</a></li>
@@ -85,20 +98,20 @@ baselines it has to beat, and where it fails.
 <li><a href="ice_absolute_standing_radial_ice_mm_series.html">Absolute Standing Radial Mm Series</a></li>
 <li><a href="ice_absolute_ice_load_kg_m_choropleth.html">Absolute Load Kg M Choropleth</a></li>
 <li><a href="ice_absolute_ice_load_kg_m_series.html">Absolute Load Kg M Series</a></li></ul>
-<h2>Wet Snow <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Wet Snow <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs NOAA Storm Events Heavy Snow / Winter Storm / Blizzard, 95 counties, 453 events: AUC 0.707 against 0.916 for a two-line cold-and-wet baseline. But it BEATS both baselines on average precision - 0.0299 against precipitation's 0.0174 - so it is better than they are at the top of the ranking and worse across the whole of it, which is the ordering an alerting threshold cares about and AUC averages away. Refitting the six weights reaches 0.771 by state against cold-and-wet's 0.920 - still -0.149, the widest gap of the four composites tested, so the hand-chosen weights were not what held it back.</p>
 <ul><li><a href="snow_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="snow_time_series.html">Time Series</a></li>
 <li><a href="snow_distribution.html">Distribution</a></li>
 <li><a href="snow_dashboard.html">Dashboard</a></li></ul>
-<h2>Soil Saturation <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Soil Saturation <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs NOAA Storm Events Flood / Flash Flood as a LOOSE proxy, 95 counties, 951 events: AUC 0.733 against 0.895 for raw precipitation. The proxy is the main caveat - a flood report is evidence that water arrived somewhere, not that this cell's soil profile was saturated - so this is weak evidence either way. Soil moisture stations (SCAN, USCRN) are the measurement that would settle it. Refitting the five weights reaches 0.784 by state against precipitation's 0.886, still -0.103 short.</p>
 <ul><li><a href="soil_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="soil_time_series.html">Time Series</a></li>
 <li><a href="soil_distribution.html">Distribution</a></li>
 <li><a href="soil_dashboard.html">Dashboard</a></li></ul>
-<h2>Thermal <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Thermal <span class="badge v-ok">VALIDATED vs outcomes</span></h2>
+<p class="vnote">vs NOAA Storm Events, 95 counties / 10 states / 2012-2020, scored SEPARATELY on heat and cold because pooling them hid a defect: AUC 0.885 on Excessive Heat (118 events) and 0.846 on Extreme Cold/Wind Chill (108). Before this round the same index scored 0.925 and 0.118 - strongly ANTI-correlated with cold, because mean temperature and the anomaly entered the composite signed, so heat reached it through five paths and cold through one, and it ranked extreme cold BELOW mild weather. Both now enter as magnitudes about the degree-day balance point. 132 thermal tests passed throughout; none asserted the index's response to temperature.</p>
 <ul><li><a href="thermal_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="thermal_time_series.html">Time Series</a></li>
 <li><a href="thermal_distribution.html">Distribution</a></li>
@@ -113,60 +126,72 @@ baselines it has to beat, and where it fails.
 <li><a href="corrosion_absolute_corrosion_rate_um_yr_series.html">Absolute Rate Um Yr Series</a></li>
 <li><a href="corrosion_absolute_time_of_wetness_choropleth.html">Absolute Time Of Wetness Choropleth</a></li>
 <li><a href="corrosion_absolute_time_of_wetness_series.html">Absolute Time Of Wetness Series</a></li></ul>
-<h2>Snow Shedding <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Snow Shedding <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Storm Events' 54 event types were enumerated and none records conductor snow shedding - the unloading is mechanical and goes unreported unless it causes an outage. Doubly blocked: this model also rests on asset attributes (span, attachment height, conductor diameter) that are still INVENTED, so even with an outcome dataset it could not be scored as it stands.</p>
 <ul><li><a href="snow_shedding_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="snow_shedding_time_series.html">Time Series</a></li>
 <li><a href="snow_shedding_distribution.html">Distribution</a></li>
 <li><a href="snow_shedding_dashboard.html">Dashboard</a></li></ul>
-<h2>Line Slap <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Line Slap <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Conductor clash appears, if anywhere, in utility outage logs rather than in any public meteorological catalogue. Doubly blocked: the span and phase spacing it rests on are still INVENTED, so even an outage dataset could not score it as it stands.</p>
 <ul><li><a href="line_slap_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="line_slap_time_series.html">Time Series</a></li>
 <li><a href="line_slap_distribution.html">Distribution</a></li>
 <li><a href="line_slap_dashboard.html">Dashboard</a></li></ul>
-<h2>Flood Support <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Flood Support <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs USGS NWIS high-flow exceedance - each gauge against its OWN 95th percentile, so drainage area drops out - 346 small-basin gauges across 10 states, 2019, 122,332 gauge-days. AUC 0.834 PER GAUGE, beating a 7-day rainfall sum (0.812) and same-day precipitation (0.630), and it wins that metric at every lag from 0 to 3 days. Pooled across gauges it scores 0.748 and the rainfall sum edges it at 0.793, which is why this is caveated: a two-line baseline still beats it on one of the two headline numbers. The per-gauge figure is the stricter one, because a pooled score can be earned by learning which basins are habitually wet rather than when any one of them is running high. Against Storm Events flood reports the same model scores 0.885 to precipitation's 0.895 - a tie - but that label is partly a map of where people live, which is the reason for preferring the gauges. Refitting the six weights against those reports is SHARPER than the tie suggests: the best single predictor is one of the index's OWN components, burst_intensity at 0.911 by state against the composite's 0.904 and a refit's 0.893. The composite is diluted by its weaker terms rather than beaten from outside - unregularised, runoff and burst take ~0.88 of the weight while ponding goes to exactly 0.</p>
 <ul><li><a href="flood_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="flood_time_series.html">Time Series</a></li>
 <li><a href="flood_distribution.html">Distribution</a></li>
 <li><a href="flood_dashboard.html">Dashboard</a></li></ul>
-<h2>Frost Heave Support <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Frost Heave Support <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Frost/Freeze was the one candidate in Storm Events and it is in seasonal ANTI-PHASE with soil heave: NWS issues it as an agricultural advisory peaking in April (1,815 nationally) and October, while this index correctly peaks in February. Scoring it returned AUC 0.362 - a measurement of the proxy's invalidity, not of the model. Frost depth or measured heave would be the real test.</p>
 <ul><li><a href="frost_heave_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="frost_heave_time_series.html">Time Series</a></li>
 <li><a href="frost_heave_distribution.html">Distribution</a></li>
 <li><a href="frost_heave_dashboard.html">Dashboard</a></li></ul>
-<h2>Wet-Dry Cycling <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Wet-Dry Cycling <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Soil shrink-swell cycling is chronic and has no event to report; measured soil volumetric change or structure movement would be the test.</p>
 <ul><li><a href="wet_dry_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wet_dry_time_series.html">Time Series</a></li>
 <li><a href="wet_dry_distribution.html">Distribution</a></li>
 <li><a href="wet_dry_dashboard.html">Dashboard</a></li></ul>
-<h2>Salt Spray <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Salt Spray <span class="badge v-ok">VALIDATED vs outcomes</span></h2>
+<p class="vnote">vs NADP NTN wet chloride deposition, 180 New England cells spanning 0-250 km inland, 2019 - an ABSOLUTE flux comparison, not a ranking. Median model/observed 0.83, coastal median 2.11 against an observed 2.22 mg/m2/day, decay length 84.6 km against 84.4, coast-to-inland contrast x8.0 against x8.4. Before calibration the same model ran 2,427x LOW while still correlating at Spearman +0.62: the source term used the raw whitecap fraction as though 100 % whitecap coverage were reachable, and the inland decay length was 2 km. The DRY flux is calibrated separately against NADP TDep, which had the shipped model 12.7x high and splitting deposition 58 % dry against TDep's 5.5 %; cutting the dry maximum 60.0 -> 4.73 mg/m2/day puts the ratio at 1.00. TDep's dry arm is CMAQ bias-adjusted toward CASTNET, so that half is model-against-model and weaker than the NTN wet comparison.</p>
 <ul><li><a href="salt_spray_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="salt_spray_time_series.html">Time Series</a></li>
 <li><a href="salt_spray_distribution.html">Distribution</a></li>
 <li><a href="salt_spray_dashboard.html">Dashboard</a></li></ul>
-<h2>Wind-Induced Fatigue <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Wind-Induced Fatigue <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Aeolian vibration accumulates damage over years and is found by conductor inspection, not by weather reports. Cause-coded outage data (TADS) is the nearest candidate and is not public.</p>
 <ul><li><a href="wind_fatigue_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="wind_fatigue_time_series.html">Time Series</a></li>
 <li><a href="wind_fatigue_distribution.html">Distribution</a></li>
 <li><a href="wind_fatigue_dashboard.html">Dashboard</a></li></ul>
-<h2>Thermal Sag <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Thermal Sag <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists for the sag itself. The conductor heat balance is IEEE 738 and is conformance-testable; what no public dataset records is the resulting clearance at a given span. Doubly blocked: conductor diameter, current and design clearance are all still INVENTED.</p>
 <ul><li><a href="thermal_sag_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="thermal_sag_time_series.html">Time Series</a></li>
 <li><a href="thermal_sag_distribution.html">Distribution</a></li>
 <li><a href="thermal_sag_dashboard.html">Dashboard</a></li></ul>
-<h2>Galloping Support <span class="badge v-none">UNVALIDATED</span></h2>
-<p class="vnote">not yet tested against observed outcomes</p>
+<h2>Galloping Support <span class="badge v-noproxy">NO OBSERVED PROXY EXISTS</span></h2>
+<p class="vnote">No observed proxy exists. Galloping lives in utility operations data; Storm Events carries no code for it. Doubly blocked: the span and phase spacing that set contact risk are still INVENTED, and measured on real HIFLD lines only 4.6 % of Rhode Island cells carry conductor at all.</p>
 <ul><li><a href="galloping_choropleth_mean.html">Choropleth Mean</a></li>
 <li><a href="galloping_time_series.html">Time Series</a></li>
 <li><a href="galloping_distribution.html">Distribution</a></li>
 <li><a href="galloping_dashboard.html">Dashboard</a></li></ul>
+<h2>Tropical Cyclone <span class="badge v-caveat">VALIDATED — beaten by a trivial baseline</span></h2>
+<p class="vnote">vs reported Storm Events property damage on 386 county-days across 16 Atlantic and Gulf states, 2016-2020. THE COMPOSITE LOSES TO ONE OF ITS OWN TERMS: integrated wind energy scores Spearman +0.254 against the composite's +0.237, and a paired bootstrap puts the gap at +0.017 with a 95 % interval of [-0.003, +0.040] - leaning against the composite without clearing it, so 386 county-days cannot resolve the two. Not refitted on that sample: weights ship on fold stability and there is none to check here. The wind FIELD is on firmer ground - it reproduces documented landfalls at city scale (Sandy 70 kt at Atlantic City, Michael 101 kt at Panama City) and carries 3.3x the damage information of a bare distance to the storm centre. Scored on severity deliberately: against mere OCCURRENCE the field adds nothing over distance (0.9688 vs 0.9693) because that label has no magnitude. Surge exposure is an exposure, not a surge height, and this is ATLANTIC ONLY, so a Pacific-facing cell reads as safe when it is unobserved.</p>
+<ul><li><a href="tropical_cyclone_choropleth_mean.html">Choropleth Mean</a></li>
+<li><a href="tropical_cyclone_time_series.html">Time Series</a></li>
+<li><a href="tropical_cyclone_distribution.html">Distribution</a></li>
+<li><a href="tropical_cyclone_dashboard.html">Dashboard</a></li>
+<li><a href="tropical_cyclone_absolute_peak_wind_mps_choropleth.html">Absolute Peak Wind Mps Choropleth</a></li>
+<li><a href="tropical_cyclone_absolute_peak_wind_mps_series.html">Absolute Peak Wind Mps Series</a></li>
+<li><a href="tropical_cyclone_absolute_tropical_storm_hours_choropleth.html">Absolute Tropical Storm Hours Choropleth</a></li>
+<li><a href="tropical_cyclone_absolute_tropical_storm_hours_series.html">Absolute Tropical Storm Hours Series</a></li>
+<li><a href="tropical_cyclone_absolute_saffir_simpson_category_choropleth.html">Absolute Saffir Simpson Category Choropleth</a></li>
+<li><a href="tropical_cyclone_absolute_saffir_simpson_category_series.html">Absolute Saffir Simpson Category Series</a></li></ul>
 <p class="note">Generated by <code>examples/generate_all_hazards.py</code>. Grid is
 H3 res-9 around Rhode Island with synthetic winter met forcing; confidence
 bands come from foundation.uncertainty. Each file is a self-contained Plotly

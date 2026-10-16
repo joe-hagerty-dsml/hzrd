@@ -75,6 +75,9 @@ ROSTER: tuple[tuple[str, str, str], ...] = (
      "Storm Events floods as a loose proxy, 951 events: 0.719"),
     ("Flood Support", "validated-with-caveats",
      "USGS high-flow exceedance: 0.834 per gauge, but 0.748 pooled vs 0.793"),
+    ("Tropical Cyclone", "validated-with-caveats",
+     "Storm Events property damage, 386 county-days: composite +0.237 "
+     "Spearman but its OWN wind-energy term scores +0.254"),
     ("Corrosion", "conformance-only",
      "ISO 9223 conformance; no public mass-loss data at scale"),
     ("Frost Heave Support", "no-observed-proxy",
