@@ -238,7 +238,48 @@ class HazardIndexConfig(BaseModel):
     blend then discards a seventh of an AUC. The same subtraction happens
     on gridMET, just smaller - 0.8948 alone against 0.8408 blended.
 
-    Nothing was shipped here either. Two cautions for anyone re-running it. The fitted
+    **THE FOUR TERMS ARE NOW DROPPED, and this is what decided it.**
+    ``examples/measure_wind_term_subsets.py`` scores all 31 non-empty
+    subsets of the five terms - keeping the shipped RELATIVE weights inside
+    each subset, so nothing is fitted - across three forcings and two
+    labels. ``pressure`` alone is the best subset in five of those six
+    cells, and the out-of-fold selection picks it in every single fold of
+    all five: the subset is chosen on two years and scored on the third,
+    with the min-max bounds taken from the training years only so the test
+    fold's own range cannot leak in.
+
+    ===================  ============  =============  ===========
+    arm / label          shipped five  pressure only  delta
+    ===================  ============  =============  ===========
+    gridmet, synoptic    0.8408        0.8948         **+0.0540**
+    asos_daily, syn.     0.7204        0.8749         **+0.1546**
+    asos_hourly, syn.    0.7307        0.8763         **+0.1456**
+    gridmet, convective  0.6019        0.5936         -0.0083
+    asos_daily, conv.    0.6291        0.7373         **+0.1082**
+    asos_hourly, conv.   0.5999        0.7376         **+0.1377**
+    ===================  ============  =============  ===========
+
+    The one negative cell is the sixth, and it is the instructive one. On
+    gridMET convective the best in-sample subset is
+    ``pressure+cumulative+fatigue`` at 0.6133 against pressure's 0.5936 -
+    a +0.020 that looks like a reason to keep two terms. It is not: the
+    out-of-fold selection chooses a DIFFERENT subset in each of the three
+    folds (``pressure+cumulative+fatigue``, then ``pressure+cumulative``,
+    then ``pressure+fatigue``) and lands at 0.5977, +0.004 over pressure
+    alone. A winner that changes every fold for a gain smaller than the
+    fold spread is noise being selected, which is precisely the failure
+    ``fit_composite_weights.py`` warns about. Rejected on stability.
+
+    WHAT THIS DOES NOT CLAIM. Pressure alone still LOSES to a raw input on
+    both labels - 0.8763 against ASOS peak sustained's 0.9058 on synoptic,
+    and 0.7376 against gridMET precipitation's 0.9070 on convective. So
+    this is not a model that has started earning its place; it is a model
+    that has stopped actively destroying the signal it is handed. The
+    index is now a monotone relabelling of ``dynamic_pressure_pa`` and
+    carries no information that column does not, which is worth saying
+    plainly rather than leaving for someone to discover.
+
+    Two cautions for anyone re-running the weight fit. The fitted
     weights come out close to uniform at the default ridge and that is a
     regularisation artefact, not evidence the terms are equally informative:
     a rare-event log loss is tiny, so the penalty dominates. Unregularised
@@ -248,11 +289,25 @@ class HazardIndexConfig(BaseModel):
     rather than an artefact.
     """
 
-    a_pressure: float = Field(default=0.30, description="Dynamic pressure weight")
-    b_exceedance: float = Field(default=0.20, description="Extreme exceedance weight")
-    c_variability: float = Field(default=0.15, description="Variability weight")
-    d_cumulative: float = Field(default=0.20, description="Cumulative exposure weight")
-    e_fatigue: float = Field(default=0.15, description="Fatigue weight")
+    #: DYNAMIC PRESSURE ONLY, at full weight. The four other terms are
+    #: zeroed rather than deleted: the pipeline still computes and emits
+    #: them as gold columns, because they are meaningful descriptions of
+    #: the wind that downstream work and the dashboards read - they are
+    #: simply not evidence about where damage occurs, and blending them
+    #: into the index made it worse.
+    #:
+    #: Weight 1.0, not the 0.30 it carried as one of five. AUC would not
+    #: notice the difference - a logistic of a positive multiple of one
+    #: term is the same ranking - but the VALUE would: at 0.30 the index
+    #: spans sigmoid(0)..sigmoid(0.3) = 0.500..0.574, a fourteenth of its
+    #: nominal range, and every chart and threshold reading it would
+    #: silently compress. At 1.0 it spans 0.500..0.731, exactly the range
+    #: the five-term version spanned.
+    a_pressure: float = Field(default=1.00, description="Dynamic pressure weight")
+    b_exceedance: float = Field(default=0.0, description="Extreme exceedance weight (DROPPED)")
+    c_variability: float = Field(default=0.0, description="Variability weight (DROPPED)")
+    d_cumulative: float = Field(default=0.0, description="Cumulative exposure weight (DROPPED)")
+    e_fatigue: float = Field(default=0.0, description="Fatigue weight (DROPPED)")
 
 
 class ExecutionConfig(BaseModel):
