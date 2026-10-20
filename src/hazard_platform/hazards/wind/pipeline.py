@@ -9,6 +9,28 @@ After the foundation-first refactor (Phase 3a), the pipeline expects its
 The wind hazard no longer recomputes any env-physics primitives that
 have a canonical implementation in the foundation layer; see
 ``hazards/wind/kernels.py`` for the delegate map.
+
+Sub-daily input
+---------------
+The model is written for hourly wind and shipped reading daily gridMET.
+Two things were needed to let it read the hourly ASOS observations in
+:mod:`hazard_platform.sources.asos`, and both were latent traps rather
+than missing features:
+
+1. Every Section 8 operator windows by ROW COUNT, so ``window=7`` means a
+   week only while the input is daily. The window is now stated in days
+   and converted through :class:`~hazard_platform.hazards.wind.config.CadenceConfig`,
+   and the declared cadence is checked against the panel's actual spacing
+   because a 24x window error produces a perfectly plausible number.
+2. The gust was SYNTHESIZED - ``clip(gust_factor, 1.1, 2.0) * V`` off a
+   per-cell constant. A caller naming ``config.gust.measured_column``
+   gets the observed gust used directly, with the ratio it implies
+   reported rather than clipped.
+3. Section 2's percentile outlier clip discarded a fixed FRACTION OF
+   SAMPLES, so the finer the cadence the more real weather it destroyed -
+   it ate a three-hour squall entirely. See ``_outlier_percentiles``.
+
+A daily run is bitwise unchanged by all of this.
 """
 
 from __future__ import annotations
@@ -26,6 +48,11 @@ from hazard_platform.hazards.wind.config import WindHazardModelConfig
 from hazard_platform.hazards.wind import kernels
 
 logger = logging.getLogger(__name__)
+
+#: Physical ceiling for a MEASURED gust, above the 113 m/s world record and
+#: above the sustained wind's 100 m/s - a gust properly exceeds the
+#: sustained wind, so sharing one ceiling would reject real observations.
+GUST_CEILING_MPS = 150.0
 
 
 class WindHazardPipeline:
@@ -66,7 +93,11 @@ class WindHazardPipeline:
 
         Args:
             wind_df: Wind observation DataFrame with columns:
-                h3_index_res9, timestamp, wind_speed_mps, wind_direction_deg.
+                h3_index_res9, timestamp, wind_speed_mps, wind_direction_deg,
+                plus the column named by ``config.gust.measured_column`` if
+                a MEASURED gust is being supplied in place of the
+                synthesized one. Records must be evenly spaced at the
+                cadence declared in ``config.cadence.samples_per_day``.
             support_df: Wind source-support DataFrame with columns:
                 h3_index_res9, z0_m, slope_deg, distance_to_coast_km,
                 marine_exposure, gust_factor.
@@ -83,6 +114,14 @@ class WindHazardPipeline:
         if len(wind_df) == 0:
             logger.warning("No results produced")
             return pd.DataFrame()
+        measured = cfg.gust.measured_column
+        if measured is not None and measured not in wind_df.columns:
+            raise ValueError(
+                f"config.gust.measured_column names {measured!r} but the "
+                f"wind frame has {sorted(wind_df.columns)}. Falling back to "
+                "the synthesized gust here would answer a request for "
+                "measured data with modelled data and report no difference."
+            )
         support_lookup = self._build_support_lookup(support_df)
         # Wind is keyed on timestamp rather than date.
         wind = _panels.sort_for_panels(wind_df, date_col="timestamp")
@@ -99,6 +138,13 @@ class WindHazardPipeline:
             "Processing %d cells in %d panel(s)",
             sum(b.n_cells for b in blocks), len(blocks),
         )
+        # Pre-flight only: the result is discarded and recomputed per
+        # panel. The point is that a cadence mismatch raises HERE, before
+        # the first panel is processed, rather than part-way through a long
+        # run - and that it raises for every panel, not just the first,
+        # since ragged coverage can put a differently-spaced block second.
+        for block in blocks:
+            self._resolve_cadence(block)
 
         all_results = [
             self._process_panel(block, wind, support_lookup) for block in blocks
@@ -138,6 +184,112 @@ class WindHazardPipeline:
 
         logger.info("Pipeline complete: %d output rows", len(result))
         return result
+
+    def _window_rows(self, days: float, samples_per_day: float) -> int:
+        """Rows spanning ``days`` at this panel's cadence, at least one.
+
+        At one sample per day this is the row count the pipeline used to
+        hard-code, so daily input is unchanged.
+        """
+        return max(1, round(days * samples_per_day))
+
+    def _outlier_percentiles(self, samples_per_day: float) -> tuple[float, float]:
+        """Section 2's clip bounds, rescaled to mean the same at any cadence.
+
+        This is the subtlest part of reading sub-daily wind, and it was
+        found by measurement rather than reasoning: fed an hourly series
+        containing a three-hour squall, the pipeline returned a peak gust
+        LOWER than the daily mean of the same weather. The clip was eating
+        the squall.
+
+        A fixed 99th percentile removes a fixed FRACTION OF SAMPLES, and the
+        fraction of samples a fixed-duration event occupies shrinks as the
+        cadence gets finer. A one-day storm in a 100-day daily record sits
+        at the 99th percentile and survives; the same storm's three worst
+        hours are 0.9 % of a fortnight of hourly records and are clipped
+        away as outliers. The finer the input, the more real weather the
+        quality filter destroys - which would have quietly removed the
+        extremes that sub-daily observation exists to capture, and made
+        hourly data look worthless in validation.
+
+        So the bound is converted from a fraction of samples to a fraction
+        of DAYS: clipping the top 1 % of a daily record becomes clipping
+        the top ``1/24`` % of an hourly one, which is the same duration of
+        weather either way. At one sample per day the arithmetic is a
+        division by 1.0 and the bounds are unchanged.
+
+        Note what this is NOT doing. Genuine instrument faults are caught by
+        :func:`kernels.validate_wind_speed`'s physical ceiling, which is a
+        speed no anemometer should report and is cadence-independent. The
+        percentile clip was never the instrument check; treating it as one
+        is what made it safe to apply to a fraction of samples.
+        """
+        cfg = self.config
+        low = cfg.outlier_percentile_low / samples_per_day
+        high = 100.0 - (100.0 - cfg.outlier_percentile_high) / samples_per_day
+        return low, high
+
+    @staticmethod
+    def _measure_cadence(panel: _panels.CellPanel) -> float | None:
+        """Records per day implied by the panel's own time axis.
+
+        ``None`` when the axis is too short to have a spacing.
+
+        The MEDIAN spacing is the statistic, not the mean: a station with a
+        fortnight-long outage has a mean spacing no real cadence matches,
+        while its median is still hourly.
+
+        The spacing is taken through ``np.timedelta64`` rather than from
+        ``asi8``, and that is not a style choice. ``asi8`` is in the index's
+        own RESOLUTION, and a frame built from Python ``datetime`` objects
+        lands on ``datetime64[us]`` while one from ``pd.date_range`` lands
+        on ``datetime64[ns]``. Dividing ``asi8`` by 1e9 is therefore right
+        for one and 1000x wrong for the other - which it was here, reporting
+        a 6-hourly fixture as 22-second data.
+        """
+        if panel.n_days < 2:
+            return None
+        spacing_s = np.diff(panel.dates.to_numpy()) / np.timedelta64(1, "s")
+        median_s = float(np.median(spacing_s))
+        if median_s <= 0:
+            raise ValueError(
+                "wind input has a non-increasing time axis: median spacing "
+                f"{median_s} s. Records must be sorted and de-duplicated "
+                "per cell before the pipeline sees them."
+            )
+        return 86400.0 / median_s
+
+    def _resolve_cadence(self, panel: _panels.CellPanel) -> float:
+        """This panel's records-per-day: inferred, or declared and checked.
+
+        A declared cadence that does not match the data is the failure this
+        exists to prevent. Every Section 8 operator windows by row count, so
+        hourly records under a daily declaration turn every ``_7d`` column
+        into a 7-HOUR window and nothing downstream notices: the index stays
+        in [0, 1] and the column keeps its name.
+        """
+        measured = self._measure_cadence(panel)
+        declared = self.config.cadence.samples_per_day
+        if declared is None:
+            if measured is None:
+                return 1.0
+            return measured
+        if (
+            self.config.cadence.verify_against_data
+            and measured is not None
+            and abs(measured - declared) > self.config.cadence.tolerance * declared
+        ):
+            raise ValueError(
+                f"wind input cadence is {measured:.4g} records/day but "
+                f"config.cadence.samples_per_day declares {declared:.4g}. "
+                "Every Section 8 window is a row count, so running on this "
+                "would rescale all five temporal terms by "
+                f"{measured / declared:.3g}x while keeping their '_"
+                f"{self.config.temporal.index_window_days}d' names. Set "
+                "samples_per_day to match the input (1 for daily gridMET, "
+                "24 for hourly ASOS), leave it None to infer, or resample."
+            )
+        return declared
 
     def _build_support_lookup(
         self, support_df: pd.DataFrame,
@@ -219,20 +371,43 @@ class WindHazardPipeline:
                 [float(s.get(key, default)) for s in support], dtype=np.float64,
             )
 
+        # Resolved up front: Section 2's outlier clip needs it as much as
+        # Section 8's windows do. See _outlier_percentiles.
+        per_day = self._resolve_cadence(panel)
+        p_low, p_high = self._outlier_percentiles(per_day)
+
         # Extract arrays
         v_raw = panel.gather(wind["wind_speed_mps"].to_numpy(dtype=np.float64))
         theta_deg = panel.gather(
             wind["wind_direction_deg"].to_numpy(dtype=np.float64),
         )
+        measured = cfg.gust.measured_column
+        gust_raw = (
+            panel.gather(wind[measured].to_numpy(dtype=np.float64))
+            if measured is not None
+            else None
+        )
 
         # --- Section 2: Validation ---
         v_clean, coverage = kernels.validate_wind_speed(v_raw, v_max=100.0)
         theta_clean = kernels.validate_wind_direction(theta_deg)
-        v_clipped = kernels.clip_outliers(
-            v_clean, cfg.outlier_percentile_low, cfg.outlier_percentile_high,
-            axis=-1,
-        )
+        v_clipped = kernels.clip_outliers(v_clean, p_low, p_high, axis=-1)
         theta_rad = kernels.direction_to_radians(theta_clean)
+        if gust_raw is not None:
+            # A higher physical ceiling than the sustained wind's 100 m/s,
+            # because a gust legitimately exceeds the sustained wind it is
+            # measured against. 150 m/s is above the highest surface gust
+            # ever recorded (113 m/s, Barrow Island 1996), so it rejects
+            # instrument faults without rejecting weather.
+            gust_clean, gust_coverage = kernels.validate_wind_speed(
+                gust_raw, v_max=GUST_CEILING_MPS,
+            )
+            gust_clipped = kernels.clip_outliers(
+                gust_clean, p_low, p_high, axis=-1,
+            )
+            # A cell-sample is covered only if BOTH speeds are usable, since
+            # the gust is what the pressure term is now computed from.
+            coverage = coverage & gust_coverage
 
         # --- Section 3: Terrain adjustment ---
         z0 = per_cell("z0_m")
@@ -258,8 +433,31 @@ class WindHazardPipeline:
         v2 = kernels.coastal_adjusted_speed(v1, f_c[:, None])
 
         # --- Section 5: Gust ---
+        # The synthesized path multiplies the sustained wind by a per-cell
+        # constant. Where the gust was MEASURED, the same terrain and coastal
+        # factors carry it from the observing site to the cell instead, so
+        # the exposure correction is identical and only the gust RATIO
+        # changes from assumed to observed.
+        #
+        # That ratio is deliberately NOT clipped to [g_min, g_max]. An
+        # observed ratio of 1.0 means no gust was reported, and forcing it
+        # up to g_min would invent one - the mirror of the reader's rule
+        # that a blank gust is not a zero. The ratio is reported as
+        # ``gust_factor`` so what was assumed and what was measured are
+        # distinguishable in the output.
         g = per_cell("gust_factor")
-        v_g = kernels.gust_speed(v2, g[:, None], cfg.gust.g_min, cfg.gust.g_max)
+        if gust_raw is None:
+            v_g = kernels.gust_speed(
+                v2, g[:, None], cfg.gust.g_min, cfg.gust.g_max,
+            )
+            g_out = np.clip(g, cfg.gust.g_min, cfg.gust.g_max)
+        else:
+            gust_terrain = kernels.terrain_adjusted_speed(
+                gust_clipped, f_e[:, None],
+            )
+            v_g = kernels.coastal_adjusted_speed(gust_terrain, f_c[:, None])
+            with np.errstate(divide="ignore", invalid="ignore"):
+                g_out = np.where(v2 > 0.0, v_g / v2, np.nan)
 
         # --- Section 6: Dynamic pressure ---
         q = kernels.dynamic_pressure(v_g, cfg.pressure.rho_kg_m3)
@@ -267,23 +465,39 @@ class WindHazardPipeline:
         # --- Section 7: Vector decomposition ---
         u, v = kernels.vector_components(v_g, theta_rad)
 
-        # --- Section 8: Temporal operators (use 7-day window) ---
-        w7 = 7
+        # --- Section 8: Temporal operators ---
+        # Stated in days and converted at the configured cadence: on hourly
+        # input this is 168 rows, not 7. The column names stay ``_7d``
+        # because they still describe seven days.
+        w7 = self._window_rows(cfg.temporal.index_window_days, per_day)
+        # Accumulating terms are divided by the sample rate so they remain
+        # per-DAY quantities at any cadence: an exceedance "count" becomes
+        # day-equivalents above threshold rather than a sample tally that
+        # reads 24x higher on hourly input. Dividing by 1.0 is exact, so a
+        # daily run is bitwise unchanged.
+
         # Partial windows during spin-up: a plain trailing window is NaN
         # for its first k-1 days, the composite index reads that as zero,
         # and the index then STEPS on the day the window fills.
         q_mean_7 = kernels.rolling_mean_partial(q, w7)
         q_max_7 = kernels.rolling_max_partial(q, w7)
         q_std_7 = kernels.rolling_std_partial(q, w7)
-        w_cum = kernels.cumulative_exposure(q)
-        w_k7 = kernels.windowed_cumulative(q, w7)
+        w_cum = kernels.cumulative_exposure(q) / per_day
+        w_k7 = kernels.windowed_cumulative(q, w7) / per_day
 
         # --- Section 9: Extreme events ---
         i1 = kernels.extreme_indicator(v_g, cfg.extreme.t1_mps)
         i2 = kernels.extreme_indicator(v_g, cfg.extreme.t2_mps)
-        e_k7 = kernels.rolling_exceedance_count_partial(i1, w7)
+        e_k7 = kernels.rolling_exceedance_count_partial(i1, w7) / per_day
 
         # --- Section 10: Variability + persistence ---
+        # Not rescaled, and not comparable across cadences either. A std
+        # over 168 hourly pressures includes the DIURNAL cycle, which a std
+        # over 7 daily means cannot see, so the hourly term measures a
+        # strictly larger quantity rather than the same one more finely.
+        # That is the intended behaviour - within-day variation is real
+        # loading - but it means this term's value is not interpretable
+        # against a daily run's, only its RANKING within a run.
         var_7 = q_std_7  # variability = rolling std
         persist_7 = kernels.directional_persistence_panel(theta_rad, w7)
 
@@ -299,7 +513,7 @@ class WindHazardPipeline:
         clim_mean_ts = kernels.monthly_climatology_series_panel(clim_mean, months)
 
         # --- Section 15: Fatigue ---
-        fatigue = kernels.fatigue_damage(q, cfg.fatigue.kappa)
+        fatigue = kernels.fatigue_damage(q, cfg.fatigue.kappa) / per_day
 
         flat = panel.flatten
 
@@ -332,7 +546,7 @@ class WindHazardPipeline:
             # Factors
             "exposure_factor": flat(f_e),
             "coastal_factor": flat(f_c),
-            "gust_factor": flat(np.clip(g, cfg.gust.g_min, cfg.gust.g_max)),
+            "gust_factor": flat(g_out),
             # Temporal
             "pressure_rolling_mean_7d": np.round(flat(q_mean_7), 4),
             "pressure_rolling_max_7d": np.round(flat(q_max_7), 4),
@@ -346,7 +560,11 @@ class WindHazardPipeline:
             # Extreme
             "extreme_t1_indicator": flat(i1),
             "extreme_t2_indicator": flat(i2),
-            "exceedance_count_7d": np.round(flat(e_k7), 1),
+            # 4 dp, not 1: in day-equivalents the hourly resolution is
+            # 1/24 = 0.0417, and rounding to 0.1 merged a two-hour
+            # exceedance with a three-hour one. Daily values are integers,
+            # which round identically at either precision.
+            "exceedance_count_7d": np.round(flat(e_k7), 4),
             # Climatology + anomaly
             "climatology_mean_pa": np.round(flat(clim_mean_ts), 4),
             "anomaly_pa": np.round(flat(anom), 4),

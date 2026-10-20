@@ -52,6 +52,7 @@ import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards.gold_cadence import assert_daily_gold
 from hazard_platform.hazards.galloping import kernels
 from hazard_platform.hazards.galloping.config import GallopingHazardModelConfig
 from hazard_platform.hazards.galloping.schemas import HAZARD_DAILY_GALLOPING
@@ -251,6 +252,12 @@ class GallopingHazardPipeline:
             )
             return None
         logger.info("Using %s hazard gold column %r", label, value_col)
+
+        # Upstream hazards can now be run at sub-daily cadence, and the
+        # join below keeps one row per cell-day - whichever sorts first.
+        # See hazards/gold_cadence for why this refuses rather than
+        # aggregating on this pipeline's behalf.
+        assert_daily_gold(gold_df, source=f"{label} hazard gold")
 
         gold = gold_df.copy()
         gold["date"] = pd.to_datetime(gold["date"])

@@ -8,6 +8,8 @@ sustained wind.
 
 from __future__ import annotations
 
+import urllib.error
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,13 +20,21 @@ from hazard_platform.sources import asos
 #: header, blank gusts where none was notable, and an irregular cadence
 #: because SPECIALs are interleaved with routine hourly reports.
 CSV = (
-    "station,valid,sknt,gust\n"
-    "PVD,2020-08-04 00:51,10.00,\n"
-    "PVD,2020-08-04 03:12,28.00,41.00\n"
-    "PVD,2020-08-04 03:51,25.00,38.00\n"
-    "PVD,2020-08-05 00:51,6.00,\n"
-    "BID,2020-08-04 00:56,14.00,\n"
-    "BID,2020-08-04 02:30,30.00,45.00\n"
+    "station,valid,sknt,gust,drct\n"
+    "PVD,2020-08-04 00:51,10.00,,180.00\n"
+    "PVD,2020-08-04 03:12,28.00,41.00,170.00\n"
+    "PVD,2020-08-04 03:51,25.00,38.00,190.00\n"
+    "PVD,2020-08-05 00:51,6.00,,0.00\n"
+    "BID,2020-08-04 00:56,14.00,,200.00\n"
+    "BID,2020-08-04 02:30,30.00,45.00,210.00\n"
+)
+
+#: With the archive coverage fields the live service actually returns.
+GEOJSON_WITH_DATES = (
+    '{"type":"FeatureCollection","features":['
+    '{"type":"Feature","id":"PVD","geometry":{"type":"Point",'
+    '"coordinates":[-71.4325,41.7219]},"properties":{"elevation":19.0,'
+    '"archive_begin":"1973-01-01","archive_end":null,"online":true}}]}'
 )
 
 GEOJSON = (
@@ -37,11 +47,79 @@ GEOJSON = (
 
 
 def _cached(tmp_path):
-    """Seed the cache so no request is made."""
+    """Seed the cache so no request is made.
+
+    The name comes from :func:`asos.cache_name` rather than being spelled
+    out here. A hard-coded name is not merely brittle - when it stops
+    matching, the reader MISSES the cache and queries the live service, so
+    the test goes green against real data while reporting on its fixture.
+    These tests did exactly that once, when the report types and field list
+    joined the key.
+    """
     start, end = pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06")
-    name = f"asos_PVD_2_{start:%Y%m%d}_{end:%Y%m%d}.csv"
-    (tmp_path / name).write_text(CSV)
+    (tmp_path / asos.cache_name(["PVD", "BID"], start, end)).write_text(CSV)
     return start, end
+
+
+@pytest.mark.unit
+class TestTheFixtureIsActuallyUsed:
+    """The cache must HIT, because a miss silently becomes a live request."""
+
+    def test_the_seeded_name_is_the_name_the_reader_looks_for(
+        self, tmp_path,
+    ) -> None:
+        start, end = _cached(tmp_path)
+        seeded = {f.name for f in tmp_path.iterdir()}
+        assert asos.cache_name(["PVD", "BID"], start, end) in seeded
+
+    def test_reading_with_an_unreachable_service_still_succeeds(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """Proof the fixture is served from cache and not from the network."""
+        start, end = _cached(tmp_path)
+
+        def explode(*args, **kwargs):
+            raise AssertionError("the reader went to the network")
+
+        monkeypatch.setattr(asos, "_get", explode)
+        obs = asos.fetch_observations(
+            ["PVD", "BID"], start, end, cache_dir=tmp_path,
+        )
+        assert len(obs) == 6
+
+    def test_a_cached_body_without_the_requested_fields_is_refused(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """A pre-``drct`` body must raise by name, not fail obscurely."""
+        start, end = pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06")
+        stale = "station,valid,sknt,gust\nPVD,2020-08-04 00:51,10.00,\n"
+        (tmp_path / asos.cache_name(["PVD"], start, end)).write_text(stale)
+        monkeypatch.setattr(
+            asos, "_get", lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("should not request"),
+            ),
+        )
+        with pytest.raises(RuntimeError, match="missing requested field"):
+            asos.fetch_observations(["PVD"], start, end, cache_dir=tmp_path)
+
+
+@pytest.mark.unit
+class TestTheCacheKeyDistinguishesRequests:
+    """Different requests must not share a cache entry."""
+
+    def test_report_types_change_the_key(self) -> None:
+        start, end = pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06")
+        routine = asos.cache_name(["PVD"], start, end, report_types=(3,))
+        both = asos.cache_name(["PVD"], start, end, report_types=(3, 4))
+        # Half the rows and 0.05 AUC apart; sharing a file would serve one
+        # as the other.
+        assert routine != both
+
+    def test_the_field_list_changes_the_key(self) -> None:
+        start, end = pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06")
+        assert asos.cache_name(
+            ["PVD"], start, end, fields=("sknt", "gust"),
+        ) != asos.cache_name(["PVD"], start, end)
 
 
 @pytest.mark.unit
@@ -94,35 +172,152 @@ class TestTheMissingGustIsNotCalm:
 
 @pytest.mark.unit
 class TestTruncationIsAnErrorNotPartialData:
-    """The live service truncates a large chunked response mid-stream,
-    surfacing as IncompleteRead. Returning what arrived would hand back a
-    partial archive that is indistinguishable from a quiet period."""
+    """The service truncates a large chunked response mid-stream.
 
-    def test_a_failed_request_raises_and_names_the_fix(
+    Returning what arrived would hand back a partial archive that is
+    indistinguishable from a quiet period - and quiet periods are what
+    this data is used to rule out.
+
+    The fixtures here raise ``IncompleteRead`` UNWRAPPED, which is how the
+    service actually fails. That matters: the original handler was
+    ``except (URLError, OSError)``, and ``IncompleteRead`` subclasses
+    neither, so it never caught a single truncation. The test that was
+    supposed to prove otherwise raised ``OSError(IncompleteRead(...))`` -
+    a fixture shaped to the handler rather than to the service - and
+    passed while the real failure propagated raw out of the reader.
+    """
+
+    def test_IncompleteRead_is_not_an_OSError(self) -> None:
+        """The premise, pinned so the handler cannot regress to OSError."""
+        from http.client import IncompleteRead
+
+        assert not issubclass(IncompleteRead, OSError)
+        assert not issubclass(IncompleteRead, urllib.error.URLError)
+        assert issubclass(IncompleteRead, asos.TRUNCATION_ERRORS)
+
+    def test_a_persistently_truncating_service_raises(
         self, tmp_path, monkeypatch,
     ) -> None:
+        """Never a partial frame, however far the request is split."""
         from http.client import IncompleteRead
 
         def truncate(url, *, timeout_s):
-            raise OSError(IncompleteRead(b"half a file"))
+            raise IncompleteRead(b"half a file")
 
         monkeypatch.setattr(asos, "_get", truncate)
-        with pytest.raises(RuntimeError, match="truncated"):
+        with pytest.raises(RuntimeError, match="truncat"):
             asos.fetch_observations(
                 ["PVD"], pd.Timestamp("2017-01-01"),
-                pd.Timestamp("2018-01-01"), cache_dir=tmp_path,
+                pd.Timestamp("2017-01-20"), cache_dir=tmp_path,
             )
 
-    def test_the_error_says_how_to_recover(self, tmp_path, monkeypatch) -> None:
-        monkeypatch.setattr(
-            asos, "_get",
-            lambda url, *, timeout_s: (_ for _ in ()).throw(OSError("boom")),
-        )
-        with pytest.raises(RuntimeError, match="station_batch"):
+    def test_the_split_is_bounded(self, tmp_path, monkeypatch) -> None:
+        """A doomed request must not fan out without limit."""
+        from http.client import IncompleteRead
+
+        calls = []
+
+        def truncate(url, *, timeout_s):
+            calls.append(url)
+            raise IncompleteRead(b"")
+
+        monkeypatch.setattr(asos, "_get", truncate)
+        with pytest.raises(RuntimeError):
             asos.fetch_observations(
-                ["PVD"], pd.Timestamp("2017-01-01"),
-                pd.Timestamp("2018-01-01"), cache_dir=tmp_path,
+                ["PVD", "BID"], pd.Timestamp("2010-01-01"),
+                pd.Timestamp("2020-01-01"), cache_dir=tmp_path,
             )
+        assert len(calls) < 2 ** 12, f"{len(calls)} requests for one failure"
+
+    def test_a_truncation_is_SPLIT_and_retried(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """A request too large to serve must still return complete data.
+
+        The stub truncates any request covering more than ten days and
+        serves anything shorter, which is the service's observed behaviour:
+        the limit is a generation deadline, not a fixed size.
+        """
+        from http.client import IncompleteRead
+
+        served = []
+
+        def by_size(url, *, timeout_s):
+            import re
+
+            y1, m1, d1, y2, m2, d2 = (
+                int(re.search(f"{k}=([0-9]+)", url).group(1))
+                for k in ("year1", "month1", "day1", "year2", "month2", "day2")
+            )
+            first = pd.Timestamp(year=y1, month=m1, day=d1)
+            last = pd.Timestamp(year=y2, month=m2, day=d2)
+            if (last - first).days > 10:
+                raise IncompleteRead(b"too much")
+            served.append((first, last))
+            rows = ["station,valid,sknt,gust,drct"]
+            for day in pd.date_range(first, last, freq="D"):
+                rows.append(f"PVD,{day:%Y-%m-%d} 00:51,10.00,,180.00")
+            return "\n".join(rows) + "\n"
+
+        monkeypatch.setattr(asos, "_get", by_size)
+        obs = asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2017-01-01"), pd.Timestamp("2017-02-01"),
+            cache_dir=tmp_path,
+        )
+        assert len(served) > 1, "the request was never split"
+        # Every day in the window is present exactly once: complete, and
+        # not double-counted at the split boundaries.
+        days = pd.to_datetime(obs["timestamp"]).dt.normalize()
+        expected = pd.date_range("2017-01-01", "2017-02-01", freq="D")
+        assert sorted(days.unique()) == list(expected)
+        assert days.duplicated().sum() == 0
+
+    def test_a_split_window_does_not_double_count_its_overlap_day(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """Both halves of a split include the midpoint day in full.
+
+        Left alone, that day carries twice the reports, which the resampler
+        reads as a genuine doubling of observation density rather than as
+        an artefact of how the request was issued.
+        """
+        from http.client import IncompleteRead
+
+        def by_size(url, *, timeout_s):
+            import re
+
+            d1 = int(re.search("day1=([0-9]+)", url).group(1))
+            d2 = int(re.search("day2=([0-9]+)", url).group(1))
+            if d2 - d1 > 4:
+                raise IncompleteRead(b"too much")
+            rows = ["station,valid,sknt,gust,drct"]
+            for day in range(d1, d2 + 1):
+                rows.append(f"PVD,2017-01-{day:02d} 00:51,10.00,,180.00")
+            return "\n".join(rows) + "\n"
+
+        monkeypatch.setattr(asos, "_get", by_size)
+        obs = asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2017-01-01"), pd.Timestamp("2017-01-11"),
+            cache_dir=tmp_path,
+        )
+        assert len(obs) == len(obs.drop_duplicates(subset=["station",
+                                                           "timestamp"]))
+
+    def test_a_non_size_failure_fails_FAST(self, tmp_path, monkeypatch) -> None:
+        """A typo'd station must not fan out into hundreds of requests."""
+        calls = []
+
+        def refused(url, *, timeout_s):
+            calls.append(url)
+            raise urllib.error.URLError("connection refused")
+
+        monkeypatch.setattr(asos, "_get", refused)
+        with pytest.raises(RuntimeError, match="not a response-size"):
+            asos.fetch_observations(
+                ["NOPE"], pd.Timestamp("2010-01-01"),
+                pd.Timestamp("2020-01-01"), cache_dir=tmp_path,
+            )
+        assert len(calls) == 1
 
     def test_an_empty_response_is_an_error_not_an_empty_frame(
         self, tmp_path, monkeypatch,
@@ -241,3 +436,606 @@ class TestStationMatching:
         frame = asos.fetch_station_metadata(("RI_ASOS",), cache_dir=tmp_path)
         assert (frame["longitude"] < 0).all()
         assert (frame["latitude"] > 0).all()
+
+
+@pytest.mark.unit
+class TestTheVectorMeanDirection:
+    """A scalar mean of compass bearings is wrong at the wrap."""
+
+    def test_directions_either_side_of_north_average_to_north(self) -> None:
+        """350 and 10 are ten degrees apart. Their scalar mean is 180.
+
+        That is the failure this guards: 180 is not an error value, it is a
+        perfectly ordinary southerly, pointing the exact opposite way to
+        both inputs.
+        """
+        degrees = pd.Series([350.0, 10.0])
+        speeds = pd.Series([8.0, 8.0])
+        mean = asos._vector_mean_direction(degrees, speeds)
+        assert mean == pytest.approx(0.0, abs=1e-6) or mean == pytest.approx(
+            360.0, abs=1e-6,
+        )
+        assert abs(mean - 180.0) > 90.0
+
+    def test_a_consistent_direction_is_returned_unchanged(self) -> None:
+        mean = asos._vector_mean_direction(
+            pd.Series([200.0, 205.0, 195.0]), pd.Series([5.0, 6.0, 7.0]),
+        )
+        assert mean == pytest.approx(200.0, abs=0.2)
+
+    def test_calm_reports_do_not_drag_the_mean_north(self) -> None:
+        """ASOS encodes calm and variable as ``drct=0``, which is due north.
+
+        Averaging those in would pull every light-wind hour toward north.
+        """
+        with_calm = asos._vector_mean_direction(
+            pd.Series([270.0, 0.0, 0.0, 270.0]),
+            pd.Series([10.0, 0.0, 0.0, 12.0]),
+        )
+        assert with_calm == pytest.approx(270.0, abs=1e-6)
+
+    def test_exactly_opposed_reports_have_no_mean_direction(self) -> None:
+        """Rather than 0.0, which would read as due north."""
+        assert np.isnan(asos._vector_mean_direction(
+            pd.Series([90.0, 270.0]), pd.Series([5.0, 5.0]),
+        ))
+
+    def test_all_calm_has_no_mean_direction(self) -> None:
+        assert np.isnan(asos._vector_mean_direction(
+            pd.Series([0.0, 0.0]), pd.Series([0.0, 0.0]),
+        ))
+
+
+@pytest.mark.unit
+class TestResamplingToARegularAxis:
+    """Irregular reports -> the fixed step the panel builder needs."""
+
+    def _observations(self, tmp_path):
+        start, end = _cached(tmp_path)
+        return asos.fetch_observations(
+            ["PVD", "BID"], start, end, cache_dir=tmp_path,
+        )
+
+    def test_the_axis_is_evenly_spaced(self, tmp_path) -> None:
+        regular = asos.resample_regular(
+            self._observations(tmp_path), freq="1h",
+        )
+        for _, group in regular.groupby("station"):
+            spacing = group["timestamp"].diff().dropna().unique()
+            assert len(spacing) == 1
+            assert spacing[0] == pd.Timedelta("1h")
+
+    def test_every_station_shares_one_axis(self, tmp_path) -> None:
+        """Panels group cells by an identical date axis; ragged stations
+        would split into separate panels and shorten each one's windows."""
+        regular = asos.resample_regular(
+            self._observations(tmp_path), freq="1h",
+        )
+        axes = {
+            tuple(group["timestamp"])
+            for _, group in regular.groupby("station")
+        }
+        assert len(axes) == 1
+
+    def test_a_bin_takes_the_PEAK_not_the_mean(self, tmp_path) -> None:
+        """The 03:12 SPECIAL gusting 41 kt and the 03:51 routine at 38 kt
+        share an hour. The maximum is the point of reading SPECIALs."""
+        regular = asos.resample_regular(
+            self._observations(tmp_path), freq="1h",
+        )
+        hour = regular[
+            (regular["station"] == "PVD")
+            & (regular["timestamp"] == pd.Timestamp("2020-08-04 03:00"))
+        ].iloc[0]
+        assert hour["reports"] == 2
+        assert hour["gust_mps"] == pytest.approx(41.0 * asos.KNOTS_TO_MPS, abs=1e-3)
+        assert hour["wind_mps"] == pytest.approx(28.0 * asos.KNOTS_TO_MPS, abs=1e-3)
+
+    def test_an_hour_with_no_report_is_NaN_not_zero(self, tmp_path) -> None:
+        """Filling a gap with zero invents calm; dropping it leaves a
+        ragged axis that silently shortens every window."""
+        regular = asos.resample_regular(
+            self._observations(tmp_path), freq="1h",
+        )
+        gaps = regular[regular["reports"] == 0]
+        assert len(gaps) > 0
+        assert gaps["wind_mps"].isna().all()
+        assert gaps["gust_mps"].isna().all()
+
+    def test_the_axis_can_be_pinned_to_a_requested_window(self, tmp_path) -> None:
+        regular = asos.resample_regular(
+            self._observations(tmp_path), freq="1h",
+            start=pd.Timestamp("2020-08-04"), end=pd.Timestamp("2020-08-04 23:00"),
+        )
+        assert regular["timestamp"].min() == pd.Timestamp("2020-08-04 00:00")
+        assert regular["timestamp"].max() == pd.Timestamp("2020-08-04 23:00")
+
+    def test_a_daily_frequency_is_the_same_function(self, tmp_path) -> None:
+        daily = asos.resample_regular(self._observations(tmp_path), freq="D")
+        pvd = daily[
+            (daily["station"] == "PVD")
+            & (daily["timestamp"] == pd.Timestamp("2020-08-04"))
+        ].iloc[0]
+        assert pvd["gust_mps"] == pytest.approx(41.0 * asos.KNOTS_TO_MPS, abs=1e-3)
+
+    def test_resampling_nothing_raises(self) -> None:
+        with pytest.raises(ValueError, match="no observations"):
+            asos.resample_regular(pd.DataFrame())
+
+
+@pytest.mark.unit
+class TestTheWindPanel:
+    """The frame the wind hazard pipeline actually runs on."""
+
+    def _inputs(self, tmp_path):
+        start, end = _cached(tmp_path)
+        obs = asos.fetch_observations(
+            ["PVD", "BID"], start, end, cache_dir=tmp_path,
+        )
+        stations = pd.DataFrame({
+            "station": ["PVD", "BID"],
+            "latitude": [41.7219, 41.17],
+            "longitude": [-71.4325, -71.58],
+        })
+        grid = pd.DataFrame({
+            "h3_index_res9": ["cell_north", "cell_south"],
+            "centroid_lat": [41.73, 41.18],
+            "centroid_lon": [-71.43, -71.57],
+        })
+        return obs, grid, stations
+
+    def test_it_carries_the_columns_the_pipeline_reads(self, tmp_path) -> None:
+        obs, grid, stations = self._inputs(tmp_path)
+        panel = asos.wind_panel(obs, grid, stations, freq="1h")
+        assert {
+            "h3_index_res9", "timestamp", "wind_speed_mps",
+            "wind_direction_deg", "gust_speed_mps",
+        } <= set(panel.columns)
+
+    def test_each_cell_takes_its_nearest_station(self, tmp_path) -> None:
+        obs, grid, stations = self._inputs(tmp_path)
+        panel = asos.wind_panel(obs, grid, stations, freq="1h")
+        assignment = panel.groupby("h3_index_res9")["station"].unique()
+        assert assignment["cell_north"].tolist() == ["PVD"]
+        assert assignment["cell_south"].tolist() == ["BID"]
+
+    def test_the_station_distance_stays_in_the_frame(self, tmp_path) -> None:
+        """Not a detail: the cell is assigned a point observation from a
+        median 19 km away, and that is the model's spatial limit."""
+        obs, grid, stations = self._inputs(tmp_path)
+        panel = asos.wind_panel(obs, grid, stations, freq="1h")
+        assert panel["station_km"].notna().all()
+        assert panel["station_km"].max() < 5.0
+
+    def test_cells_beyond_a_distance_can_be_dropped(self, tmp_path) -> None:
+        obs, grid, stations = self._inputs(tmp_path)
+        far = pd.concat([grid, pd.DataFrame({
+            "h3_index_res9": ["cell_far"],
+            "centroid_lat": [44.0], "centroid_lon": [-68.0],
+        })], ignore_index=True)
+        panel = asos.wind_panel(
+            obs, far, stations, freq="1h", max_station_km=50.0,
+        )
+        assert "cell_far" not in set(panel["h3_index_res9"])
+
+    def test_dropping_every_cell_raises(self, tmp_path) -> None:
+        obs, grid, stations = self._inputs(tmp_path)
+        # Both cells sit under a kilometre from their station, so the
+        # threshold has to be tighter than that to exclude every one.
+        with pytest.raises(RuntimeError, match="no cell has a station"):
+            asos.wind_panel(obs, grid, stations, max_station_km=0.05)
+
+    def test_a_cell_assigned_an_UNOBSERVED_station_raises(self, tmp_path) -> None:
+        """Merging it would produce an all-NaN series, which is
+        indistinguishable from a genuinely quiet period."""
+        obs, grid, stations = self._inputs(tmp_path)
+        stations = pd.concat([stations, pd.DataFrame({
+            "station": ["XXX"], "latitude": [41.735], "longitude": [-71.425],
+        })], ignore_index=True)
+        with pytest.raises(RuntimeError, match="no observations"):
+            asos.wind_panel(obs, grid, stations, freq="1h")
+
+    def test_a_grid_without_centroids_raises(self, tmp_path) -> None:
+        obs, _, stations = self._inputs(tmp_path)
+        with pytest.raises(ValueError, match="grid needs"):
+            asos.wind_panel(obs, pd.DataFrame({"h3_index_res9": ["c"]}), stations)
+
+    def test_the_panel_runs_through_the_wind_pipeline(self, tmp_path) -> None:
+        """The end of the wiring: observations in, hazard index out, with
+        the cadence declared and therefore checked."""
+        from hazard_platform.hazards.wind.config import WindHazardModelConfig
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+
+        obs, grid, stations = self._inputs(tmp_path)
+        panel = asos.wind_panel(
+            obs, grid, stations, freq="1h",
+            start=pd.Timestamp("2020-08-04"),
+            end=pd.Timestamp("2020-08-05 23:00"),
+        )
+        support = grid.assign(
+            h3_res7="p7", h3_res8="p8", grid_cell_id=["c0", "c1"],
+            z0_m=0.1, slope_deg=4.0, distance_to_coast_km=2.0,
+            marine_exposure=0.8, gust_factor=1.5,
+        )
+        config = WindHazardModelConfig()
+        config.cadence.samples_per_day = 24.0
+        config.gust.measured_column = "gust_speed_mps"
+        result = WindHazardPipeline(config).run(panel, support)
+        assert len(result) == 2 * 48
+        assert result["hazard_index"].notna().any()
+        # The MEASURED gust is what drove it, so the reported factor is the
+        # observed ratio rather than the support frame's assumed 1.5.
+        observed = result["gust_factor"].dropna()
+        assert not np.allclose(observed, 1.5)
+
+
+@pytest.mark.unit
+class TestTheVectorizedResampleMatchesTheLoop:
+    """The grouped reduction must equal the per-group loop it replaced.
+
+    The loop was replaced for speed - at validation scale it is ~790,000
+    iterations and dominates the run - and speed is not a reason to change
+    an answer. The reference below is the original implementation, kept
+    here rather than in the module so the two cannot drift together.
+    """
+
+    @staticmethod
+    def _by_loop(observations: pd.DataFrame, freq: str) -> pd.DataFrame:
+        frame = observations.copy()
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+        frame["bin"] = frame["timestamp"].dt.floor(freq)
+        rows = []
+        for (station, bin_start), group in frame.groupby(["station", "bin"]):
+            rows.append({
+                "station": station,
+                "timestamp": bin_start,
+                "wind_mps": group["wind_mps"].max(),
+                "gust_mps": group["gust_mps"].max(),
+                "direction_deg": asos._vector_mean_direction(
+                    group["direction_deg"], group["wind_mps"],
+                ),
+                "reports": len(group),
+            })
+        return pd.DataFrame(rows)
+
+    def _observations(self, tmp_path):
+        start, end = _cached(tmp_path)
+        return asos.fetch_observations(
+            ["PVD", "BID"], start, end, cache_dir=tmp_path,
+        )
+
+    @pytest.mark.parametrize("freq", ["1h", "3h", "D"])
+    def test_every_bin_agrees_with_the_loop(self, tmp_path, freq) -> None:
+        observations = self._observations(tmp_path)
+        reference = self._by_loop(observations, freq)
+        # The vectorized path reindexes onto a complete axis; the loop only
+        # produced bins that had reports, so compare on those.
+        actual = asos.resample_regular(observations, freq=freq)
+        merged = reference.merge(
+            actual, on=["station", "timestamp"], suffixes=("_ref", "_new"),
+        )
+        assert len(merged) == len(reference)
+        for column in ("wind_mps", "gust_mps", "reports"):
+            np.testing.assert_array_equal(
+                merged[f"{column}_ref"].to_numpy(),
+                merged[f"{column}_new"].to_numpy(),
+            )
+        np.testing.assert_allclose(
+            merged["direction_deg_ref"].to_numpy(),
+            merged["direction_deg_new"].to_numpy(),
+            rtol=1e-12, atol=1e-9, equal_nan=True,
+        )
+
+    def test_a_wrapping_bin_agrees_with_the_loop(self, tmp_path) -> None:
+        """The case a scalar mean gets wrong: reports either side of north."""
+        observations = pd.DataFrame({
+            "station": ["AAA"] * 3,
+            "timestamp": pd.to_datetime([
+                "2020-01-01 00:05", "2020-01-01 00:25", "2020-01-01 00:45",
+            ]),
+            "wind_mps": [8.0, 9.0, 7.0],
+            "gust_mps": [12.0, 13.0, 11.0],
+            "direction_deg": [350.0, 10.0, 355.0],
+        })
+        reference = self._by_loop(observations, "1h")
+        actual = asos.resample_regular(observations, freq="1h")
+        assert actual["direction_deg"].iloc[0] == pytest.approx(
+            reference["direction_deg"].iloc[0], abs=1e-9,
+        )
+        assert abs(actual["direction_deg"].iloc[0] - 180.0) > 90.0
+
+    def test_a_bin_of_only_calm_reports_agrees_with_the_loop(
+        self, tmp_path,
+    ) -> None:
+        observations = pd.DataFrame({
+            "station": ["AAA"] * 2,
+            "timestamp": pd.to_datetime(
+                ["2020-01-01 00:05", "2020-01-01 00:35"],
+            ),
+            "wind_mps": [0.0, 0.0],
+            "gust_mps": [0.0, 0.0],
+            "direction_deg": [0.0, 0.0],
+        })
+        reference = self._by_loop(observations, "1h")
+        actual = asos.resample_regular(observations, freq="1h")
+        assert np.isnan(reference["direction_deg"].iloc[0])
+        assert np.isnan(actual["direction_deg"].iloc[0])
+        # The calm reports are still COUNTED - they were observed.
+        assert actual["reports"].iloc[0] == 2
+
+
+@pytest.mark.unit
+class TestTheHourlyPathRecoversAKnownEvent:
+    """A squall with a known shape, read back through the whole wiring.
+
+    The reader's own verification was against Isaias over New England and
+    needed the live service. This is the same claim made offline: build
+    observations whose peak is at a known hour, put them through the
+    resampler, the adapter and the pipeline at hourly cadence, and check
+    the model's peak lands on that hour rather than somewhere smeared.
+    """
+
+    @staticmethod
+    def _storm() -> pd.DataFrame:
+        """A quiet two days with a one-hour 40 m/s gust at noon on the 2nd."""
+        stamps = pd.date_range("2020-08-01", "2020-08-02 23:00", freq="1h")
+        rows = []
+        for stamp in stamps:
+            peak = stamp == pd.Timestamp("2020-08-02 12:00")
+            rows.append({
+                "station": "AAA",
+                "timestamp": stamp,
+                "wind_mps": 30.0 if peak else 5.0,
+                "gust_mps": 40.0 if peak else 6.0,
+                "direction_deg": 180.0,
+            })
+            if peak:
+                # A SPECIAL inside the same hour, as the service issues when
+                # conditions change abruptly - and the stronger report.
+                rows.append({
+                    "station": "AAA", "timestamp": stamp + pd.Timedelta("18min"),
+                    "wind_mps": 33.0, "gust_mps": 46.0, "direction_deg": 185.0,
+                })
+        return pd.DataFrame(rows)
+
+    def test_the_models_peak_lands_on_the_storm_hour(self) -> None:
+        from hazard_platform.hazards.wind.config import WindHazardModelConfig
+        from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+
+        stations = pd.DataFrame({
+            "station": ["AAA"], "latitude": [41.7], "longitude": [-71.4],
+        })
+        grid = pd.DataFrame({
+            "h3_index_res9": ["cell"],
+            "centroid_lat": [41.7], "centroid_lon": [-71.4],
+        })
+        panel = asos.wind_panel(self._storm(), grid, stations, freq="1h")
+        support = grid.assign(
+            h3_res7="p7", h3_res8="p8", grid_cell_id="c0", z0_m=0.1,
+            slope_deg=2.0, distance_to_coast_km=5.0, marine_exposure=0.5,
+            gust_factor=1.5,
+        )
+        config = WindHazardModelConfig()
+        config.cadence.samples_per_day = 24.0
+        config.gust.measured_column = "gust_speed_mps"
+        gold = WindHazardPipeline(config).run(panel, support)
+
+        worst = gold.loc[gold["dynamic_pressure_pa"].idxmax()]
+        assert pd.Timestamp(worst["timestamp"]) == pd.Timestamp(
+            "2020-08-02 12:00",
+        )
+        # The SPECIAL's 46 m/s is what the hour carries, not the routine
+        # report's 40 - the resampler takes the peak of the bin.
+        assert worst["gust_factor"] == pytest.approx(46.0 / 33.0, abs=1e-3)
+
+    def test_the_same_storm_at_daily_cadence_loses_the_hour(self) -> None:
+        """The contrast, stated as a measurement rather than asserted.
+
+        A daily record cannot place the squall within the day; it can only
+        say the day was bad. That is the resolution the hourly path buys,
+        and it is separate from whether it buys SKILL at a county-day
+        label - which ``examples/validate_wind_asos.py`` measures.
+        """
+        daily = asos.resample_regular(self._storm(), freq="D")
+        assert len(daily) == 2
+        worst = daily.loc[daily["gust_mps"].idxmax()]
+        assert pd.Timestamp(worst["timestamp"]) == pd.Timestamp("2020-08-02")
+        # The peak magnitude survives the daily aggregation; only its
+        # TIMING is lost. That is why a daily peak-of-hourly is already a
+        # better predictor than a daily mean.
+        assert worst["gust_mps"] == pytest.approx(46.0)
+
+
+@pytest.mark.unit
+class TestProactiveTimeChunking:
+    """Long windows are split BEFORE being asked for, not after failing.
+
+    The split-and-retry path recovers from truncation, but it pays a full
+    timeout per halving: a 12-station request over three and a half years
+    spent five minutes being refused before the first halving began, and
+    then repeated that at every level. Chunking up front means most
+    requests simply succeed.
+    """
+
+    @staticmethod
+    def _recorder(calls: list) -> callable:
+        def serve(url, *, timeout_s):
+            import re
+
+            span = {
+                k: int(re.search(f"{k}=([0-9]+)", url).group(1))
+                for k in ("year1", "month1", "day1", "year2", "month2", "day2")
+            }
+            first = pd.Timestamp(
+                year=span["year1"], month=span["month1"], day=span["day1"],
+            )
+            last = pd.Timestamp(
+                year=span["year2"], month=span["month2"], day=span["day2"],
+            )
+            calls.append((first, last))
+            return (
+                "station,valid,sknt,gust,drct\n"
+                f"PVD,{first:%Y-%m-%d} 00:51,10.00,,180.00\n"
+                f"PVD,{last:%Y-%m-%d} 00:51,12.00,,190.00\n"
+            )
+
+        return serve
+
+    def test_no_single_request_exceeds_the_window(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        calls = []
+        monkeypatch.setattr(asos, "_get", self._recorder(calls))
+        asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2014-01-01"), pd.Timestamp("2017-12-31"),
+            window_days=366, cache_dir=tmp_path,
+        )
+        assert len(calls) == 4, calls
+        for first, last in calls:
+            assert (last - first).days <= 366
+
+    def test_the_chunks_cover_the_whole_window_without_a_gap(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """A gap would read as a quiet period, which is the whole risk."""
+        calls = []
+        monkeypatch.setattr(asos, "_get", self._recorder(calls))
+        asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2015-03-01"), pd.Timestamp("2017-07-15"),
+            window_days=200, cache_dir=tmp_path,
+        )
+        ordered = sorted(calls)
+        assert ordered[0][0] == pd.Timestamp("2015-03-01")
+        assert ordered[-1][1] == pd.Timestamp("2017-07-15")
+        for (_, previous_end), (next_start, _) in zip(
+            ordered, ordered[1:], strict=False,
+        ):
+            assert next_start == previous_end, "a gap between chunks"
+
+    def test_boundary_days_are_not_double_counted(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """Consecutive chunks share their boundary day by construction."""
+        monkeypatch.setattr(asos, "_get", self._recorder([]))
+        obs = asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2015-01-01"), pd.Timestamp("2017-01-01"),
+            window_days=100, cache_dir=tmp_path,
+        )
+        assert obs.duplicated(subset=["station", "timestamp"]).sum() == 0
+
+    def test_a_window_shorter_than_one_chunk_is_one_request(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        calls = []
+        monkeypatch.setattr(asos, "_get", self._recorder(calls))
+        asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06"),
+            cache_dir=tmp_path,
+        )
+        assert len(calls) == 1
+
+    def test_a_nonsense_window_raises(self, tmp_path) -> None:
+        with pytest.raises(ValueError, match="window_days"):
+            asos.fetch_observations(
+                ["PVD"], pd.Timestamp("2020-01-01"),
+                pd.Timestamp("2020-02-01"), window_days=0, cache_dir=tmp_path,
+            )
+
+
+@pytest.mark.unit
+class TestArchiveCoverage:
+    """Stations that cannot answer are excluded before being assigned.
+
+    Discovering them from an empty response works but is expensive: their
+    counties have to be reassigned to a second-nearest station, which may
+    itself never have been fetched, so the whole assignment has to be
+    resolved in rounds.
+    """
+
+    @staticmethod
+    def _stations() -> pd.DataFrame:
+        return pd.DataFrame({
+            "station": ["SPANS", "STARTS_LATE", "ENDED", "UNKNOWN", "OPEN"],
+            "archive_begin": pd.to_datetime([
+                "1998-01-01", "2016-06-01", "1990-01-01", None, "2000-01-01",
+            ]),
+            "archive_end": pd.to_datetime([
+                None, None, "2012-01-01", None, None,
+            ]),
+        })
+
+    def _covering(self):
+        return asos.stations_covering(
+            self._stations(), pd.Timestamp("2015-01-01"),
+            pd.Timestamp("2017-12-31"),
+        )
+
+    def test_a_station_spanning_the_window_is_kept(self) -> None:
+        assert "SPANS" in set(self._covering()["station"])
+
+    def test_a_station_whose_record_STARTS_mid_window_is_dropped(self) -> None:
+        """Its series would be NaN for the first half - and a NaN prefix in
+        a wind record is indistinguishable from calm weather once it has
+        been through a rolling window."""
+        assert "STARTS_LATE" not in set(self._covering()["station"])
+
+    def test_a_station_whose_record_ENDED_before_the_window_is_dropped(
+        self,
+    ) -> None:
+        assert "ENDED" not in set(self._covering()["station"])
+
+    def test_a_null_archive_end_means_still_reporting(self) -> None:
+        assert "OPEN" in set(self._covering()["station"])
+
+    def test_an_UNKNOWN_coverage_is_kept(self) -> None:
+        """The field is absent often enough that excluding on it would
+        discard working stations. An unknown coverage is not an absent one;
+        those are caught by the empty-response path instead."""
+        assert "UNKNOWN" in set(self._covering()["station"])
+
+    def test_the_metadata_reader_surfaces_the_dates(self, tmp_path) -> None:
+        (tmp_path / "RI_ASOS.geojson").write_text(GEOJSON_WITH_DATES)
+        frame = asos.fetch_station_metadata(("RI_ASOS",), cache_dir=tmp_path)
+        assert {"archive_begin", "archive_end", "online"} <= set(frame.columns)
+        assert frame.loc[frame["station"] == "PVD", "archive_begin"].iloc[0] == (
+            pd.Timestamp("1973-01-01")
+        )
+        # Null for a station still reporting, not a sentinel date.
+        assert pd.isna(
+            frame.loc[frame["station"] == "PVD", "archive_end"].iloc[0],
+        )
+
+
+@pytest.mark.unit
+class TestAllowEmptyIsOptIn:
+    """An empty archive is a silent data loss unless it was being probed."""
+
+    def test_an_empty_response_raises_by_default(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            asos, "_get",
+            lambda url, *, timeout_s: "station,valid,sknt,gust,drct\n",
+        )
+        with pytest.raises(RuntimeError, match="no observations"):
+            asos.fetch_observations(
+                ["PVD"], pd.Timestamp("2020-08-03"),
+                pd.Timestamp("2020-08-06"), cache_dir=tmp_path,
+            )
+
+    def test_allow_empty_returns_an_empty_frame_with_the_right_columns(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """So a caller can concatenate it without a special case."""
+        monkeypatch.setattr(
+            asos, "_get",
+            lambda url, *, timeout_s: "station,valid,sknt,gust,drct\n",
+        )
+        obs = asos.fetch_observations(
+            ["PVD"], pd.Timestamp("2020-08-03"), pd.Timestamp("2020-08-06"),
+            allow_empty=True, cache_dir=tmp_path,
+        )
+        assert obs.empty
+        assert {"station", "timestamp", "wind_mps", "gust_mps"} <= set(
+            obs.columns,
+        )
