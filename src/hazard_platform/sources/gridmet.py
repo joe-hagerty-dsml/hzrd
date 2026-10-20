@@ -173,14 +173,76 @@ class GridMETReader(SourceReader):
             ts=y_start.isoformat(), te=y_end.isoformat(),
         )
         logger.info("gridMET download: %s/%s -> %s", var, year, path.name)
-        with requests.get(url, stream=True, timeout=600) as resp:
-            resp.raise_for_status()
-            tmp = path.with_suffix(path.suffix + ".part")
-            with tmp.open("wb") as fh:
-                for chunk in resp.iter_content(chunk_size=1 << 20):
-                    if chunk:
-                        fh.write(chunk)
-            tmp.replace(path)
+        self._download_with_retry(url, path, label=f"{var}/{year}")
+
+    #: HTTP statuses that mean "ask again", not "you asked wrongly".
+    #: THREDDS sits behind a proxy that returns 502 under load.
+    TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+    #: Attempts per file, and the base of the backoff in seconds.
+    MAX_ATTEMPTS = 5
+    BACKOFF_BASE_S = 2.0
+
+    def _download_with_retry(
+        self, url: str, path: Path, *, label: str,
+    ) -> None:
+        """One file, retried through transient server failures.
+
+        This exists because of a measured loss, not as a precaution. A
+        validation fetch of 50 counties needs 9 variables x 4 years = 1800
+        requests, and one of them came back **502 Proxy Error** forty
+        minutes in. Without a retry that single flaky response discards the
+        whole run; with one it costs two seconds.
+
+        Only :data:`TRANSIENT_STATUSES` are retried. A 400 or a 404 means
+        the request itself is wrong - a bad variable name, a bbox outside
+        the grid - and repeating it just repeats the error more slowly.
+
+        The partial file is written to ``.part`` and renamed only on a
+        complete body, so an interrupted download can never be mistaken for
+        a cached one on the next run.
+        """
+        import time
+
+        import requests
+
+        last: Exception | None = None
+        for attempt in range(1, self.MAX_ATTEMPTS + 1):
+            try:
+                with requests.get(url, stream=True, timeout=600) as resp:
+                    resp.raise_for_status()
+                    tmp = path.with_suffix(path.suffix + ".part")
+                    with tmp.open("wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=1 << 20):
+                            if chunk:
+                                fh.write(chunk)
+                    tmp.replace(path)
+                    return
+            except requests.HTTPError as exc:
+                status = (
+                    exc.response.status_code
+                    if exc.response is not None else None
+                )
+                if status not in self.TRANSIENT_STATUSES:
+                    raise
+                last = exc
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last = exc
+            if attempt < self.MAX_ATTEMPTS:
+                delay = self.BACKOFF_BASE_S * 2 ** (attempt - 1)
+                logger.warning(
+                    "gridMET %s: %s on attempt %d/%d; retrying in %.0fs",
+                    label, type(last).__name__, attempt, self.MAX_ATTEMPTS,
+                    delay,
+                )
+                time.sleep(delay)
+        raise RuntimeError(
+            f"gridMET download of {label} failed {self.MAX_ATTEMPTS} times, "
+            f"last error {type(last).__name__}: {last}. These are transient "
+            "server failures, so this means the service is down rather than "
+            "the request being wrong - the cache keeps everything already "
+            "fetched, so re-running resumes."
+        ) from last
 
     def read(self, request: ReadRequest) -> pd.DataFrame:
         """Fetch, reshape, then verify the window is actually covered."""

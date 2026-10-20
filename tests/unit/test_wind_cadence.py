@@ -1,0 +1,436 @@
+"""The wind pipeline's cadence: what a window means when the input is hourly.
+
+Every temporal operator in Section 8 windows by ROW COUNT. That is correct
+and invisible while the input is daily, and it is the whole difficulty in
+feeding the model the hourly ASOS observations it was written for: the same
+``window=7`` means a week on daily rows and seven HOURS on hourly ones, with
+no error, no NaN and the column still named ``_7d``.
+
+Three distinct claims are tested here, because they fail independently:
+
+1. A daily run is unchanged. Verified bitwise against the pre-change
+   pipeline over all 40 output columns, and pinned below by golden value so
+   a later edit to the cadence code cannot drift it.
+2. A window stated in days covers that many days at any cadence.
+3. A declared cadence that disagrees with the data stops the run.
+"""
+
+from __future__ import annotations
+
+import datetime
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from hazard_platform.hazards.wind.config import WindHazardModelConfig
+from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
+
+CELLS = ("cell_A", "cell_B", "cell_C")
+
+
+def _support() -> pd.DataFrame:
+    """Three cells spanning open coast to rough inland terrain."""
+    return pd.DataFrame({
+        "h3_index_res9": list(CELLS),
+        "h3_res7": ["p7"] * 3,
+        "h3_res8": ["p8"] * 3,
+        "centroid_lat": [41.5, 41.6, 41.7],
+        "centroid_lon": [-71.5, -71.4, -71.3],
+        "z0_m": [0.03, 0.5, 1.2],
+        "slope_deg": [1.0, 8.0, 20.0],
+        "distance_to_coast_km": [1.0, 15.0, 60.0],
+        "marine_exposure": [0.9, 0.3, 0.02],
+        "gust_factor": [1.4, 1.55, 1.7],
+        "grid_cell_id": ["c0", "c1", "c2"],
+    })
+
+
+def _wind(freq: str, periods: int, *, gust: bool = False) -> pd.DataFrame:
+    """A deterministic wind frame at an arbitrary cadence."""
+    rng = np.random.default_rng(20261020)
+    stamps = pd.date_range("2023-01-01", periods=periods, freq=freq)
+    rows = []
+    for cell_i, cell in enumerate(CELLS):
+        for step, stamp in enumerate(stamps):
+            speed = float(
+                6.0 + 3.0 * np.sin(step / 9.0 + cell_i) + rng.normal(0, 1.5)
+            )
+            record = {
+                "h3_index_res9": cell,
+                "timestamp": stamp,
+                "wind_speed_mps": speed,
+                "wind_direction_deg": float((200 + 40 * np.sin(step / 5.0)) % 360),
+            }
+            if gust:
+                record["gust_speed_mps"] = speed * 1.35
+            rows.append(record)
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.unit
+class TestADailyRunIsUnchanged:
+    """The committed daily numbers, which the cadence work must not move.
+
+    These are not invented expectations: the full 40-column output of this
+    exact fixture was compared row by row against the pipeline as it stood
+    before the cadence change and found bitwise identical. The values below
+    are a sample of that comparison, kept so the property survives.
+
+    It holds for an arithmetic reason worth stating: the accumulating terms
+    are divided by the resolved sample rate, which is exactly 1.0 for daily
+    input, and division by 1.0 is exact in IEEE-754. It is not a tolerance.
+    """
+
+    #: ``(row, exceedance_7d, windowed_cumulative_7d, cumulative_exposure,
+    #: fatigue_damage, variability_7d, hazard_index, gust_factor)``
+    GOLDEN = (
+        (0, 0.0, 109.9658, 109.9658, 12092.4816, 0.0, 0.505887, 1.4),
+        (6, 5.0, 4017.7664, 4017.7664, 3136125.5511, 371.9457, 0.641205, 1.4),
+        (7, 6.0, 4552.6927, 4662.6585, 3552011.3491, 310.6223, 0.636368, 1.4),
+        (119, 6.0, 3831.5268, 58609.161, 43003892.4738, 129.0663, 0.633337, 1.4),
+        (120, 1.0, 383.6683, 383.6683, 147201.3562, 0.0, 0.530263, 1.55),
+        (200, 1.0, 1224.8921, 21025.0555, 7723560.2113, 141.3972, 0.535003, 1.55),
+        (359, 1.0, 2102.1948, 24270.8292, 7289135.7787, 84.5015, 0.548527, 1.7),
+    )
+
+    @pytest.fixture(scope="class")
+    def daily(self) -> pd.DataFrame:
+        return WindHazardPipeline().run(_wind("D", 120), _support())
+
+    def test_the_golden_daily_values_are_unmoved(self, daily) -> None:
+        columns = (
+            "exceedance_count_7d", "windowed_cumulative_7d",
+            "cumulative_exposure", "fatigue_damage", "variability_7d",
+            "hazard_index", "gust_factor",
+        )
+        for row, *expected in self.GOLDEN:
+            actual = daily.iloc[row]
+            for name, want in zip(columns, expected, strict=True):
+                assert actual[name] == pytest.approx(want, abs=1e-4), (
+                    f"row {row} column {name}"
+                )
+
+    def test_daily_input_resolves_to_one_sample_per_day(self) -> None:
+        """The divisor must be exactly 1.0, not approximately."""
+        pipeline = WindHazardPipeline()
+        panel = self._one_panel(pipeline, _wind("D", 30))
+        assert pipeline._resolve_cadence(panel) == 1.0
+
+    def test_a_seven_day_window_is_still_seven_rows_daily(self) -> None:
+        assert WindHazardPipeline()._window_rows(7, 1.0) == 7
+
+    @staticmethod
+    def _one_panel(pipeline, wind):
+        from hazard_platform.foundation.temporal import panels as _panels
+
+        sorted_wind = _panels.sort_for_panels(wind, date_col="timestamp")
+        return _panels.build_cell_panels(
+            sorted_wind, date_col="timestamp",
+            keep_cells=pipeline._build_support_lookup(_support()),
+        )[0]
+
+
+@pytest.mark.unit
+class TestAWindowInDaysCoversThatManyDays:
+    """The property the whole change exists to establish."""
+
+    @pytest.mark.parametrize(
+        ("samples_per_day", "expected_rows"),
+        [(1.0, 7), (4.0, 28), (24.0, 168), (2.0, 14)],
+    )
+    def test_seven_days_converts_to_the_matching_row_count(
+        self, samples_per_day, expected_rows,
+    ) -> None:
+        assert WindHazardPipeline()._window_rows(
+            7, samples_per_day,
+        ) == expected_rows
+
+    def test_a_window_never_collapses_to_zero_rows(self) -> None:
+        """Sub-daily windows on daily data round to one row, not none."""
+        assert WindHazardPipeline()._window_rows(0.25, 1.0) == 1
+
+
+@pytest.mark.unit
+class TestCadenceIsMeasuredFromTheData:
+    """Inference, and the resolution trap that made it wrong at first."""
+
+    def _panel(self, wind):
+        from hazard_platform.foundation.temporal import panels as _panels
+
+        pipeline = WindHazardPipeline()
+        sorted_wind = _panels.sort_for_panels(wind, date_col="timestamp")
+        return _panels.build_cell_panels(
+            sorted_wind, date_col="timestamp",
+            keep_cells=pipeline._build_support_lookup(_support()),
+        )[0]
+
+    @pytest.mark.parametrize(
+        ("freq", "expected"),
+        [("D", 1.0), ("12h", 2.0), ("6h", 4.0), ("1h", 24.0), ("30min", 48.0)],
+    )
+    def test_the_cadence_is_read_off_the_time_axis(self, freq, expected) -> None:
+        panel = self._panel(_wind(freq, 48))
+        assert WindHazardPipeline._measure_cadence(panel) == pytest.approx(
+            expected,
+        )
+
+    def test_the_measurement_does_not_depend_on_datetime_RESOLUTION(self) -> None:
+        """A ``datetime64[us]`` axis must measure the same as ``[ns]``.
+
+        This failed. The first version divided ``DatetimeIndex.asi8`` by
+        1e9, but ``asi8`` is in the index's own unit - a frame built from
+        Python ``datetime`` objects lands on microseconds and one built by
+        ``pd.date_range`` on nanoseconds. Six-hourly data was reported as
+        22-second data, a 1000x error, and the only reason it surfaced is
+        that the number was absurd. A 1000x error on the window itself
+        would not have looked absurd at all.
+        """
+        base = _wind("6h", 32)
+        nanos = base.copy()
+        nanos["timestamp"] = base["timestamp"].astype("datetime64[ns]")
+        micros = base.copy()
+        micros["timestamp"] = base["timestamp"].astype("datetime64[us]")
+        # The premise: these really are different dtypes, and a frame built
+        # from Python datetimes lands on the microsecond one by default.
+        assert nanos["timestamp"].dtype != micros["timestamp"].dtype
+        built_from_datetimes = pd.DataFrame({
+            "timestamp": [
+                datetime.datetime(t.year, t.month, t.day, t.hour)
+                for t in base["timestamp"]
+            ],
+        })
+        assert built_from_datetimes["timestamp"].dtype == micros["timestamp"].dtype
+
+        from_nanos = WindHazardPipeline._measure_cadence(self._panel(nanos))
+        from_micros = WindHazardPipeline._measure_cadence(self._panel(micros))
+        assert from_nanos == pytest.approx(4.0)
+        assert from_micros == pytest.approx(4.0)
+
+    def test_an_outage_does_not_move_the_measurement(self) -> None:
+        """The median is the statistic, so one long gap is not a cadence."""
+        hourly = _wind("1h", 72)
+        kept = hourly[
+            (hourly["timestamp"] < "2023-01-01 10:00")
+            | (hourly["timestamp"] > "2023-01-02 12:00")
+        ]
+        assert WindHazardPipeline._measure_cadence(
+            self._panel(kept),
+        ) == pytest.approx(24.0)
+
+    def test_a_single_sample_has_no_cadence_to_measure(self) -> None:
+        panel = self._panel(_wind("D", 1))
+        assert WindHazardPipeline._measure_cadence(panel) is None
+
+    def test_an_unmeasurable_axis_falls_back_to_daily(self) -> None:
+        panel = self._panel(_wind("D", 1))
+        assert WindHazardPipeline()._resolve_cadence(panel) == 1.0
+
+
+@pytest.mark.unit
+class TestADeclaredCadenceIsAnAssertion:
+    """Declaring the cadence makes a mismatch stop the run."""
+
+    def _config(self, samples_per_day: float | None) -> WindHazardModelConfig:
+        config = WindHazardModelConfig()
+        config.cadence.samples_per_day = samples_per_day
+        return config
+
+    def test_hourly_declared_against_daily_data_raises(self) -> None:
+        pipeline = WindHazardPipeline(self._config(24.0))
+        with pytest.raises(ValueError, match="samples_per_day"):
+            pipeline.run(_wind("D", 30), _support())
+
+    def test_daily_declared_against_hourly_data_raises(self) -> None:
+        """The dangerous direction: a 7-HOUR window named ``_7d``."""
+        pipeline = WindHazardPipeline(self._config(1.0))
+        with pytest.raises(ValueError, match="rescale all five temporal"):
+            pipeline.run(_wind("1h", 240), _support())
+
+    def test_a_matching_declaration_runs(self) -> None:
+        pipeline = WindHazardPipeline(self._config(24.0))
+        result = pipeline.run(_wind("1h", 240), _support())
+        assert len(result) == 3 * 240
+
+    def test_the_message_names_the_fix(self) -> None:
+        pipeline = WindHazardPipeline(self._config(24.0))
+        with pytest.raises(ValueError) as caught:
+            pipeline.run(_wind("D", 30), _support())
+        message = str(caught.value)
+        assert "1 for daily gridMET" in message
+        assert "24 for hourly ASOS" in message
+
+    def test_the_check_can_be_switched_off(self) -> None:
+        config = self._config(24.0)
+        config.cadence.verify_against_data = False
+        # Runs, with windows 24x the data's true span - which is why this
+        # is opt-out rather than the default.
+        assert len(WindHazardPipeline(config).run(_wind("D", 30), _support()))
+
+
+@pytest.mark.unit
+class TestHourlyInputSeesWithinDayStructure:
+    """What the cadence work actually buys the model."""
+
+    def test_a_short_violent_gust_is_invisible_to_a_daily_mean(self) -> None:
+        """One three-hour squall against an otherwise calm fortnight.
+
+        The daily mean of that day is barely raised; the hourly series
+        carries the squall at full strength. This is the gust and duration
+        blindness the wind hazard's validation note describes, measured on
+        the index rather than argued.
+        """
+        stamps = pd.date_range("2023-01-01", periods=14 * 24, freq="1h")
+        squall = (stamps >= "2023-01-07 13:00") & (stamps < "2023-01-07 16:00")
+        hourly = pd.DataFrame({
+            "h3_index_res9": "cell_A",
+            "timestamp": stamps,
+            "wind_speed_mps": np.where(squall, 32.0, 4.0),
+            "wind_direction_deg": 200.0,
+        })
+        daily = (
+            hourly.set_index("timestamp")
+            .resample("D")
+            .agg({"h3_index_res9": "first", "wind_speed_mps": "mean",
+                  "wind_direction_deg": "mean"})
+            .reset_index()
+        )
+
+        support = _support().head(1)
+        hourly_out = WindHazardPipeline().run(hourly, support)
+        daily_out = WindHazardPipeline().run(daily, support)
+
+        hourly_peak = hourly_out["wind_speed_gust_mps"].max()
+        daily_peak = daily_out["wind_speed_gust_mps"].max()
+        # Without the cadence-equivalent outlier clip this assertion fails
+        # BACKWARDS: the squall is 3 of 336 hourly samples, under the 1 %
+        # the 99th-percentile clip discards, so the hourly peak came out
+        # LOWER than the daily mean's. See _outlier_percentiles.
+        assert hourly_peak > 3 * daily_peak
+
+        # And the duration term is corrected in the other direction, which
+        # is the less obvious half. The daily run does cross the threshold
+        # here - exposure amplifies the squall day's mean about fourfold -
+        # but it then counts the WHOLE DAY as above it. The hourly run
+        # counts the three hours that actually were, so the daily figure
+        # overstates the duration roughly eightfold. Sub-daily input is not
+        # only about seeing peaks the mean hides; it is about not inflating
+        # the ones it does see.
+        daily_days = daily_out["exceedance_count_7d"].max()
+        hourly_days = hourly_out["exceedance_count_7d"].max()
+        assert daily_days == pytest.approx(1.0, abs=1e-9)
+        assert hourly_days == pytest.approx(3 / 24, abs=1e-4)
+        assert daily_days > 7 * hourly_days
+
+    def test_exceedance_is_reported_in_day_equivalents(self) -> None:
+        """Three hours above threshold is 0.125 days, not 3.
+
+        A raw sample count would read 24x higher on hourly input than on
+        daily for the same weather, which would make the term's min-max
+        normalisation incomparable between runs at different cadence.
+        """
+        stamps = pd.date_range("2023-01-01", periods=10 * 24, freq="1h")
+        squall = (stamps >= "2023-01-05 00:00") & (stamps < "2023-01-05 03:00")
+        hourly = pd.DataFrame({
+            "h3_index_res9": "cell_A",
+            "timestamp": stamps,
+            # Above the 25 m/s t1 threshold once the gust factor applies.
+            "wind_speed_mps": np.where(squall, 40.0, 2.0),
+            "wind_direction_deg": 200.0,
+        })
+        out = WindHazardPipeline().run(hourly, _support().head(1))
+        assert out["exceedance_count_7d"].max() == pytest.approx(3 / 24, abs=1e-9)
+
+
+@pytest.mark.unit
+class TestTheMeasuredGustReplacesTheSynthesizedOne:
+    """``gust_speed_mps`` where present, ``gust_factor * V`` otherwise."""
+
+    @staticmethod
+    def _measured() -> WindHazardModelConfig:
+        config = WindHazardModelConfig()
+        config.gust.measured_column = "gust_speed_mps"
+        return config
+
+    def test_a_column_being_PRESENT_is_not_a_request_to_use_it(self) -> None:
+        """Presence-detection silently re-points the physics.
+
+        The integration suite's shared met fixture already carried a random
+        ``gust_speed_mps`` that nothing consumed. Detecting the measured
+        gust by column presence made that fixture drive the pressure term
+        of callers that had never asked, and a test contrasting a 2 m/s
+        cell with a 10 m/s one quietly started measuring the fixture's
+        unrelated gust. So the default must ignore the column entirely.
+        """
+        assert WindHazardModelConfig().gust.measured_column is None
+        with_column = WindHazardPipeline().run(
+            _wind("D", 60, gust=True), _support(),
+        )
+        without_column = WindHazardPipeline().run(_wind("D", 60), _support())
+        assert np.array_equal(
+            with_column["wind_speed_gust_mps"].to_numpy(),
+            without_column["wind_speed_gust_mps"].to_numpy(),
+            equal_nan=True,
+        )
+
+    def test_naming_an_absent_column_raises(self) -> None:
+        """Rather than falling back and reporting no difference."""
+        with pytest.raises(ValueError, match="measured_column"):
+            WindHazardPipeline(self._measured()).run(_wind("D", 30), _support())
+
+    def test_a_measured_gust_changes_the_gust_speed(self) -> None:
+        without = WindHazardPipeline().run(_wind("D", 60), _support())
+        with_gust = WindHazardPipeline(self._measured()).run(
+            _wind("D", 60, gust=True), _support(),
+        )
+        assert not np.allclose(
+            without["wind_speed_gust_mps"], with_gust["wind_speed_gust_mps"],
+        )
+
+    def test_the_reported_factor_is_the_observed_ratio(self) -> None:
+        """1.35 was measured, so 1.35 is reported - not the cell's 1.4."""
+        out = WindHazardPipeline(self._measured()).run(
+            _wind("D", 60, gust=True), _support(),
+        )
+        assert out["gust_factor"].dropna().to_numpy() == pytest.approx(
+            1.35, abs=1e-6,
+        )
+
+    def test_an_observed_ratio_below_g_min_is_NOT_clipped_up(self) -> None:
+        """A gust equal to the sustained wind means no gust was reported.
+
+        Clipping that up to ``g_min`` of 1.1 would invent a 10 % gust the
+        station never saw - the exact mirror of the reader's rule that a
+        blank gust column is not a zero. The synthesized path clips a
+        per-cell assumption; a measurement is not an assumption.
+        """
+        wind = _wind("D", 60)
+        wind["gust_speed_mps"] = wind["wind_speed_mps"]
+        out = WindHazardPipeline(self._measured()).run(wind, _support())
+        ratios = out["gust_factor"].dropna().to_numpy()
+        assert ratios == pytest.approx(1.0, abs=1e-6)
+        assert WindHazardModelConfig().gust.g_min == 1.1
+
+    def test_an_observed_ratio_above_g_max_is_NOT_clipped_down(self) -> None:
+        wind = _wind("D", 60)
+        wind["gust_speed_mps"] = wind["wind_speed_mps"] * 2.6
+        out = WindHazardPipeline(self._measured()).run(wind, _support())
+        assert out["gust_factor"].dropna().to_numpy() == pytest.approx(
+            2.6, abs=1e-6,
+        )
+        assert WindHazardModelConfig().gust.g_max == 2.0
+
+    def test_a_missing_gust_column_leaves_the_synthesized_path_alone(
+        self,
+    ) -> None:
+        out = WindHazardPipeline().run(_wind("D", 60), _support())
+        by_cell = out.groupby("h3_index_res9")["gust_factor"].unique()
+        assert sorted(float(v[0]) for v in by_cell) == [1.4, 1.55, 1.7]
+
+    def test_an_unusable_gust_withdraws_coverage(self) -> None:
+        """The pressure term is computed from the gust, so a NaN gust is
+        not a covered sample even though the sustained wind is fine."""
+        wind = _wind("D", 60, gust=True)
+        wind.loc[wind.index[:5], "gust_speed_mps"] = np.nan
+        out = WindHazardPipeline(self._measured()).run(wind, _support())
+        assert not out["coverage_flag"].all()

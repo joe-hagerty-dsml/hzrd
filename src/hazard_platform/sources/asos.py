@@ -50,21 +50,30 @@ Request traps
 -------------
 - **The server silently truncates a large response.** A whole-network,
   whole-year request returns a chunked body that stops mid-stream after a
-  few megabytes, surfacing as ``IncompleteRead``. Caught and retried in
-  smaller pieces here; swallowing it would hand back a partial archive that
-  looks complete.
+  few megabytes, surfacing as ``IncompleteRead``. Requests are split into
+  station batches to stay under it, and a batch that truncates anyway
+  RAISES, naming the fix - it is not retried automatically, and the
+  docstring said otherwise until it was checked against the code.
+  Swallowing it would hand back a partial archive that looks complete.
 - **A missing gust is not a zero.** ASOS reports a gust only when it exceeds
   the sustained wind by enough to be notable, so a blank means "nothing
   gusty happened", and the sustained wind is the right fill. Filling with 0
   would say the air was still.
-- Speeds are KNOTS in the feed and metres per second here.
+- **A cached response is keyed on what was REQUESTED**, not only on the
+  stations and dates: the report types and the field list are part of the
+  key. Routine-only and routine-plus-SPECIAL differ by half the rows, so
+  sharing one cache entry would serve one request as the other.
+- Speeds are KNOTS in the feed and metres per second here, and
+  ``direction_deg`` is the METAR convention - degrees the wind blows FROM.
 """
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import logging
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -92,8 +101,80 @@ DEFAULT_REPORT_TYPES = (ROUTINE, SPECIAL)
 #: whole network for a whole year reliably exceeds it.
 DEFAULT_STATION_BATCH = 12
 
+#: Failures that mean "that response was too big to generate", and so are
+#: worth retrying on a smaller request.
+#:
+#: ``IncompleteRead`` is the one that matters and it is the one that was
+#: MISSING. It subclasses ``HTTPException`` and ``ValueError`` - neither
+#: ``OSError`` nor ``URLError`` - so the original ``except (URLError,
+#: OSError)`` written specifically to handle truncation never caught a
+#: truncation, and the real failure propagated raw out of the reader. The
+#: unit test did not notice because its fixture raised
+#: ``OSError(IncompleteRead(...))``, wrapping the exception in the class the
+#: handler was watching for. The fixture was shaped to the handler instead
+#: of to the service.
+TRUNCATION_ERRORS = (
+    http.client.IncompleteRead,
+    http.client.HTTPException,
+    socket.timeout,
+    TimeoutError,
+)
+
+#: Everything else: a bad station id, a DNS failure, a refused connection.
+#: Splitting cannot help, so these fail immediately instead of generating
+#: hundreds of doomed sub-requests.
+REQUEST_ERRORS = (urllib.error.URLError, OSError)
+
+#: Backstop on the split recursion. A one-station, one-day request is the
+#: floor, which is about 9 halvings from a 3-year window.
+MAX_SPLIT_DEPTH = 16
+
+#: Longest window asked for in a single request, in days.
+#:
+#: Proactive, because :func:`_fetch_split` recovers from truncation at the
+#: cost of a whole timeout per halving - a 12-station, 3.4-year request
+#: spends five minutes being refused before the first halving even starts,
+#: and then does it again at each level. Asking for a year at a time
+#: instead means most requests simply succeed, and the split stays as the
+#: fallback for the ones that do not. One year is also the natural
+#: granularity for the cache: a run that extends its window by a year
+#: re-requests only that year.
+DEFAULT_WINDOW_DAYS = 366
+
+#: Fields requested from the archive: sustained speed, gust, direction.
+#: Part of the cache key, because changing it changes the columns returned.
+DATA_FIELDS = ("sknt", "gust", "drct")
+
 #: Tropical-storm force, the duration threshold the wind hazards count above.
 TROPICAL_STORM_MPS = 17.49
+
+
+def cache_name(
+    batch: list[str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    *,
+    report_types: tuple[int, ...] = DEFAULT_REPORT_TYPES,
+    fields: tuple[str, ...] = DATA_FIELDS,
+) -> str:
+    """Cache filename for one batch of stations over one window.
+
+    Public so that a caller seeding the cache - a test, or a prefetch step -
+    asks for the name instead of spelling it out. A hard-coded name that
+    stops matching does not fail: it MISSES, and the reader then goes to the
+    live service, so the test passes against real data while believing it
+    used its fixture. That happened when the report types and field list
+    were added to the key.
+
+    The report types and the field list are part of the identity of the
+    response, not incidental: routine-only and routine+SPECIAL differ by
+    half the rows, and the field list determines the columns.
+    """
+    reports = "".join(str(t) for t in sorted(report_types))
+    return (
+        f"asos_{batch[0]}_{len(batch)}_{start:%Y%m%d}_{end:%Y%m%d}"
+        f"_r{reports}_{'-'.join(fields)}.csv"
+    )
 
 
 def _get(url: str, *, timeout_s: float) -> str:
@@ -110,6 +191,12 @@ def fetch_station_metadata(
     """Station id, position and elevation for one or more IEM networks.
 
     ``networks`` are IEM network codes such as ``"OK_ASOS"``.
+
+    Includes ``archive_begin``, ``archive_end`` and ``online`` so that
+    :func:`stations_covering` can exclude stations with no archive for the
+    window BEFORE they are assigned to cells. Without that, a station that
+    cannot answer is discovered only when its response comes back empty,
+    and by then its cells have to be reassigned and re-fetched.
     """
     rows: list[dict] = []
     for network in networks:
@@ -124,18 +211,194 @@ def fetch_station_metadata(
                 cache.write_text(payload)
         for feature in json.loads(payload)["features"]:
             longitude, latitude = feature["geometry"]["coordinates"]
+            properties = feature["properties"]
             rows.append({
                 "station": feature["id"],
                 "network": network,
                 "latitude": float(latitude),
                 "longitude": float(longitude),
-                "elevation_m": feature["properties"].get("elevation"),
+                "elevation_m": properties.get("elevation"),
+                # The archive's own coverage dates. ``archive_end`` is null
+                # for a station still reporting. Carried because assigning
+                # a cell to a station that has no archive for the window
+                # otherwise only shows up as an empty response much later.
+                "archive_begin": pd.to_datetime(
+                    properties.get("archive_begin"), errors="coerce",
+                ),
+                "archive_end": pd.to_datetime(
+                    properties.get("archive_end"), errors="coerce",
+                ),
+                "online": bool(properties.get("online", True)),
             })
     frame = pd.DataFrame(rows)
     if frame.empty:
         raise RuntimeError(f"no stations returned for networks {networks}")
     logger.info("ASOS: %d stations over %d networks", len(frame), len(networks))
     return frame
+
+
+def _fetch_one(
+    batch: list[str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    *,
+    report_types: tuple[int, ...],
+    cache_dir: Path | None,
+    timeout_s: float,
+) -> str:
+    """One request body, from cache when present."""
+    cache = (
+        None if cache_dir is None
+        else cache_dir / cache_name(
+            batch, start, end, report_types=report_types,
+        )
+    )
+    if cache is not None and cache.exists():
+        return cache.read_text()
+    types = "".join(f"&report_type={t}" for t in report_types)
+    url = (
+        f"{ASOS_URL}?"
+        + "&".join(f"station={s}" for s in batch)
+        + "".join(f"&data={f}" for f in DATA_FIELDS)
+        + f"&year1={start.year}&month1={start.month}&day1={start.day}"
+        + f"&year2={end.year}&month2={end.month}&day2={end.day}"
+        + "&tz=UTC&format=onlycomma&missing=empty" + types
+    )
+    payload = _get(url, timeout_s=timeout_s)
+    if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(payload)
+    return payload
+
+
+def _fetch_split(
+    batch: list[str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    *,
+    report_types: tuple[int, ...],
+    cache_dir: Path | None,
+    timeout_s: float,
+    depth: int = 0,
+) -> list[str]:
+    """One request, halved and retried if the server truncates it.
+
+    The service cuts a large chunked response off mid-stream, and how large
+    is "too large" is not a fixed size: a 12-station request over three and
+    a half years died after 19.8 MB, while the reader's note recorded a
+    whole network for a single year dying at about 6 MB. It behaves like a
+    generation deadline rather than a byte cap, which means no fixed batch
+    size is safe for an arbitrary window.
+
+    So a truncated request is HALVED and retried - by stations first, then
+    by time once a single station is left - until it succeeds or hits
+    :data:`MAX_SPLIT_DEPTH`. Each piece is cached under its own key, so a
+    window that had to be split stays split on the next run and costs
+    nothing.
+
+    Only :data:`TRUNCATION_ERRORS` are split. A bad station id or a refused
+    connection fails immediately, because halving it would just reproduce
+    the same failure twice at every level - hundreds of doomed requests for
+    one typo.
+
+    What is never done is return the bytes that arrived. A truncated
+    archive is indistinguishable from a quiet period, and quiet periods are
+    what this data is used to rule out.
+    """
+    try:
+        return [_fetch_one(
+            batch, start, end, report_types=report_types,
+            cache_dir=cache_dir, timeout_s=timeout_s,
+        )]
+    except REQUEST_ERRORS as exc:
+        raise RuntimeError(
+            f"ASOS request for {len(batch)} station(s) "
+            f"{start:%Y-%m-%d}..{end:%Y-%m-%d} failed "
+            f"({type(exc).__name__}: {exc}). This is not a response-size "
+            "failure, so splitting it would only repeat it - check the "
+            "station ids, the date range and the service."
+        ) from exc
+    except TRUNCATION_ERRORS as exc:
+        if depth >= MAX_SPLIT_DEPTH:
+            raise RuntimeError(
+                f"ASOS request for {len(batch)} station(s) "
+                f"{start:%Y-%m-%d}..{end:%Y-%m-%d} still truncates after "
+                f"{depth} halvings ({type(exc).__name__}: {exc}). Something "
+                "other than response size is wrong."
+            ) from exc
+        if len(batch) > 1:
+            half = len(batch) // 2
+            logger.warning(
+                "ASOS: %d stations %s..%s truncated (%s); splitting into "
+                "%d + %d stations",
+                len(batch), f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}",
+                type(exc).__name__, half, len(batch) - half,
+            )
+            pieces = []
+            for part in (batch[:half], batch[half:]):
+                pieces.extend(_fetch_split(
+                    part, start, end, report_types=report_types,
+                    cache_dir=cache_dir, timeout_s=timeout_s,
+                    depth=depth + 1,
+                ))
+            return pieces
+        span_days = (end - start).days
+        if span_days > 1:
+            middle = start + pd.Timedelta(days=span_days // 2)
+            logger.warning(
+                "ASOS: station %s %s..%s truncated (%s); splitting the "
+                "window at %s",
+                batch[0], f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}",
+                type(exc).__name__, f"{middle:%Y-%m-%d}",
+            )
+            pieces = []
+            for first, last in ((start, middle), (middle, end)):
+                pieces.extend(_fetch_split(
+                    batch, first, last, report_types=report_types,
+                    cache_dir=cache_dir, timeout_s=timeout_s,
+                    depth=depth + 1,
+                ))
+            return pieces
+        raise RuntimeError(
+            f"ASOS request for station {batch[0]} over the single day "
+            f"{start:%Y-%m-%d} was truncated "
+            f"({type(exc).__name__}: {exc}) and cannot be split further. "
+            "One station-day is not a large response, so this is no longer "
+            "a size problem - check the station id and the service."
+        ) from exc
+
+
+def stations_covering(
+    stations: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
+) -> pd.DataFrame:
+    """Stations whose archive spans the whole window.
+
+    The whole window, not part of it: a station whose record begins
+    half-way through would give its cells a series that is NaN for the
+    first half, and a NaN prefix in a wind record is indistinguishable
+    from calm weather once it has been through a rolling window.
+
+    Stations with no stated ``archive_begin`` are KEPT. The field is
+    missing often enough that excluding on it would discard working
+    stations, and an unknown coverage is not an absent one - those are
+    caught by the empty-response path instead.
+    """
+    begin = pd.to_datetime(stations.get("archive_begin"), errors="coerce")
+    finish = pd.to_datetime(stations.get("archive_end"), errors="coerce")
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    late = begin.notna() & (begin > start)
+    # A null archive_end means "still reporting", so only a stated one can
+    # fall short of the window.
+    early = finish.notna() & (finish < end)
+    keep = ~(late | early)
+    dropped = int((~keep).sum())
+    if dropped:
+        logger.info(
+            "ASOS: %d of %d stations have no archive covering "
+            "%s..%s and were excluded before assignment",
+            dropped, len(stations), f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}",
+        )
+    return stations[keep].reset_index(drop=True)
 
 
 def fetch_observations(
@@ -145,63 +408,97 @@ def fetch_observations(
     *,
     report_types: tuple[int, ...] = DEFAULT_REPORT_TYPES,
     station_batch: int = DEFAULT_STATION_BATCH,
+    window_days: int = DEFAULT_WINDOW_DAYS,
+    allow_empty: bool = False,
     cache_dir: Path | None = None,
     timeout_s: float = 300.0,
 ) -> pd.DataFrame:
     """Wind observations for a set of stations over a window.
 
-    Requested in batches because the server truncates a large chunked
-    response mid-stream. A truncated batch raises rather than returning what
-    arrived - a partial archive is indistinguishable from a quiet period.
+    Requested in station batches AND in time chunks of at most
+    ``window_days``, because the server truncates a large chunked response
+    mid-stream. A chunk that truncates anyway is halved and retried rather
+    than either failing the run or returning what arrived - see
+    :func:`_fetch_split`.
 
-    Returns ``station``, ``timestamp``, ``wind_mps``, ``gust_mps``, with
-    ``gust_mps`` filled from the sustained wind where no gust was reported.
+    Returns ``station``, ``timestamp``, ``wind_mps``, ``gust_mps`` and
+    ``direction_deg``, with ``gust_mps`` filled from the sustained wind
+    where no gust was reported.
+
+    ``direction_deg`` is the METAR convention the hazard pipelines already
+    use - degrees the wind blows FROM. It is left as reported, including
+    the 0 that accompanies a calm or variable wind, because substituting a
+    direction for a wind that has none would be inventing one; the
+    resampler drops those from its vector mean instead.
+
+    Duplicate rows are removed. Chunking and splitting both request a
+    boundary day twice, once as each neighbour's endpoint, and the service
+    returns it in full both times - so without this the boundary days would
+    carry double the reports, which the resampler would read as a real
+    change in observation density rather than an artefact of how the
+    request was issued.
     """
     if not stations:
         raise ValueError("no stations requested")
+    if window_days < 1:
+        raise ValueError(f"window_days must be at least 1, got {window_days}")
+    chunks: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    chunk_start = pd.Timestamp(start)
+    end = pd.Timestamp(end)
+    while chunk_start < end:
+        chunk_end = min(chunk_start + pd.Timedelta(days=window_days), end)
+        chunks.append((chunk_start, chunk_end))
+        chunk_start = chunk_end
+    if not chunks:
+        chunks = [(pd.Timestamp(start), end)]
     frames: list[pd.DataFrame] = []
-    types = "".join(f"&report_type={t}" for t in report_types)
     for index in range(0, len(stations), station_batch):
         batch = stations[index:index + station_batch]
-        key = f"{batch[0]}_{len(batch)}_{start:%Y%m%d}_{end:%Y%m%d}"
-        cache = None if cache_dir is None else cache_dir / f"asos_{key}.csv"
-        if cache is not None and cache.exists():
-            payload = cache.read_text()
-        else:
-            url = (
-                f"{ASOS_URL}?"
-                + "&".join(f"station={s}" for s in batch)
-                + "&data=sknt&data=gust"
-                + f"&year1={start.year}&month1={start.month}&day1={start.day}"
-                + f"&year2={end.year}&month2={end.month}&day2={end.day}"
-                + "&tz=UTC&format=onlycomma&missing=empty" + types
-            )
-            try:
-                payload = _get(url, timeout_s=timeout_s)
-            except (urllib.error.URLError, OSError) as exc:
-                raise RuntimeError(
-                    f"ASOS request for {len(batch)} stations "
-                    f"{start:%Y-%m-%d}..{end:%Y-%m-%d} failed or was "
-                    f"truncated ({type(exc).__name__}: {exc}). Reduce "
-                    "station_batch or shorten the window; a partial body "
-                    "must not be used as a complete archive."
-                ) from exc
-            if cache is not None:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(payload)
-        part = pd.read_csv(io.StringIO(payload))
-        frames.append(part)
+        for first, last in chunks:
+            for payload in _fetch_split(
+                batch, first, last, report_types=report_types,
+                cache_dir=cache_dir, timeout_s=timeout_s,
+            ):
+                frames.append(pd.read_csv(io.StringIO(payload)))
 
     obs = pd.concat(frames, ignore_index=True)
+    before = len(obs)
+    obs = obs.drop_duplicates(subset=["station", "valid"], ignore_index=True)
+    if len(obs) < before:
+        logger.info(
+            "ASOS: dropped %d duplicate rows from overlapping request "
+            "windows (%d -> %d)", before - len(obs), before, len(obs),
+        )
     if obs.empty:
+        if not allow_empty:
+            raise RuntimeError(
+                f"no observations returned for {len(stations)} stations over "
+                f"{start:%Y-%m-%d}..{end:%Y-%m-%d}. If this request was "
+                "probing which stations can answer, pass allow_empty=True; "
+                "otherwise an empty archive here is a silent data loss.",
+            )
+        logger.warning(
+            "ASOS: no observations for any of %d stations over %s..%s; "
+            "returning empty because allow_empty was set",
+            len(stations), f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}",
+        )
+        return pd.DataFrame(
+            columns=["station", "timestamp", "wind_mps", "gust_mps",
+                     "direction_deg"],
+        )
+    missing = [f for f in DATA_FIELDS if f not in obs.columns]
+    if missing:
         raise RuntimeError(
-            f"no observations returned for {len(stations)} stations over "
-            f"{start:%Y-%m-%d}..{end:%Y-%m-%d}",
+            f"ASOS response is missing requested field(s) {missing}; got "
+            f"{list(obs.columns)}. If this came from a cache written before "
+            "DATA_FIELDS changed, delete the cache directory - the key now "
+            "includes the field list, so this should not recur."
         )
     obs["timestamp"] = pd.to_datetime(obs["valid"], errors="coerce")
     obs = obs.dropna(subset=["timestamp"])
     sustained = pd.to_numeric(obs["sknt"], errors="coerce")
     gust = pd.to_numeric(obs.get("gust"), errors="coerce")
+    direction = pd.to_numeric(obs.get("drct"), errors="coerce")
     out = pd.DataFrame({
         "station": obs["station"].astype(str),
         "timestamp": obs["timestamp"],
@@ -209,6 +506,7 @@ def fetch_observations(
         # A blank gust means no gust was notable, not that the air was
         # still, so it falls back to the sustained wind.
         "gust_mps": gust.fillna(sustained) * KNOTS_TO_MPS,
+        "direction_deg": direction,
     })
     logger.info(
         "ASOS: %d observations over %d stations, %s to %s",
@@ -274,3 +572,230 @@ def nearest_station(
         ids.append(stations["station"].iloc[pick])
         distances.append(float(separation[pick]))
     return pd.DataFrame({"station": ids, "station_km": distances})
+
+
+# ===========================================================================
+# Pipeline adapter: irregular reports -> a regular panel axis
+# ===========================================================================
+
+
+def _vector_mean_direction(
+    degrees: pd.Series, speeds: pd.Series,
+) -> float:
+    """Mean wind direction as a VECTOR mean, in degrees FROM.
+
+    A scalar mean of directions is wrong at the wrap, and wrong in the
+    worst way: 350 deg and 10 deg are ten degrees apart and average to
+    **180 deg**, pointing the opposite way, with no error and a perfectly
+    ordinary-looking value. So the reports are averaged as unit vectors.
+
+    Calm and variable reports are excluded rather than averaged in. ASOS
+    encodes both as ``drct=0``, which as a number is due north; a calm
+    hour has no direction, and feeding it one would drag the mean toward
+    north in exactly the light-wind conditions where the directional
+    persistence term is least meaningful.
+    """
+    valid = degrees.notna() & speeds.notna() & (speeds > 0.0) & (degrees != 0.0)
+    if not valid.any():
+        return float("nan")
+    radians = np.radians(degrees[valid].to_numpy(dtype=float))
+    east = float(np.mean(np.sin(radians)))
+    north = float(np.mean(np.cos(radians)))
+    if np.hypot(east, north) < 1e-12:
+        # Opposed reports in equal number: the resultant vector vanishes,
+        # so there is no mean direction, and 0.0 would read as due north.
+        #
+        # Tested against the MAGNITUDE rather than against each component
+        # being 0.0, because exact cancellation does not survive radians:
+        # due east and due west give an east component of exactly 0.0 but a
+        # north component of -6e-17, and ``arctan2(0.0, -6e-17)`` is 180
+        # degrees - a confident due-south answer from two reports that are
+        # east and west.
+        return float("nan")
+    return float(np.degrees(np.arctan2(east, north)) % 360.0)
+
+
+def resample_regular(
+    observations: pd.DataFrame,
+    *,
+    freq: str = "1h",
+    start: pd.Timestamp | None = None,
+    end: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Put irregular station reports on a regular time axis.
+
+    The archive's cadence is irregular by design - a routine report near
+    the top of each hour plus a SPECIAL whenever conditions change
+    abruptly, so a gusty hour carries more rows than a calm one. Every
+    rolling operator in the hazard pipelines counts ROWS, and
+    :mod:`foundation.temporal.panels` groups cells by a shared time axis,
+    so both need a fixed step.
+
+    Each bin takes the **maximum** sustained speed and the **maximum**
+    gust, not the mean. The peak is the point: a SPECIAL is issued because
+    the wind changed, and averaging it against the routine report either
+    side discards the very observation that made including SPECIALs worth
+    +0.05 AUC. Direction is the vector mean, for the reasons in
+    :func:`_vector_mean_direction`.
+
+    Hours with no report at all are emitted as NaN rather than dropped or
+    filled. Dropping them would leave a ragged axis that silently
+    shortens every window; filling them would invent weather. NaN is what
+    the pipelines' coverage flag and NaN-skipping windows are for.
+    """
+    if observations.empty:
+        raise ValueError("no observations to resample")
+    frame = observations.copy()
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+    frame["bin"] = frame["timestamp"].dt.floor(freq)
+
+    # Aggregated with one grouped reduction rather than a Python loop over
+    # groups. At validation scale that loop is ~790,000 iterations (45
+    # stations x two years of hours) and dominates the run; the vectorized
+    # form is checked against it for equality in the tests.
+    #
+    # The direction is handled by carrying the unit-vector COMPONENTS
+    # through the groupby and taking arctan2 of their means afterwards,
+    # which is the same vector mean as _vector_mean_direction and the only
+    # way to express it as a mean. Calm and variable reports (drct == 0
+    # with no wind) are excluded by being set NaN before the mean, since
+    # ``mean`` skips NaN - rather than by filtering rows, which would also
+    # remove them from the report count.
+    degrees = frame.get("direction_deg")
+    if degrees is None:
+        degrees = pd.Series(np.nan, index=frame.index)
+    usable = (
+        degrees.notna() & frame["wind_mps"].notna()
+        & (frame["wind_mps"] > 0.0) & (degrees != 0.0)
+    )
+    radians = np.radians(degrees.where(usable))
+    frame["_east"] = np.sin(radians)
+    frame["_north"] = np.cos(radians)
+
+    grouped = frame.groupby(["station", "bin"], sort=True)
+    summary = grouped.agg(
+        wind_mps=("wind_mps", "max"),
+        gust_mps=("gust_mps", "max"),
+        _east=("_east", "mean"),
+        _north=("_north", "mean"),
+        reports=("wind_mps", "size"),
+    ).reset_index().rename(columns={"bin": "timestamp"})
+    resultant = np.hypot(summary["_east"], summary["_north"])
+    summary["direction_deg"] = np.where(
+        resultant < 1e-12,
+        np.nan,
+        np.degrees(np.arctan2(summary["_east"], summary["_north"])) % 360.0,
+    )
+    summary = summary.drop(columns=["_east", "_north"])[
+        ["station", "timestamp", "wind_mps", "gust_mps", "direction_deg",
+         "reports"]
+    ]
+
+    # Reindex every station onto one complete axis, so all of them share it.
+    first = pd.Timestamp(start) if start is not None else summary["timestamp"].min()
+    last = pd.Timestamp(end) if end is not None else summary["timestamp"].max()
+    axis = pd.date_range(first, last, freq=freq)
+    stations = sorted(summary["station"].unique())
+    full = pd.MultiIndex.from_product([stations, axis],
+                                      names=["station", "timestamp"])
+    summary = (
+        summary.set_index(["station", "timestamp"])
+        .reindex(full)
+        .reset_index()
+    )
+    summary["reports"] = summary["reports"].fillna(0).astype(int)
+    gaps = int((summary["reports"] == 0).sum())
+    logger.info(
+        "ASOS: %d station-%s bins over %d stations, %d (%.1f%%) with no report",
+        len(summary), freq, len(stations), gaps, 100.0 * gaps / len(summary),
+    )
+    return summary
+
+
+def wind_panel(
+    observations: pd.DataFrame,
+    grid: pd.DataFrame,
+    stations: pd.DataFrame,
+    *,
+    freq: str = "1h",
+    start: pd.Timestamp | None = None,
+    end: pd.Timestamp | None = None,
+    max_station_km: float | None = None,
+) -> pd.DataFrame:
+    """Observations as a wind frame the hazard pipelines can run on.
+
+    Returns one row per cell per time step with the columns
+    :meth:`WindHazardPipeline.run` reads - ``h3_index_res9``,
+    ``timestamp``, ``wind_speed_mps``, ``wind_direction_deg`` and
+    ``gust_speed_mps`` - plus ``station`` and ``station_km`` so the
+    distance stays visible downstream.
+
+    ``station_km`` is not a diagnostic to be glanced at. Each cell is
+    assigned its NEAREST station's observations verbatim; over Oklahoma
+    and Kansas counties that station is a median 19 km away and 44 km at
+    the 90th percentile. That is sound for a synoptic wind field, which is
+    coherent over hundreds of kilometres, and it is not a measurement of
+    the cell. ``max_station_km`` drops cells beyond a distance rather than
+    letting a far-away station stand in for one silently.
+
+    The caller must set ``config.cadence.samples_per_day`` to match
+    ``freq``; the pipeline checks and raises if it does not.
+    """
+    required = {"h3_index_res9", "centroid_lat", "centroid_lon"}
+    if not required <= set(grid.columns):
+        raise ValueError(f"grid needs {sorted(required)}")
+    regular = resample_regular(observations, freq=freq, start=start, end=end)
+
+    assignment = nearest_station(
+        grid["centroid_lat"].to_numpy(dtype=float),
+        grid["centroid_lon"].to_numpy(dtype=float),
+        stations,
+    )
+    mapping = pd.concat(
+        [grid[["h3_index_res9"]].reset_index(drop=True), assignment], axis=1,
+    )
+    if max_station_km is not None:
+        far = mapping["station_km"] > max_station_km
+        if far.any():
+            logger.warning(
+                "ASOS: dropping %d of %d cells with no station within %.0f km",
+                int(far.sum()), len(mapping), max_station_km,
+            )
+        mapping = mapping[~far]
+        if mapping.empty:
+            raise RuntimeError(
+                f"no cell has a station within {max_station_km:.0f} km; "
+                "widen max_station_km or request more networks"
+            )
+
+    # Only stations that were actually observed can be assigned. A cell whose
+    # nearest station is absent from the archive would otherwise merge to an
+    # all-NaN series that looks like a quiet period.
+    observed = set(regular["station"].unique())
+    unobserved = sorted(set(mapping["station"]) - observed)
+    if unobserved:
+        raise RuntimeError(
+            f"{len(mapping[mapping['station'].isin(unobserved)])} cells were "
+            f"assigned station(s) {unobserved[:5]} that returned no "
+            "observations. Fetch those stations, or restrict the station "
+            "table to the ones fetched before assigning."
+        )
+
+    panel = mapping.merge(regular, on="station", how="left")
+    panel = panel.rename(columns={
+        "wind_mps": "wind_speed_mps",
+        "gust_mps": "gust_speed_mps",
+        "direction_deg": "wind_direction_deg",
+    })
+    panel = panel.sort_values(["h3_index_res9", "timestamp"]).reset_index(
+        drop=True,
+    )
+    logger.info(
+        "ASOS: wind panel of %d rows, %d cells x %d steps at %s; "
+        "station distance median %.1f km, p90 %.1f km",
+        len(panel), panel["h3_index_res9"].nunique(),
+        panel["timestamp"].nunique(), freq,
+        float(mapping["station_km"].median()),
+        float(mapping["station_km"].quantile(0.9)),
+    )
+    return panel

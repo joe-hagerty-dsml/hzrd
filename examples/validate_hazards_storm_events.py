@@ -294,6 +294,14 @@ def _add_derived(frame: pd.DataFrame) -> pd.DataFrame:
     # Mapping one to the other lets it run, at the cost worth stating: the model
     # sees ONE record per day where it expects twenty-four, so any within-day
     # gust structure is invisible to it and its score here is a floor.
+    #
+    # That floor is now measurable rather than only assertable. The pipeline
+    # accepts sub-daily input, and `examples/validate_wind_asos.py` runs the
+    # same model on hourly ASOS observations against the same labels, so how
+    # much of this hazard's score is cadence and how much is the model can be
+    # read off directly. This harness deliberately stays on gridMET: it scores
+    # six hazards on one shared met frame, and giving one of them a different
+    # forcing would make its number incomparable with the rest.
     if "timestamp" not in out.columns and "date" in out.columns:
         out["timestamp"] = pd.to_datetime(out["date"])
     if "wind_speed_mps" in out:

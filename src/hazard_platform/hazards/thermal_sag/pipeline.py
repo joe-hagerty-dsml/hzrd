@@ -49,6 +49,7 @@ import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards.gold_cadence import assert_daily_gold
 from hazard_platform.hazards.thermal_sag import kernels
 from hazard_platform.hazards.thermal_sag.config import ThermalSagHazardModelConfig
 from hazard_platform.hazards.thermal_sag.schemas import HAZARD_DAILY_THERMAL_SAG
@@ -225,6 +226,12 @@ class ThermalSagHazardPipeline:
             )
             return None
         logger.info("Using wind hazard gold column %r", speed_col)
+
+        # The wind hazard can now be run at sub-daily cadence, and the
+        # join below keeps one row per cell-day - whichever sorts first.
+        # See hazards/gold_cadence for why this refuses rather than
+        # aggregating on the caller's behalf.
+        assert_daily_gold(wind_gold_df, source="wind hazard gold")
 
         wind = wind_gold_df.copy()
         wind["date"] = pd.to_datetime(wind["date"])

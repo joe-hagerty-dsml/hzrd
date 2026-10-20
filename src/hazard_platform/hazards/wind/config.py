@@ -30,10 +30,37 @@ class CoastalAmplificationConfig(BaseModel):
 
 
 class GustConfig(BaseModel):
-    """Gust model parameters (Section 5)."""
+    """Gust model parameters (Section 5).
+
+    The shipped model SYNTHESIZES the gust: ``clip(gust_factor, g_min,
+    g_max) * V``, off a per-cell constant from the support frame. Hourly
+    ASOS carries an observed gust instead, and ``measured_column`` is how
+    a caller says so.
+
+    Why this is opted into by name rather than detected
+    ---------------------------------------------------
+    The first version used the measured gust whenever a column called
+    ``gust_speed_mps`` happened to be present. That is the wrong contract
+    and it was caught by a test: the integration suite's shared met
+    fixture already carried a random ``gust_speed_mps`` that nothing
+    consumed, so presence-detection silently re-pointed the physics of a
+    caller that had not asked for it, and a test contrasting a 2 m/s cell
+    against a 10 m/s one started reading the fixture's unrelated gust
+    instead. Nothing raised; the pressures simply stopped meaning what the
+    test said.
+
+    A column appearing is not a request. Naming it is.
+    """
 
     g_min: float = Field(default=1.1, gt=1.0)
     g_max: float = Field(default=2.0, gt=1.0)
+    measured_column: str | None = Field(
+        default=None,
+        description=(
+            "Column holding an OBSERVED gust speed in m/s. None (the "
+            "default) synthesizes the gust from gust_factor instead."
+        ),
+    )
 
 
 class DynamicPressureConfig(BaseModel):
@@ -43,12 +70,82 @@ class DynamicPressureConfig(BaseModel):
 
 
 class TemporalWindowConfig(BaseModel):
-    """Temporal operator window sizes (Section 8)."""
+    """Temporal operator window sizes (Section 8), in DAYS.
+
+    Days, not samples. Every rolling kernel underneath counts ROWS, so the
+    pipeline converts with :attr:`CadenceConfig.samples_per_day`. That
+    conversion is the whole reason this class is documented at length: the
+    pipeline hard-coded a 7-row window and called it ``_7d``, which is only
+    true while the input is daily.
+    """
 
     windows_days: list[int] = Field(
         default_factory=lambda: [3, 7, 30, 90, 365],
         description="Rolling window sizes in days",
     )
+    index_window_days: int = Field(
+        default=7, ge=1,
+        description="Window the composite index's temporal terms use, in days",
+    )
+
+
+class CadenceConfig(BaseModel):
+    """How many input records there are per day: measured, or asserted.
+
+    What goes wrong without it
+    --------------------------
+    The pipeline was written for hourly wind and has only ever been fed
+    daily gridMET; its own validation note records that the gust and
+    duration terms "see a single value where they expect 24". Feeding it
+    hourly records fixes that - but every temporal operator in Section 8
+    is a *row* window, so the same ``window=7`` that means a week on daily
+    input means **seven hours** on hourly input. Nothing would raise. The
+    columns would still be named ``_7d``, the index would still be in
+    [0, 1], and five of its terms would quietly be measuring a different
+    quantity.
+
+    So the cadence is part of the configuration rather than an implicit
+    property of whatever frame was passed in, and
+    ``WindHazardPipeline._resolve_cadence`` is where it is settled.
+
+    Inferred by default, and why
+    ----------------------------
+    ``samples_per_day=None`` measures the cadence from the panel's own time
+    axis, which is what makes ``_7d`` mean seven days whatever the input.
+    That default is not timidity about breaking things - it fixes something
+    already broken. The pipeline's own test fixture has always been
+    SIX-HOURLY, so its "7-day" window has always covered 42 hours. Nothing
+    flagged it, because a row window cannot tell a day from a quarter of
+    one. Inference is also exactly right for the only production input so
+    far: daily gridMET measures 1.0 and every window is unchanged.
+
+    Setting a number instead makes the cadence an ASSERTION. The pipeline
+    then measures the data anyway and raises if the two disagree, which is
+    the check worth having when a caller believes it is passing hourly data
+    - a resampling bug that drops half the hours should stop the run, not
+    quietly halve every window.
+
+    Accumulating terms are divided by the resolved rate to stay per-day
+    quantities: ``exceedance_count_7d`` is exceedance *day-equivalents* at
+    any cadence rather than a raw sample count that would read 24x higher
+    hourly. At one sample per day every such division is by 1.0, which is
+    exact, so a daily run is bitwise unchanged - asserted directly in
+    ``tests/unit/test_wind_cadence.py``.
+    """
+
+    samples_per_day: float | None = Field(
+        default=None, gt=0,
+        description=(
+            "Input records per day: 1 for daily, 24 for hourly. None (the "
+            "default) INFERS it from the data's own spacing."
+        ),
+    )
+    #: Fractional tolerance when comparing the declared cadence against the
+    #: spacing actually present on the panel's time axis.
+    tolerance: float = Field(default=0.05, gt=0, le=0.5)
+    #: Set False only to run a cadence the check would reject, which means
+    #: accepting that the window names no longer describe the windows.
+    verify_against_data: bool = Field(default=True)
 
 
 class ExtremeEventConfig(BaseModel):
@@ -105,7 +202,43 @@ class HazardIndexConfig(BaseModel):
     tracks gust magnitude closely, so it may simply be the wrong outcome for
     a cumulative-exposure index to be judged on.
 
-    Nothing was shipped. Two cautions for anyone re-running it. The fitted
+    **Measured again on hourly ASOS, with per-term attribution.**
+    ``examples/validate_wind_asos.py`` runs this model three ways over one
+    footprint - 54,224 county-days, 50 Oklahoma and Kansas counties, 39
+    stations, 2015-2017 - and the result locates the loss precisely. On
+    High and Strong Wind (43 event-days):
+
+    ===========================  ======  ===================
+    term                         alone   index WITHOUT it
+    ===========================  ======  ===================
+    ``dynamic_pressure_pa``      0.8763  0.6522
+    ``exceedance_count_7d``      0.6566  0.7442
+    ``variability_7d``           0.6855  0.7378
+    ``windowed_cumulative_7d``   0.6732  0.7353
+    ``fatigue_damage``           0.5663  **0.7664**
+    all five                             0.7307
+    ===========================  ======  ===================
+
+    Read the right-hand column. Removing ANY of the four non-pressure terms
+    IMPROVES the index, and removing ``fatigue_damage`` improves it most -
+    0.7307 to 0.7664. Those four do not merely fail to help; each one
+    subtracts. The index is a worse ranking than its own pressure term
+    alone (0.8763), by 0.145.
+
+    ``fatigue_damage`` is the clearest case. It is a running cumulative
+    total, so after min-max normalisation it is close to "time since the
+    record began", and it scores 0.5663 - barely above chance - while
+    carrying 0.15 of the weight. A monotone accumulator cannot discriminate
+    one day from another within a cell.
+
+    So the earlier null was not about the forcing being too coarse. Given a
+    measurably better input the composite transmits LESS of it: the
+    pressure term faithfully carries the observed gust (0.8763 against the
+    raw gust's 0.8766, as it must, being a monotone function of it) and the
+    blend then discards a seventh of an AUC. The same subtraction happens
+    on gridMET, just smaller - 0.8948 alone against 0.8408 blended.
+
+    Nothing was shipped here either. Two cautions for anyone re-running it. The fitted
     weights come out close to uniform at the default ridge and that is a
     regularisation artefact, not evidence the terms are equally informative:
     a rare-event log loss is tiny, so the penalty dominates. Unregularised
@@ -145,6 +278,7 @@ class WindHazardModelConfig(BaseModel):
     gust: GustConfig = Field(default_factory=GustConfig)
     pressure: DynamicPressureConfig = Field(default_factory=DynamicPressureConfig)
     temporal: TemporalWindowConfig = Field(default_factory=TemporalWindowConfig)
+    cadence: CadenceConfig = Field(default_factory=CadenceConfig)
     extreme: ExtremeEventConfig = Field(default_factory=ExtremeEventConfig)
     smoothing: SmoothingModelConfig = Field(default_factory=SmoothingModelConfig)
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
