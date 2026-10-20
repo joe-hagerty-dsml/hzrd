@@ -56,25 +56,33 @@ the reader's +0.12 on an independent and 25x larger footprint.
 The composite does NOT transmit it. Feeding the better input to the index
 makes the index WORSE:
 
-=============================  ==========  ============
-predictor                      synoptic    convective
-=============================  ==========  ============
+=============================  ==========  ============  ============
+predictor                      synoptic    convective    five-term
+=============================  ==========  ============  ============
 raw ASOS peak sustained        **0.9058**  0.7149
 raw gridMET wind_speed_max     0.8967      0.5938
 raw ASOS peak gust             0.8766      0.7380
 raw gridMET precipitation      0.5692      **0.9070**
-INDEX gridmet_daily            0.8418      0.6018
-INDEX asos_daily               0.7208      0.6294
-INDEX asos_hourly              0.7234      0.5968
-=============================  ==========  ============
+INDEX gridmet_daily            0.8948      0.5936        0.8418/0.6019
+INDEX asos_daily               0.8749      0.7373        0.7204/0.6291
+INDEX asos_hourly              0.8763      0.7376        0.7307/0.5999
+=============================  ==========  ============  ============
+
+The INDEX rows are the ONE-TERM index that now ships. The last column is
+what the five-term blend scored on these same rows, before
+``measure_wind_term_subsets.py`` established that each of the four
+non-pressure terms subtracts and they were dropped. Both are kept here
+because the comparison is the finding.
 
 Three things follow, and the third is the one that was being asked.
 
 1. The index loses to a raw input on both labels - a fifth and sixth
    rejection for this composite, consistent with the four in
-   ``fit_composite_weights.py``. Per-term attribution is in
-   ``wind.config.HazardIndexConfig``: removing ANY of the four
-   non-pressure terms improves it.
+   ``fit_composite_weights.py``. That verdict stands after the drop: the
+   one-term index reaches 0.8948 against ASOS peak sustained's 0.9058,
+   which is close but still behind. What the drop changed is that the
+   index stopped being WORSE than the input it is computed from.
+   Per-term attribution is in ``wind.config.HazardIndexConfig``.
 2. The ASOS arms lose MORE in the blend than the gridMET arm (0.146
    against 0.054), because the four non-pressure terms are all weaker on
    real station data than on an interpolated gridded product - gaps
@@ -88,10 +96,13 @@ Three things follow, and the third is the one that was being asked.
    0.5244 against 0.5774 on convective) - reported damage tracks the peak,
    not how long the wind blew.
 
-So the wiring is correct and the data is better, and the model cannot use
-it. That is a verdict on the composite, not on the observations: the
-pressure term carries the measured gust faithfully (0.8763 against the raw
-gust's 0.8766) and the blend then throws a seventh of an AUC away.
+So the wiring is correct and the data is better, and the composite could
+not use it - the pressure term carried the measured gust faithfully
+(0.8763 against the raw gust's 0.8766) and the blend threw a seventh of an
+AUC away. That blend is now gone, which is why the INDEX rows above equal
+their own pressure term exactly: with one weighted term the index is a
+monotone relabelling of it, and an identical AUC is the arithmetic rather
+than a result.
 
 And precipitation still beats every wind predictor on convective damage at
 0.9070, which is the reader's spatial argument again: the nearest station

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hazard_platform.hazards.wind import kernels
 from hazard_platform.hazards.wind.config import WindHazardModelConfig
 from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
 
@@ -82,34 +83,60 @@ class TestADailyRunIsUnchanged:
     input, and division by 1.0 is exact in IEEE-754. It is not a tolerance.
     """
 
-    #: ``(row, exceedance_7d, windowed_cumulative_7d, cumulative_exposure,
-    #: fatigue_damage, variability_7d, hazard_index, gust_factor)``
-    GOLDEN = (
-        (0, 0.0, 109.9658, 109.9658, 12092.4816, 0.0, 0.505887, 1.4),
-        (6, 5.0, 4017.7664, 4017.7664, 3136125.5511, 371.9457, 0.641205, 1.4),
-        (7, 6.0, 4552.6927, 4662.6585, 3552011.3491, 310.6223, 0.636368, 1.4),
-        (119, 6.0, 3831.5268, 58609.161, 43003892.4738, 129.0663, 0.633337, 1.4),
-        (120, 1.0, 383.6683, 383.6683, 147201.3562, 0.0, 0.530263, 1.55),
-        (200, 1.0, 1224.8921, 21025.0555, 7723560.2113, 141.3972, 0.535003, 1.55),
-        (359, 1.0, 2102.1948, 24270.8292, 7289135.7787, 84.5015, 0.548527, 1.7),
+    #: The PHYSICS columns: ``(row, exceedance_7d,
+    #: windowed_cumulative_7d, cumulative_exposure, fatigue_damage,
+    #: variability_7d, gust_factor)``. These are what the bitwise
+    #: comparison covered, and they must not move for any cadence reason.
+    GOLDEN_TERMS = (
+        (0, 0.0, 109.9658, 109.9658, 12092.4816, 0.0, 1.4),
+        (6, 5.0, 4017.7664, 4017.7664, 3136125.5511, 371.9457, 1.4),
+        (7, 6.0, 4552.6927, 4662.6585, 3552011.3491, 310.6223, 1.4),
+        (119, 6.0, 3831.5268, 58609.161, 43003892.4738, 129.0663, 1.4),
+        (120, 1.0, 383.6683, 383.6683, 147201.3562, 0.0, 1.55),
+        (200, 1.0, 1224.8921, 21025.0555, 7723560.2113, 141.3972, 1.55),
+        (359, 1.0, 2102.1948, 24270.8292, 7289135.7787, 84.5015, 1.7),
+    )
+
+    #: The INDEX is pinned separately, because it is not the same kind of
+    #: claim. The terms above are physics and must be invariant; the index
+    #: is a weighted blend, so a deliberate change to the weights moves it
+    #: and should.
+    #:
+    #: These values are from the ONE-TERM index. The five-term version gave
+    #: 0.505887, 0.641205, 0.636368, 0.633337, 0.530263, 0.535003 and
+    #: 0.548527 for the same rows; the four non-pressure terms were dropped
+    #: after ``examples/measure_wind_term_subsets.py`` measured that each
+    #: of them subtracts skill. The terms above did NOT move when that
+    #: happened, which is the point of splitting the two tables.
+    GOLDEN_INDEX = (
+        (0, 0.519614), (6, 0.651197), (7, 0.616614), (119, 0.562446),
+        (120, 0.569908), (200, 0.503455), (359, 0.545877),
     )
 
     @pytest.fixture(scope="class")
     def daily(self) -> pd.DataFrame:
         return WindHazardPipeline().run(_wind("D", 120), _support())
 
-    def test_the_golden_daily_values_are_unmoved(self, daily) -> None:
+    def test_the_golden_daily_TERMS_are_unmoved(self, daily) -> None:
         columns = (
             "exceedance_count_7d", "windowed_cumulative_7d",
             "cumulative_exposure", "fatigue_damage", "variability_7d",
-            "hazard_index", "gust_factor",
+            "gust_factor",
         )
-        for row, *expected in self.GOLDEN:
+        for row, *expected in self.GOLDEN_TERMS:
             actual = daily.iloc[row]
             for name, want in zip(columns, expected, strict=True):
                 assert actual[name] == pytest.approx(want, abs=1e-4), (
                     f"row {row} column {name}"
                 )
+
+    def test_the_golden_daily_INDEX_matches_the_shipped_weights(
+        self, daily,
+    ) -> None:
+        for row, want in self.GOLDEN_INDEX:
+            assert daily.iloc[row]["hazard_index"] == pytest.approx(
+                want, abs=1e-5,
+            ), f"row {row} hazard_index"
 
     def test_daily_input_resolves_to_one_sample_per_day(self) -> None:
         """The divisor must be exactly 1.0, not approximately."""
@@ -434,3 +461,148 @@ class TestTheMeasuredGustReplacesTheSynthesizedOne:
         wind.loc[wind.index[:5], "gust_speed_mps"] = np.nan
         out = WindHazardPipeline(self._measured()).run(wind, _support())
         assert not out["coverage_flag"].all()
+
+
+@pytest.mark.unit
+class TestTheIndexIsNowOneTerm:
+    """What dropping the four non-pressure terms actually did.
+
+    ``examples/measure_wind_term_subsets.py`` scored all 31 non-empty
+    subsets of the five terms over three forcings and two labels, keeping
+    the shipped relative weights inside each subset so nothing was fitted.
+    ``pressure`` alone won five of the six cells and the out-of-fold
+    selection chose it in every fold of all five, worth up to +0.155 AUC
+    over the five-term blend.
+
+    The consequence is worth asserting rather than assuming: the index is
+    now a monotone relabelling of ``dynamic_pressure_pa``, and carries no
+    information that column does not.
+    """
+
+    @pytest.fixture(scope="class")
+    def gold(self) -> pd.DataFrame:
+        return WindHazardPipeline().run(_wind("D", 90), _support())
+
+    def test_only_the_pressure_term_carries_weight(self) -> None:
+        weights = WindHazardModelConfig().hazard_index
+        assert weights.a_pressure == 1.0
+        assert weights.b_exceedance == 0.0
+        assert weights.c_variability == 0.0
+        assert weights.d_cumulative == 0.0
+        assert weights.e_fatigue == 0.0
+
+    def test_the_index_ranks_exactly_as_the_pressure_term_does(
+        self, gold,
+    ) -> None:
+        """Spearman 1.0, not approximately: a logistic of a positive
+        multiple of one min-max column is that column's own ordering."""
+        pressure = gold["dynamic_pressure_pa"].to_numpy()
+        index = gold["hazard_index"].to_numpy()
+        usable = np.isfinite(pressure) & np.isfinite(index)
+        assert usable.sum() > 100
+        order = np.argsort(pressure[usable], kind="stable")
+        assert np.all(np.diff(index[usable][order]) >= -1e-12)
+
+    def test_the_dropped_terms_are_still_EMITTED(self, gold) -> None:
+        """Zeroed in the blend, not deleted from the output.
+
+        They remain meaningful descriptions of the wind that the
+        dashboards and downstream work read; they are just not evidence
+        about where damage occurs.
+        """
+        for column in (
+            "exceedance_count_7d", "variability_7d",
+            "windowed_cumulative_7d", "fatigue_damage",
+        ):
+            assert column in gold.columns
+            assert gold[column].notna().any()
+
+    def test_the_output_range_is_the_one_five_terms_gave(self, gold) -> None:
+        """Why the weight is 1.0 rather than the 0.30 it carried as one of
+        five. AUC could not tell the difference; the VALUE can.
+
+        At 0.30 the index would span sigmoid(0)..sigmoid(0.3), which is
+        0.500..0.574 - a fourteenth of its nominal range - and every chart
+        and threshold reading it would silently compress.
+        """
+        index = gold["hazard_index"].dropna()
+        assert index.min() == pytest.approx(0.5, abs=1e-6)
+        assert index.max() == pytest.approx(0.7311, abs=1e-3)
+
+    def test_a_missing_pressure_yields_NaN_not_a_number(self) -> None:
+        """With four zero weights, a NaN pressure leaves nothing weighted.
+
+        It must come out NaN rather than as sigmoid(0) = 0.5, which would
+        read as a real mid-range hazard. This also covers the divide-by-
+        zero the zeroed weights introduced: ``weight_sums`` now reaches
+        zero whenever pressure is missing, where before it needed all five
+        terms to be missing.
+        """
+        values = np.array([np.nan, 0.5])
+        result = kernels.hazard_index(
+            values, values, values, values, values,
+            a=1.0, b=0.0, c=0.0, d=0.0, e=0.0,
+        )
+        assert np.isnan(result[0])
+        assert result[1] == pytest.approx(1.0 / (1.0 + np.exp(-0.5)))
+
+    def test_zero_weights_do_not_warn(self) -> None:
+        """The guarded divisor, asserted as an absence of warnings."""
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            kernels.hazard_index(
+                np.array([np.nan, 0.5]), np.array([0.2, 0.2]),
+                np.array([0.2, 0.2]), np.array([0.2, 0.2]),
+                np.array([0.2, 0.2]),
+                a=1.0, b=0.0, c=0.0, d=0.0, e=0.0,
+            )
+
+
+@pytest.mark.unit
+class TestTheKernelDefaultsCannotDriftFromTheConfig:
+    """Two copies of the weights exist; they must stay one model.
+
+    ``WindHazardPipeline`` always passes ``config.hazard_index`` explicitly,
+    so the kernel's own defaults are reachable only by a direct caller - a
+    test, a notebook, an ad-hoc analysis. That makes a divergence between
+    them SILENT in exactly the places where someone is trying to understand
+    the model: the pipeline would run the shipped weights while a direct
+    call ran the retired ones, and both would look fine.
+
+    This is the same shape as the humidity-column defect and the
+    duplicate-caveat drift: a second copy of a fact that nothing compares.
+    """
+
+    def test_every_default_matches_the_config(self) -> None:
+        import inspect
+
+        shipped = WindHazardModelConfig().hazard_index
+        defaults = {
+            name: parameter.default
+            for name, parameter in inspect.signature(
+                kernels.hazard_index,
+            ).parameters.items()
+            if parameter.default is not inspect.Parameter.empty
+        }
+        assert defaults == {
+            "a": shipped.a_pressure,
+            "b": shipped.b_exceedance,
+            "c": shipped.c_variability,
+            "d": shipped.d_cumulative,
+            "e": shipped.e_fatigue,
+        }
+
+    def test_calling_without_weights_gives_the_shipped_model(self) -> None:
+        """The property the matching defaults are FOR."""
+        rng = np.random.default_rng(7)
+        terms = [rng.uniform(0, 1, 200) for _ in range(5)]
+        shipped = WindHazardModelConfig().hazard_index
+        explicit = kernels.hazard_index(
+            *terms,
+            a=shipped.a_pressure, b=shipped.b_exceedance,
+            c=shipped.c_variability, d=shipped.d_cumulative,
+            e=shipped.e_fatigue,
+        )
+        np.testing.assert_array_equal(kernels.hazard_index(*terms), explicit)
