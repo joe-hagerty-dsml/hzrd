@@ -467,13 +467,24 @@ def hazard_index(
     var_norm: NDArray[np.float64],
     w_norm: NDArray[np.float64],
     d_norm: NDArray[np.float64],
-    a: float = 0.30,
-    b: float = 0.20,
-    c: float = 0.15,
-    d: float = 0.20,
-    e: float = 0.15,
+    a: float = 1.00,
+    b: float = 0.0,
+    c: float = 0.0,
+    d: float = 0.0,
+    e: float = 0.0,
 ) -> NDArray[np.float64]:
-    """Wind composite hazard index (sigmoid of weighted sum, NaN-safe)."""
+    """Wind hazard index: sigmoid of a weighted sum, NaN-safe.
+
+    The defaults MIRROR
+    :class:`~hazard_platform.hazards.wind.config.HazardIndexConfig`, and
+    ``tests/unit/test_wind_cadence.py`` asserts that they still do. They
+    used to be the five-term blend 0.30/0.20/0.15/0.20/0.15, which became
+    wrong when the four non-pressure terms were dropped - and wrong in the
+    quiet way, because the pipeline always passes its config explicitly, so
+    only a DIRECT caller would have got the retired model back. A test
+    calling this without weights would have been measuring a model that no
+    longer ships, and nothing would have said so.
+    """
     components = np.array([q_norm, e_norm, var_norm, w_norm, d_norm])
     weights = np.array([a, b, c, d, e])
     valid = ~np.isnan(components)
@@ -482,7 +493,18 @@ def hazard_index(
     weight_sums = weight_grid.sum(axis=0)
     all_missing = weight_sums == 0.0
     total_weight = sum(weights)
-    scale = np.where(all_missing, 1.0, total_weight / weight_sums)
+    # The divisor is made safe BEFORE dividing, not after. ``np.where``
+    # evaluates both branches, so ``total_weight / weight_sums`` runs on
+    # the zeros too and emits a divide-by-zero warning for values that are
+    # then discarded. That was invisible while all five weights were
+    # non-zero - ``weight_sums`` could only reach zero if every term was
+    # NaN - and became routine once four weights were dropped to zero,
+    # because any row with a missing pressure now sums to zero.
+    #
+    # Bitwise identical: where ``all_missing`` is False the divisor is
+    # unchanged, and where it is True the quotient was already discarded.
+    safe_sums = np.where(all_missing, 1.0, weight_sums)
+    scale = np.where(all_missing, 1.0, total_weight / safe_sums)
     z = (filled * weight_grid).sum(axis=0) * scale
     result = sigmoid(z)
     result[all_missing] = np.nan
