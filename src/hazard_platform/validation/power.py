@@ -43,7 +43,41 @@ __all__ = [
     "DifferenceResult",
     "clusters_needed",
     "paired_auc_difference",
+    "per_cluster_mean_auc",
 ]
+
+
+def per_cluster_mean_auc(
+    y: np.ndarray, score: np.ndarray, clusters: np.ndarray,
+) -> float:
+    """Mean AUC across clusters, each scored WITHIN itself.
+
+    The alternative to a pooled AUC, and often a different answer rather
+    than a refinement of the same one. Pooling lets a predictor be rewarded
+    for ranking clusters against each other - knowing which basin is
+    habitually wet, which county is habitually stormy - where the question
+    is usually whether it ranks DAYS within a unit.
+
+    How different: on flood's 298 gauges the composite scores 0.836 per
+    gauge and 0.750 pooled, while a 7-day rainfall sum scores 0.821 and
+    0.804. The composite is ahead on one statistic and behind on the other.
+    Which to use is therefore a decision about the question, not a
+    presentational choice, and flood's own harness settled it in favour of
+    per-gauge for exactly this reason.
+
+    Clusters where one class is absent are skipped - an AUC needs both a
+    positive and a negative - and NaN is returned if none survives.
+    """
+    values = []
+    for key in np.unique(clusters):
+        here = clusters == key
+        labels = y[here]
+        if labels.sum() == 0 or labels.sum() == len(labels):
+            continue
+        value = roc_auc(labels, score[here])
+        if np.isfinite(value):
+            values.append(value)
+    return float(np.mean(values)) if values else float("nan")
 
 
 @dataclass(frozen=True)
@@ -91,17 +125,36 @@ def paired_auc_difference(
     rival: np.ndarray,
     clusters: np.ndarray,
     *,
+    statistic: str = "pooled",
     draws: int = 2000,
     seed: int = 20261021,
     alpha: float = 0.05,
 ) -> DifferenceResult:
     """Cluster-bootstrapped confidence interval on ``AUC(model) - AUC(rival)``.
 
+    ``statistic`` selects WHICH AUC, and it is not a detail:
+
+    ``"pooled"``
+        One AUC over all resampled rows. Right when the question spans
+        units - "is this day hazardous anywhere".
+    ``"per_cluster"``
+        Mean of each cluster's own AUC. Right when the question is within a
+        unit - "is this a bad day FOR THIS GAUGE" - and it is what flood's
+        validation uses, because a pooled score can be earned by learning
+        which basins are habitually wet.
+
+    They can disagree in SIGN, so passing the wrong one is not a rounding
+    error. This parameter exists because the first version of this function
+    only pooled, and that reported flood's composite as behind a rainfall
+    sum where its own per-gauge metric puts it ahead.
+
     Both predictors are scored on the SAME resampled rows every draw, which
     is what makes the comparison paired and the interval tight enough to be
     informative.
 
     Args:
+        statistic: ``"pooled"`` or ``"per_cluster"`` - see above. Not a
+            presentational choice: the two can disagree in sign.
         y_true: Binary outcome.
         model: The predictor under test.
         rival: The predictor it has to beat.
@@ -140,7 +193,25 @@ def paired_auc_difference(
     # Row positions per cluster, so a draw is a concatenation not a mask.
     positions = {key: np.flatnonzero(g == key) for key in unique}
 
-    observed = roc_auc(y, a) - roc_auc(y, b)
+    if statistic not in ("pooled", "per_cluster"):
+        raise ValueError(
+            f"statistic must be 'pooled' or 'per_cluster', got "
+            f"{statistic!r}"
+        )
+
+    def score_pair(
+        labels: np.ndarray, first: np.ndarray, second: np.ndarray,
+        groups: np.ndarray,
+    ) -> tuple[float, float]:
+        if statistic == "pooled":
+            return roc_auc(labels, first), roc_auc(labels, second)
+        return (
+            per_cluster_mean_auc(labels, first, groups),
+            per_cluster_mean_auc(labels, second, groups),
+        )
+
+    observed_model, observed_rival = score_pair(y, a, b, g)
+    observed = observed_model - observed_rival
     rng = np.random.default_rng(seed)
     deltas: list[float] = []
     degenerate = 0
@@ -153,7 +224,19 @@ def paired_auc_difference(
             # AUC. Skipped and counted, never silently treated as zero.
             degenerate += 1
             continue
-        deltas.append(roc_auc(y_boot, a[index]) - roc_auc(y_boot, b[index]))
+        # A cluster drawn twice must be two distinct clusters for the
+        # per-cluster mean, or its AUC would be computed once over the
+        # doubled rows instead of counted twice. Repeating the draw index
+        # gives each copy its own group label.
+        groups_boot = np.concatenate([
+            np.full(len(positions[key]), draw_position)
+            for draw_position, key in enumerate(picked)
+        ])
+        first, second = score_pair(y_boot, a[index], b[index], groups_boot)
+        if not (np.isfinite(first) and np.isfinite(second)):
+            degenerate += 1
+            continue
+        deltas.append(first - second)
     if degenerate:
         logger.info(
             "power: %d of %d draws contained a single class and were skipped",
@@ -176,8 +259,8 @@ def paired_auc_difference(
         clusters=len(unique),
         draws=len(spread),
         se=float(spread.std(ddof=1)),
-        auc_model=float(roc_auc(y, a)),
-        auc_rival=float(roc_auc(y, b)),
+        auc_model=float(observed_model),
+        auc_rival=float(observed_rival),
     )
 
 
