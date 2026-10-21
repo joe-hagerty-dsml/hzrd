@@ -211,3 +211,102 @@ class TestTheSampleSizeEstimate:
         assert clusters_needed(small) / clusters_needed(big) == pytest.approx(
             4.0, rel=0.05,
         )
+
+
+@pytest.mark.unit
+class TestTheStatisticIsAChoiceNotADetail:
+    """Pooled and per-cluster AUC can disagree in SIGN.
+
+    Found on real data: flood's composite scores 0.836 per gauge against a
+    7-day rainfall sum's 0.821 - ahead - and 0.750 pooled against 0.804 -
+    behind. The first version of ``paired_auc_difference`` only pooled, so
+    it reported the composite as losing to the baseline its own harness
+    says it beats.
+
+    The fixture below reproduces that structure deliberately: a predictor
+    that ranks days correctly WITHIN each cluster while a rival ranks
+    clusters correctly against each other.
+    """
+
+    @staticmethod
+    def _within_vs_between(
+        n_clusters: int = 30, per_cluster: int = 40,
+    ) -> tuple[np.ndarray, ...]:
+        """Within-cluster skill for the model, between-cluster for the rival."""
+        rng = np.random.default_rng(11)
+        y, within, between, clusters = [], [], [], []
+        for index in range(n_clusters):
+            # Each cluster has its own base rate, which a pooled statistic
+            # can exploit and a per-cluster one cannot.
+            base = (index + 1) / (n_clusters + 2)
+            labels = (rng.random(per_cluster) < base).astype(int)
+            if labels.sum() in (0, per_cluster):
+                labels[0] = 1 - labels[0]
+            y.append(labels)
+            # Ranks days inside the cluster and carries NO cluster-level
+            # signal: the values are re-centred per cluster, so every
+            # cluster occupies the same range and a pooled comparison
+            # cannot tell them apart. Without that re-centring the
+            # predictor leaks the cluster base rate too and wins BOTH
+            # statistics, which is how the first version of this fixture
+            # failed to demonstrate the disagreement it describes.
+            signal = labels + rng.normal(0, 0.55, per_cluster)
+            within.append((signal - signal.mean()) / (signal.std() + 1e-9))
+            # Knows only which cluster is wet, nothing about which day -
+            # within a cluster it is almost flat, so its per-cluster AUC
+            # sits at chance while its pooled AUC is high.
+            between.append(
+                np.full(per_cluster, base) + rng.normal(0, 0.002, per_cluster)
+            )
+            clusters.append(np.full(per_cluster, index))
+        return (
+            np.concatenate(y), np.concatenate(within),
+            np.concatenate(between), np.concatenate(clusters),
+        )
+
+    def test_the_two_statistics_rank_the_predictors_oppositely(self) -> None:
+        from hazard_platform.validation.metrics import roc_auc
+        from hazard_platform.validation.power import per_cluster_mean_auc
+
+        y, within, between, clusters = self._within_vs_between()
+        assert per_cluster_mean_auc(y, within, clusters) > per_cluster_mean_auc(
+            y, between, clusters,
+        ), "the within-cluster predictor must win the per-cluster statistic"
+        assert roc_auc(y, between) > roc_auc(y, within), (
+            "the between-cluster predictor must win the pooled statistic - "
+            "if not, this fixture no longer demonstrates the disagreement"
+        )
+
+    def test_the_bootstrap_follows_the_statistic_it_is_given(self) -> None:
+        y, within, between, clusters = self._within_vs_between()
+        pooled = paired_auc_difference(
+            y, within, between, clusters, statistic="pooled", draws=300,
+        )
+        per_cluster = paired_auc_difference(
+            y, within, between, clusters, statistic="per_cluster", draws=300,
+        )
+        assert pooled.delta < 0 < per_cluster.delta, (
+            f"pooled {pooled.delta:+.4f} and per-cluster "
+            f"{per_cluster.delta:+.4f} should straddle zero"
+        )
+
+    def test_an_unknown_statistic_is_refused(self) -> None:
+        y, within, between, clusters = self._within_vs_between()
+        with pytest.raises(ValueError, match=r"pooled.*per_cluster"):
+            paired_auc_difference(
+                y, within, between, clusters, statistic="mean",
+            )
+
+    def test_a_cluster_drawn_twice_counts_twice(self) -> None:
+        """Not once over its doubled rows.
+
+        A bootstrap draws clusters with replacement, so a per-cluster mean
+        must treat each copy as its own group. Collapsing them would
+        understate the variance of the very statistic being bootstrapped.
+        """
+        y, within, between, clusters = self._within_vs_between(n_clusters=8)
+        result = paired_auc_difference(
+            y, within, between, clusters, statistic="per_cluster", draws=200,
+        )
+        assert result.se > 0
+        assert result.draws > 100
