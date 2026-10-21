@@ -1,0 +1,2 @@
+hazard,label,rival,rival_is_own_component,auc_model,auc_rival,delta,ci_low,ci_high,se,clusters,draws,resolved,clusters_needed
+snow,event__snow,cold_and_wet,False,0.7933211491619655,0.941264902536157,-0.14794375337419152,-0.18777058167770214,-0.10862164733072864,0.020300624649744078,95,2000,True,

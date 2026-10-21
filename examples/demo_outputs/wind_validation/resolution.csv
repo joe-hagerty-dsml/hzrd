@@ -1,0 +1,2 @@
+hazard,label,rival,rival_is_own_component,auc_model,auc_rival,delta,ci_low,ci_high,se,clusters,draws,resolved,clusters_needed
+wind,event__wind,wind_speed_max,False,0.9049231311716183,0.9303289211639619,-0.025405789992343664,-0.05427318429217294,0.0006367011776797077,0.013731123899367917,95,2000,False,218.0

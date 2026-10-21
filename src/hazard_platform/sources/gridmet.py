@@ -136,7 +136,6 @@ class GridMETReader(SourceReader):
         return self.cache.path_for(self.source_name, key, "nc")
 
     def _download(self, var: str, year: int, request: ReadRequest, path: Path) -> None:
-        import requests
 
         # Fetch the WHOLE year the cache key claims, not the requested window.
         #

@@ -128,6 +128,14 @@ class Evidence:
     hazard_value: str | None = None
     #: Conformance only: the boolean column every row must satisfy.
     agrees_col: str = "agrees"
+    #: Paired-difference artefact, written by
+    #: ``examples/measure_resolution.py``. When present it OVERRIDES the
+    #: fold-spread reasoning, because the spread of one predictor's AUC
+    #: includes the variation it shares with its rival and is therefore
+    #: too conservative - drought's +0.0586 read as "inside the noise"
+    #: against a 0.0815 by-state spread, while the paired cluster
+    #: bootstrap resolves it against its baseline at [+0.0080, +0.1329].
+    paired_source: str | None = None
     #: JSON evidence: dotted path to the {name: score} mapping, the key
     #: holding the model's score, and optionally the bootstrap CI block.
     json_scores: str | None = None
@@ -154,6 +162,21 @@ class TierResult:
     margin: float | None = None
     spread: float | None = None
     source: str | None = None
+    #: Paired cluster-bootstrap interval on the difference, where one has
+    #: been computed. This is the statistic that answers "can this sample
+    #: tell them apart"; ``spread`` is a weaker stand-in for it.
+    ci_low: float | None = None
+    ci_high: float | None = None
+    clusters: int | None = None
+    #: Clusters the paired test estimates it would take to resolve.
+    clusters_needed: int | None = None
+
+    @property
+    def resolved(self) -> bool | None:
+        """Whether a paired interval excludes zero. ``None`` if none exists."""
+        if self.ci_low is None or self.ci_high is None:
+            return None
+        return not (self.ci_low <= 0.0 <= self.ci_high)
 
     @property
     def margin_exceeds_spread(self) -> bool | None:
