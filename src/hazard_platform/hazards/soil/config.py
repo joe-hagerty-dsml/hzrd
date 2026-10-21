@@ -127,11 +127,44 @@ class HazardIndexConfig(BaseModel):
     rather than an artefact.
     """
 
-    a_saturation: float = Field(default=0.30, description="Saturation ratio weight")
-    b_exceedance: float = Field(default=0.20, description="Threshold exceedance weight")
-    c_anomaly: float = Field(default=0.15, description="Saturation anomaly weight")
-    d_lateral: float = Field(default=0.15, description="Lateral wetness weight")
-    e_persistence: float = Field(default=0.20, description="Precipitation persistence weight")
+    #: REDUCED TO THE ANOMALY TERM ALONE, measured. The other four are
+    #: zeroed rather than deleted - the pipeline still emits them as gold
+    #: columns, which are meaningful descriptions of the soil state even
+    #: where they are not evidence about where flooding is reported.
+    #:
+    #: Confirmed the sound way: the weights were changed and the PIPELINE
+    #: re-run, so the index is computed per cell before the county-day
+    #: aggregation. On 95 counties / 10 states / 2012-2020 the index moves
+    #: **0.730 -> 0.805** against Flood and Flash Flood reports.
+    #:
+    #: A post-hoc search over all 31 subsets of the five terms, blending
+    #: the already-aggregated gold columns, predicted +0.097 where the real
+    #: gain is +0.075 - optimistic by 0.022. That is why the confirmation
+    #: run is not optional: a composite is a sigmoid of a weighted sum and
+    #: ``mean(sigmoid(x)) != sigmoid(mean(x))``, so any subset analysis of
+    #: county-MEAN gold is analysing a different model. The same search
+    #: could not reproduce four of the five hazards' own indices at all.
+    #:
+    #: TWO THINGS THIS DOES NOT ESTABLISH. The index still loses to
+    #: precipitation, 0.805 against 0.896, so this is a model that has
+    #: stopped diluting its best term rather than one that has earned its
+    #: place. And the label is a PROXY - flood reports are evidence that
+    #: water arrived somewhere, not that this cell's profile was saturated.
+    #: Measured soil moisture (SCAN, USCRN, SMAP L4) remains the test that
+    #: would settle it, and is the only thing that can promote this past a
+    #: proxy correlation.
+    #:
+    #: One suspicion was checked and refused. On a flood-report label the
+    #: soil term that most resembles precipitation should win for the wrong
+    #: reason - but it does not: ``anomaly_theta`` correlates with
+    #: precipitation at Spearman 0.242, LOWER than saturation's 0.280 and
+    #: well under persistence's 0.457. The most rain-like term is not the
+    #: winner, so the gain is not an artefact of the proxy.
+    a_saturation: float = Field(default=0.0, description="Saturation ratio weight")
+    b_exceedance: float = Field(default=0.0, description="Threshold exceedance weight")
+    c_anomaly: float = Field(default=1.00, description="Saturation anomaly weight")
+    d_lateral: float = Field(default=0.0, description="Lateral wetness weight")
+    e_persistence: float = Field(default=0.0, description="Precipitation persistence weight")
 
 
 class ExecutionConfig(BaseModel):
