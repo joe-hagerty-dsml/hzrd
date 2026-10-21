@@ -1,0 +1,561 @@
+<title>Gridded Hazard Remediation</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{
+  --ground:#F7F8F7; --surface:#FFFFFF; --sunk:#EFF2F1;
+  --ink:#16211F; --body:#2B3734; --muted:#5C6B68; --faint:#8A9793;
+  --accent:#0E6B63; --accent-soft:#E2EFED;
+  --signal:#B06B1A; --signal-soft:#F7EEE0;
+  --critical:#9B2C2C; --critical-soft:#F8E8E7;
+  --rule:#D8DEDB; --rule-strong:#B9C3BF;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --text:"Source Serif 4",Georgia,"Times New Roman",serif;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#0E1413; --surface:#161E1C; --sunk:#111917;
+    --ink:#E9EEEC; --body:#CBD5D2; --muted:#93A49F; --faint:#6E7D79;
+    --accent:#56BDB1; --accent-soft:#16302D;
+    --signal:#DCA253; --signal-soft:#312715;
+    --critical:#DF8179; --critical-soft:#361D1C;
+    --rule:#263230; --rule-strong:#3A4846;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0E1413; --surface:#161E1C; --sunk:#111917;
+  --ink:#E9EEEC; --body:#CBD5D2; --muted:#93A49F; --faint:#6E7D79;
+  --accent:#56BDB1; --accent-soft:#16302D;
+  --signal:#DCA253; --signal-soft:#312715;
+  --critical:#DF8179; --critical-soft:#361D1C;
+  --rule:#263230; --rule-strong:#3A4846;
+}
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--ground); color:var(--body);
+  font-family:var(--text); font-size:17px; line-height:1.62;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(18px,4vw,52px) 120px}
+.col{max-width:68ch}
+.lede .col,.sec>.col{margin-left:0}
+
+/* ---- masthead ---- */
+.mast{padding:clamp(40px,7vw,78px) 0 34px;border-bottom:1px solid var(--rule-strong)}
+.eyebrow{
+  font-family:var(--mono);font-size:11.5px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--accent);margin:0 0 20px
+}
+h1{
+  font-family:var(--display);font-weight:700;font-size:clamp(34px,5.2vw,54px);
+  line-height:1.04;letter-spacing:-.02em;color:var(--ink);margin:0 0 20px;
+  text-wrap:balance;max-width:24ch
+}
+.lede{font-size:19.5px;color:var(--muted);max-width:62ch;margin:0}
+.lede strong{color:var(--ink);font-weight:600}
+.meta{
+  display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:30px;
+  font-family:var(--mono);font-size:11.5px;color:var(--faint);
+  letter-spacing:.04em;text-transform:uppercase
+}
+.meta b{color:var(--muted);font-weight:500}
+
+/* ---- sections ---- */
+.sec{padding-top:62px}
+.sec>h2{
+  font-family:var(--display);font-weight:600;font-size:clamp(23px,3vw,30px);
+  letter-spacing:-.01em;color:var(--ink);margin:0 0 6px;text-wrap:balance
+}
+.sec>.kicker{
+  font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--faint);margin:0 0 22px;padding-bottom:12px;border-bottom:1px solid var(--rule)
+}
+h3{
+  font-family:var(--display);font-weight:600;font-size:18.5px;color:var(--ink);
+  margin:40px 0 8px;letter-spacing:-.005em
+}
+h4{font-family:var(--display);font-weight:600;font-size:15px;color:var(--ink);margin:28px 0 6px}
+p{margin:0 0 17px}
+ul,ol{margin:0 0 17px;padding-left:1.3em}
+li{margin-bottom:7px}
+code{
+  font-family:var(--mono);font-size:.855em;background:var(--sunk);
+  padding:.12em .36em;border-radius:3px;color:var(--ink);
+  border:1px solid var(--rule)
+}
+strong{color:var(--ink);font-weight:600}
+em{font-style:italic;color:var(--ink)}
+a{color:var(--accent)}
+
+/* ---- panels / tables ---- */
+.panel{
+  background:var(--surface);border:1px solid var(--rule);border-radius:2px;
+  margin:26px 0;overflow:hidden
+}
+.panel>.cap{
+  font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--rule);
+  background:var(--sunk);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap
+}
+.panel>.cap .hint{color:var(--faint);letter-spacing:.04em;text-transform:none;font-size:11.5px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px;font-family:var(--text)}
+th,td{padding:9px 16px;text-align:left;border-bottom:1px solid var(--rule);vertical-align:top}
+th{
+  font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted);white-space:nowrap
+}
+td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13.5px}
+tbody tr:last-child td{border-bottom:none}
+td code{background:transparent;border:none;padding:0;font-size:13px}
+
+/* ---- tier / status chips ---- */
+.chip{
+  display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:600;
+  letter-spacing:.07em;text-transform:uppercase;padding:2.5px 7px;border-radius:2px;
+  white-space:nowrap;border:1px solid transparent
+}
+.ok{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.warn{background:var(--signal-soft);color:var(--signal);border-color:var(--signal)}
+.bad{background:var(--critical-soft);color:var(--critical);border-color:var(--critical)}
+.none{background:var(--sunk);color:var(--faint);border-color:var(--rule-strong)}
+
+/* ---- phases ---- */
+.phase{
+  display:grid;grid-template-columns:76px 1fr;gap:0 26px;
+  padding:30px 0;border-top:1px solid var(--rule)
+}
+.phase:first-of-type{border-top:1px solid var(--rule-strong)}
+.pid{
+  font-family:var(--mono);font-size:13px;font-weight:600;color:var(--accent);
+  letter-spacing:.06em;padding-top:3px
+}
+.pid .dur{display:block;font-size:10.5px;color:var(--faint);font-weight:400;margin-top:5px;letter-spacing:.04em}
+.phase h3{margin:0 0 10px;font-size:19px}
+.phase .body{min-width:0}
+.gate{
+  margin-top:16px;padding:13px 16px;background:var(--sunk);
+  border-left:2px solid var(--accent);border-radius:0 2px 2px 0;font-size:14.5px
+}
+.gate b{
+  font-family:var(--mono);font-size:10.5px;letter-spacing:.11em;text-transform:uppercase;
+  color:var(--accent);display:block;margin-bottom:6px;font-weight:600
+}
+.gate ul{margin:0;padding-left:1.15em}
+.gate li{margin-bottom:5px}
+
+/* ---- callout ---- */
+.note{
+  border:1px solid var(--rule);border-left:3px solid var(--signal);
+  background:var(--surface);padding:18px 20px;margin:26px 0;border-radius:0 2px 2px 0
+}
+.note.hard{border-left-color:var(--critical)}
+.note.good{border-left-color:var(--accent)}
+.note>.lab{
+  font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--signal);margin:0 0 7px
+}
+.note.hard>.lab{color:var(--critical)}
+.note.good>.lab{color:var(--accent)}
+.note p:last-child{margin-bottom:0}
+
+pre{
+  font-family:var(--mono);font-size:13px;line-height:1.55;background:var(--sunk);
+  border:1px solid var(--rule);padding:15px 17px;overflow-x:auto;margin:22px 0;
+  border-radius:2px;color:var(--ink)
+}
+.foot{
+  margin-top:70px;padding-top:24px;border-top:1px solid var(--rule-strong);
+  font-family:var(--mono);font-size:11.5px;color:var(--faint);letter-spacing:.03em
+}
+@media (max-width:620px){
+  body{font-size:16px}
+  .phase{grid-template-columns:1fr;gap:10px}
+  .pid .dur{display:inline;margin-left:10px}
+}
+</style>
+
+<div class="wrap">
+
+<header class="mast">
+  <p class="eyebrow">hzrd · remediation plan</p>
+  <h1>From hex tables to a gridded hazard archive</h1>
+  <p class="lede">Seventeen hazard models, <strong>one</strong> of which beats a trivial baseline. This plan fixes the measurement problem and the data architecture together, because they turn out to be the same problem: the platform computes at a resolution its forcing does not have, and grades itself against a label that measures reporting practice.</p>
+  <div class="meta">
+    <span><b>Scope</b> 17 hazards · CONUS</span>
+    <span><b>Grid</b> 4 km · 818,496 cells</span>
+    <span><b>Formats</b> netCDF-4 / HDF5 / H3</span>
+    <span><b>Baseline</b> 3,518 tests green</span>
+  </div>
+</header>
+
+<section class="sec">
+  <h2>Where this starts</h2>
+  <p class="kicker">Measured, not assumed — every figure below was read off the repository</p>
+  <div class="col">
+  <p>Four facts set the whole design. They were verified directly rather than inferred from documentation, because documentation in this repository has been wrong four times in the last week.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Verified current state</span><span class="hint">read from source, not from notes</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Fact</th><th class="num">Value</th><th>Consequence</th></tr></thead>
+      <tbody>
+        <tr><td>gridMET forcing resolution</td><td class="num">1/24° ≈ 4.167 km</td><td>A 4 km target grid is <em>native</em>. No resampling, no interpolation loss.</td></tr>
+        <tr><td>Hazard compute resolution</td><td class="num">H3 res 9 · 0.105 km²</td><td><strong>152 hexes per forcing cell.</strong> Every met value is replicated 152× with no added information.</td></tr>
+        <tr><td>Internal array shape</td><td class="num"><code>(n_cells, n_days)</code></td><td><code>CellPanel</code> is already an array. On a regular grid it reshapes to <code>(time, y, x)</code> with zero cost.</td></tr>
+        <tr><td>4 km grid + hex crosswalk</td><td class="num">exists</td><td><code>spatial/gridmet.py</code> already emits <code>g4k_{row}_{col}</code> on the gridMET master grid — but as a <em>lookup</em>, not a domain.</td></tr>
+        <tr><td>netCDF / HDF5 writing</td><td class="num">none</td><td>Output is parquet long-form only. Array-native formats are unreachable from a table-native contract.</td></tr>
+        <tr><td>Composites beating their baseline</td><td class="num">1 of 8</td><td>Drought. Everything else loses to one raw column, or has never been scored.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="note good">
+    <p class="lab">The architectural insight</p>
+    <p>These are not two projects. A regular 4 km grid is <strong>array-native</strong>, so netCDF and HDF5 are first-class and the 152× replication disappears. H3 is <strong>table-native</strong>, which is why the platform has no array export and why it pays 152× for met-driven terms. The remediation is an <em>inversion of primacy</em>: make the 4 km grid the computational domain and the hex a published view. The crosswalk already exists; it currently points the wrong way.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>What “remediated” has to mean</h2>
+  <p class="kicker">Testable exit criteria, because “best in class” is not one</p>
+  <div class="col">
+  <p>The current <code>validation</code> field holds free text — <code>validated</code>, <code>validated-with-caveats</code>, <code>no-observed-proxy</code> — and the word <code>validated</code> has already been shown to mean “scored, with the bar missing.” Replace it with a tier ladder whose rungs are checkable by a test.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Validation tiers</span><span class="hint">a hazard's tier is computed, never written by hand</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Tier</th><th>Definition</th><th>Evidence required</th><th>Today</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip none">T0 unvalidated</span></td><td>No comparison with anything outside the model</td><td>—</td><td class="num">7</td></tr>
+        <tr><td><span class="chip warn">T1 conformance</span></td><td>Reproduces a published standard or reference solution</td><td>Named standard, every described regime lands in its own category</td><td class="num">1</td></tr>
+        <tr><td><span class="chip warn">T2 correlated</span></td><td>Beats the best single rival on a <em>proxy</em> label</td><td>Blocked CV by year <em>and</em> by region; rival includes every own component</td><td class="num">0</td></tr>
+        <tr><td><span class="chip ok">T3 measured</span></td><td>Beats the best single rival on a <em>measured physical</em> label</td><td>As T2, on an instrument reading rather than a human report</td><td class="num">2</td></tr>
+        <tr><td><span class="chip ok">T4 calibrated</span></td><td>T3 plus absolute magnitude inside a stated tolerance</td><td>Ratio to observation reported per region and per season</td><td class="num">1</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="col">
+  <p>Under that ladder the honest present state is: <strong>salt spray T4</strong>; <strong>drought and flood T3</strong> (flood on gauges, not on damage reports); <strong>corrosion T1</strong>; six composites scored and failing T2; seven at T0. Nothing is “best in class” yet, and three hazards are closer than the free-text labels suggested while thermal is further.</p>
+  <p><strong>Project exit criterion.</strong> Every hazard reaches T3, or is explicitly reclassified to T1 with a named standard, or is retired. A composite that cannot beat its own best component is reduced to that component or removed — the wind result shows that is sometimes a <em>gain</em>, not a concession.</p>
+  </div>
+
+  <div class="note hard">
+    <p class="lab">Stated plainly</p>
+    <p>Six composites currently lose to one raw column. Term surgery narrows that gap and does not close it: wind went from 0.822 to 0.905 against a 0.930 bar. Against a <em>measured</em> target the four terms dropped from wind scored Spearman 0.15, 0.26, 0.35 and <strong>0.018</strong> — they are weak physics, not mislabelled physics. Flood is the opposite case: <strong>0.829 against measured discharge where precipitation gets 0.740</strong>, and losing only on damage reports. Each hazard must be diagnosed; neither story generalises.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>Target architecture</h2>
+  <p class="kicker">One source of truth, three published representations</p>
+
+  <h3>L3 grid — canonical</h3>
+  <div class="col">
+  <p>Each hazard writes one netCDF-4 file per time window: variables of shape <code>(time, y, x)</code>, <code>float32</code>, on the gridMET master grid (1/24°, origin 25.0 N / −125.0 W, cell ids <code>g4k_{row}_{col}</code>). CF-1.10 conventions throughout. This is the only artefact anything else is derived from.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Grid specification</span><span class="hint">fixed; not a run parameter</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Property</th><th>Value</th><th>Why fixed</th></tr></thead>
+      <tbody>
+        <tr><td>Resolution</td><td><code>1/24°</code> (0.0416667°)</td><td>Matches gridMET exactly; any other value reintroduces interpolation</td></tr>
+        <tr><td>Origin</td><td><code>25.0 N, −125.0 W</code></td><td>gridMET CONUS master grid; keeps cell ids stable across runs and domains</td></tr>
+        <tr><td>CONUS extent</td><td><code>588 × 1392</code> = 818,496 cells</td><td>A sub-domain is a window on this grid, never its own grid</td></tr>
+        <tr><td>CRS</td><td>WGS84, <code>grid_mapping = latitude_longitude</code></td><td>Matches the forcing; projected grids are an export concern</td></tr>
+        <tr><td>Dtype on disk</td><td><code>float32</code></td><td>7 significant digits; gold already rounds to 4 dp</td></tr>
+        <tr><td>Land mask</td><td>shared, versioned, one file</td><td>gridMET is land-only; ~45% of the box. A per-hazard mask would drift</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="note">
+    <p class="lab">Carried over from a real defect</p>
+    <p>Bitwise-identity guarantees in this repository are <code>float64</code>. Writing <code>float32</code> makes the file a <em>view</em> of the computation, not the computation. State it in the file metadata (<code>compute_dtype: float64</code>) and restate parity tests at <code>float32</code> tolerance rather than claiming bitwise equality of the artefact.</p>
+  </div>
+
+  <h3>L3 hex — derived view</h3>
+  <div class="col">
+  <p>Published by area-weighted aggregation from the grid, never computed independently. H3 res 7 is the natural target at 3.1 grid cells per hex; res 5 and 6 aggregate; res 8 and 9 can only <em>replicate</em>.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Hexbin push</span><span class="hint">information content, not just cell count</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>H3 res</th><th class="num">Area km²</th><th class="num">Cells per 4 km</th><th>Relationship</th><th>Metadata stamp</th></tr></thead>
+      <tbody>
+        <tr><td><code>res 5</code></td><td class="num">252.90</td><td class="num">0.06</td><td>Aggregate ~16 grid cells</td><td><code>aggregated</code></td></tr>
+        <tr><td><code>res 6</code></td><td class="num">36.13</td><td class="num">0.44</td><td>Aggregate ~2 grid cells</td><td><code>aggregated</code></td></tr>
+        <tr><td><strong><code>res 7</code></strong></td><td class="num">5.16</td><td class="num">3.10</td><td><strong>Natural match</strong> — area-weighted blend of ≤4 neighbours</td><td><code>native</code></td></tr>
+        <tr><td><code>res 8</code></td><td class="num">0.74</td><td class="num">21.7</td><td>Replication — no new information</td><td><span class="chip warn">replicated</span></td></tr>
+        <tr><td><code>res 9</code></td><td class="num">0.105</td><td class="num">151.9</td><td>Replication — no new information</td><td><span class="chip warn">replicated</span></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="col">
+  <p>The <code>replicated</code> stamp is the whole point of the table. The platform's present default is res 9, which looks like 152× the detail and is 152× the same number. Any consumer reading a replicated view must be able to see that it is one, or the mistake simply moves downstream.</p>
+  <p><strong>Aggregation rule per variable, declared in the schema.</strong> Intensive quantities (pressure, temperature, index values) area-weighted mean; extensive quantities (runoff depth, accumulated precipitation) area-weighted sum; extremes (peak gust, max load) maximum; counts and durations summed then renormalised per unit area. A variable with no declared rule fails the export — the same guard that caught the missing baselines.</p>
+  </div>
+
+  <h3>L3 tabular — compatibility</h3>
+  <div class="col">
+  <p>Parquet long-form, emitted from the grid for the existing dashboards and validation harnesses. It keeps <code>h3_index_res9</code> populated during migration so nothing breaks at once, and is the first thing retired once consumers move to the grid or the hex view.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>Time windows as the unit of work</h2>
+  <p class="kicker">Because every hazard has rolling terms, and a window without history is a lie</p>
+  <div class="col">
+  <p>A run is currently “a state and a date range.” Promote the window to a first-class object with the properties the rolling terms actually require.</p>
+  </div>
+
+<pre>TimeWindow
+  start, end          the days to EMIT
+  cadence             records per day; verified against the data, never assumed
+  spin_up_days        history read before `start` and not emitted
+  calendar            CF calendar for the time axis</pre>
+
+  <div class="col">
+  <p>Three properties make this worth building rather than passing four arguments around.</p>
+  <ol>
+    <li><strong>Spin-up is explicit and sufficient.</strong> Each hazard declares the longest window it reads — 365 days for several — and the runner refuses a request whose <code>spin_up_days</code> is shorter. The platform has already been bitten by partial windows reading as zero and stepping the index on the day the window fills; this makes the condition unrepresentable rather than documented.</li>
+    <li><strong>Cadence is declared and checked.</strong> Generalise what the wind pipeline now does: measure the spacing of the time axis, compare with the declaration, refuse a mismatch. Every rolling operator in this codebase counts rows, so a 24× cadence error silently rescales every term while the column keeps its <code>_7d</code> name.</li>
+    <li><strong>Windows compose.</strong> Running <code>[Jan, Feb]</code> then <code>[Feb, Mar]</code> must produce a February identical to running <code>[Jan, Mar]</code>. That is a property test, and it is the one that makes incremental and backfill runs trustworthy.</li>
+  </ol>
+  </div>
+
+  <div class="note">
+    <p class="lab">Idempotence is the acceptance criterion</p>
+    <p>Re-running a window must overwrite it with identical content, and a boundary day must never be double-counted. Both failure modes have already occurred here in the readers — a split request returned its boundary day twice, and a corrupt cached file passed as valid for three weeks. The window contract is where that class gets closed for the compute layer.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>Format compatibility</h2>
+  <p class="kicker">netCDF-4 and HDF5 are one file and two access paths — plus a third layout for pure-HDF5 consumers</p>
+  <div class="col">
+  <p>A netCDF-4 file <em>is</em> an HDF5 file; <code>h5py</code> opens it directly. That makes “full compatibility with both” mostly a documentation and conventions problem rather than two writers — with one exception, below.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Emitted artefacts per hazard per window</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Artefact</th><th>Layout</th><th>Consumer</th><th>Conventions</th></tr></thead>
+      <tbody>
+        <tr><td><code>&lt;hazard&gt;_&lt;window&gt;.nc</code></td><td>Flat variables <code>(time, y, x)</code>, coord vars <code>time</code>, <code>lat</code>, <code>lon</code></td><td>xarray, GDAL, Panoply, THREDDS</td><td>CF-1.10, ACDD</td></tr>
+        <tr><td>same file via <code>h5py</code></td><td>Datasets at root with attached dimension scales</td><td>h5py, MATLAB, HDF5 C/Fortran</td><td>netCDF-4 ⊂ HDF5</td></tr>
+        <tr><td><code>&lt;hazard&gt;_&lt;window&gt;.h5</code> <span class="chip none">optional</span></td><td>Grouped <code>/hazard/&lt;name&gt;/&lt;var&gt;</code> + <code>/grid</code>, <code>/mask</code></td><td>Pipelines wanting a grouped hierarchy netCDF cannot express</td><td>HDF5 + dimension scales</td></tr>
+        <tr><td><code>&lt;hazard&gt;_&lt;window&gt;_res7.parquet</code></td><td>Long-form hex view</td><td>Dashboards, validation harnesses</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <h4>Required CF attributes</h4>
+  <div class="col">
+  <ul>
+    <li><code>standard_name</code> where CF defines one; <code>long_name</code> always.</li>
+    <li><code>units</code> always, UDUNITS-parseable. An index in [0,1] is <code>units = "1"</code>, not blank.</li>
+    <li><code>cell_methods</code> for every rolling term — <code>time: maximum (interval: 7 days)</code>. This is where a <code>_7d</code> column stops relying on its own name to be true.</li>
+    <li><code>_FillValue</code> distinct from any physical value; the land mask is not encoded as zero.</li>
+    <li><code>grid_mapping</code> plus a <code>crs</code> container variable.</li>
+    <li>Provenance: <code>model_version</code>, <code>config_sha</code>, <code>run_id</code>, <code>compute_dtype</code>, <code>spin_up_days</code>, <code>validation_tier</code>.</li>
+  </ul>
+  <p>That last attribute matters more than it looks. A file that carries its own tier cannot be read as authoritative by a consumer who never saw the validation table.</p>
+  </div>
+
+  <h4>Chunking and compression</h4>
+  <div class="col">
+  <p>Starting point <code>(time = min(window, 32), y = 64, x = 64)</code> with <code>zlib</code> level 4 and the shuffle filter — then <em>measured</em>, not assumed, against the two real access patterns: a full-CONUS map for one day, and a long time series for one cell. The repository has already learned that throughput peaks in the middle of the batching range because larger panels stop being cache-resident; the same will be true here and the number should come from a benchmark.</p>
+  </div>
+
+  <div class="panel">
+    <div class="cap"><span>Storage envelope</span><span class="hint">717 gold columns across 16 hazards, land-only ≈45%</span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Scope</th><th class="num">Uncompressed</th><th class="num">zlib ≈4×</th></tr></thead>
+      <tbody>
+        <tr><td>One hazard · one day · CONUS land</td><td class="num">66 MB</td><td class="num">17 MB</td></tr>
+        <tr><td>All hazards · one day · CONUS land</td><td class="num">1.06 GB</td><td class="num">265 MB</td></tr>
+        <tr><td>All hazards · one year · CONUS land</td><td class="num">387 GB</td><td class="num">97 GB</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="col">
+  <p>Tractable, and it drops further if the gold column set is pruned — which the validation work is likely to recommend anyway, since several columns exist only to feed terms that have been shown to subtract.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>Phases</h2>
+  <p class="kicker">Dependency-ordered; the numbering is the dependency, not decoration</p>
+
+  <div class="phase">
+    <div class="pid">P0<span class="dur">1 sprint</span></div>
+    <div class="body">
+      <h3>Freeze the measurement floor</h3>
+      <p>Nothing else is trustworthy until the harnesses are. This phase ships no model change.</p>
+      <ul>
+        <li>Validation tier taxonomy computed from evidence files; the free-text <code>validation</code> field becomes derived and a test asserts the two rosters cannot disagree.</li>
+        <li>Fidelity gate as a reusable component: any harness that analyses a model proves it reproduces that model's own output (Spearman ≥ 0.99) before reporting. This already caught four false verdicts.</li>
+        <li>The seven standing guards below land as tests, not notes.</li>
+      </ul>
+      <div class="gate"><b>Exit</b><ul>
+        <li>Every hazard's tier is computed from an evidence artefact, and no hand-written status string survives.</li>
+        <li>A deliberately mis-specified harness fails the fidelity gate in CI.</li>
+        <li>A declared-but-unreachable parameter, baseline, or column fails a test for every hazard.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P1<span class="dur">2 sprints</span></div>
+    <div class="body">
+      <h3>Promote the 4 km grid to the computational domain</h3>
+      <ul>
+        <li><code>GridDomain</code> object: extent, mask, cell ids, and the <code>(n_cells) ↔ (y, x)</code> reshape. <code>CellPanel</code> gains a grid-aware constructor; the kernels are untouched because they already take arrays.</li>
+        <li>Invert the crosswalk in <code>spatial/gridmet.py</code>: grid → hex becomes the primary direction, hex → grid is retained for ingest of hex-native inputs.</li>
+        <li><strong>Sub-grid terrain statistics.</strong> 1 m lidar does not disappear into a 4 km cell; it becomes per-cell distributions — mean and σ of slope, TPI quantiles, fraction above a slope threshold, TWI percentiles. This is a better representation than the present one, where a res-9 hex is given its own weather it does not have.</li>
+      </ul>
+      <div class="gate"><b>Exit</b><ul>
+        <li>One reference domain produces identical hazard output through the grid path and the legacy hex path, to <code>float64</code> bitwise on met-driven terms.</li>
+        <li>Measured compute reduction on a state-scale run, reported with the replication factor it removed.</li>
+        <li>Terrain statistics are per-cell distributions, and a test proves a flat cell and a cliff cell differ in σ even when their means match.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P2<span class="dur">1 sprint</span></div>
+    <div class="body">
+      <h3>Time windows</h3>
+      <ul>
+        <li><code>TimeWindow</code> as above; each hazard declares its longest rolling window and the runner enforces sufficient spin-up.</li>
+        <li>Generalise the wind cadence check to every pipeline that windows by row count — which is all of them.</li>
+      </ul>
+      <div class="gate"><b>Exit</b><ul>
+        <li>Composability property test passes for all hazards: split windows reproduce the contiguous run exactly on their overlap.</li>
+        <li>A window with insufficient spin-up is refused, naming the hazard and the window that requires it.</li>
+        <li>A cadence mismatch is refused rather than silently rescaling every term.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P3<span class="dur">2 sprints</span></div>
+    <div class="body">
+      <h3>Array-native I/O</h3>
+      <ul>
+        <li>CF-1.10 netCDF-4 writer; <code>h5py</code> read path verified on the same file; optional grouped <code>.h5</code> layout.</li>
+        <li>Hex exporter with per-variable aggregation rules declared in the schema and the <code>replicated</code> stamp applied automatically.</li>
+        <li>Parquet shim so existing consumers keep working through migration.</li>
+        <li>Chunking and compression benchmarked against both access patterns.</li>
+      </ul>
+      <div class="gate"><b>Exit</b><ul>
+        <li>Round-trip: grid → netCDF → xarray and → h5py both return the written array exactly.</li>
+        <li><code>cfchecker</code> (or equivalent) passes clean on every emitted file.</li>
+        <li>A variable with no declared aggregation rule fails the hex export instead of defaulting to mean.</li>
+        <li>Hex view at res 7 reconciles with the grid to area-weighted tolerance; res 8/9 are stamped <code>replicated</code>.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P4<span class="dur">4–6 sprints</span></div>
+    <div class="body">
+      <h3>Migrate the hazards, two or three at a time</h3>
+      <p>Order by validation leverage, not by ease: flood, drought and salt spray first because they are the three that already pass on measured labels and so can prove the migration preserves a known-good result.</p>
+      <ul>
+        <li>Per hazard: grid-native run, parity against the legacy path on a reference domain, then the legacy path is deleted rather than left as a second code path that can drift.</li>
+        <li>Each hazard's subset-of-terms question is answered <em>inside</em> the pipeline at cell level — the only sound way, since <code>mean(sigmoid(x)) ≠ sigmoid(mean(x))</code> makes post-hoc analysis of aggregated gold invalid.</li>
+      </ul>
+      <div class="gate"><b>Exit</b><ul>
+        <li>Parity report per hazard before the legacy path is removed.</li>
+        <li>Exactly one code path per hazard afterwards.</li>
+        <li>Term-subset verdict per composite, computed pre-aggregation, with out-of-fold stability reported.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P5<span class="dur">parallel from P0</span></div>
+    <div class="body">
+      <h3>Measured labels</h3>
+      <p>The lever that produced the only genuine wins. Runs alongside the architecture work because it is data acquisition, not refactoring.</p>
+      <div class="panel" style="margin-top:14px">
+        <div class="cap"><span>Label acquisition, in priority order</span><span class="hint">cost is engineering effort, not licensing</span></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Hazard</th><th>Measured label</th><th>Status</th><th>Note</th></tr></thead>
+          <tbody>
+            <tr><td>flood</td><td>USGS NWIS discharge</td><td><span class="chip ok">wired · wins</span></td><td>0.829 vs 0.740 per gauge — the proof of method</td></tr>
+            <tr><td>drought</td><td>US Drought Monitor</td><td><span class="chip ok">wired · wins</span></td><td>Only composite to beat its baseline</td></tr>
+            <tr><td>salt spray</td><td>NADP / TDep deposition</td><td><span class="chip ok">wired · T4</span></td><td>Absolute flux calibrated</td></tr>
+            <tr><td>wind</td><td>ASOS observed peak gust</td><td><span class="chip warn">reader built</span></td><td>Already run: dropped terms score 0.15–0.018 against it. Needs varying terrain before the index can differ from raw speed at all</td></tr>
+            <tr><td>snow</td><td>SNODAS / SNOTEL SWE</td><td><span class="chip warn">not wired</span></td><td>SNODAS is 1 km and aggregates cleanly to 4 km</td></tr>
+            <tr><td>soil</td><td>SCAN · USCRN · SMAP L4</td><td><span class="chip warn">not wired</span></td><td>Named in soil's own notes as the measurement that would settle it</td></tr>
+            <tr><td>thermal</td><td>Station air temperature (ASOS/COOP)</td><td><span class="chip warn">not wired</span></td><td>Non-circular: model is gridMET-driven, label is station-observed</td></tr>
+            <tr><td>ice</td><td>CRREL icing · ASOS freezing rain</td><td><span class="chip warn">not wired</span></td><td>Surface met cannot see freezing rain; this is the gap</td></tr>
+            <tr><td>frost heave</td><td>NWS frost-tube depth</td><td><span class="chip bad">no proxy</span></td><td>Storm Events provably wrong target — anti-phase, scored 0.362</td></tr>
+            <tr><td colspan="2">galloping · thermal sag · wind fatigue · snow shedding · line slap</td><td><span class="chip bad">no outcome</span></td><td>Conductor mechanics with no public observed outcome. Route to <strong>T1 conformance</strong> against IEEE/CIGRE reference solutions and Den Hartog criteria — not to T3</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="gate"><b>Exit</b><ul>
+        <li>Every hazard has either a measured label wired or a written, evidenced statement that none exists — and is then tiered T1 against a standard.</li>
+        <li>Each measured-label result is reported with the damage-label result beside it, because the gap between them is itself a finding.</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="pid">P6<span class="dur">after P5</span></div>
+    <div class="body">
+      <h3>Decide each index on evidence</h3>
+      <p>For every composite, one of three outcomes, with the measurement attached: <strong>ship</strong> as-is; <strong>reduce</strong> to the subset that survives out-of-fold selection; or <strong>retire</strong> in favour of the single column that beats it. Wind has already taken the middle road and gained 0.15 AUC doing so; a retirement is an equally legitimate result and should not be treated as a failure to be avoided.</p>
+      <div class="gate"><b>Exit</b><ul>
+        <li>No composite ships while losing to one of its own components.</li>
+        <li>Every surviving index states its tier, its rival, and its margin in its own file metadata.</li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>Standing guards</h2>
+  <p class="kicker">Each earned by a defect found in the last week; each becomes a test, not a note</p>
+  <div class="panel">
+    <div class="scroll"><table>
+      <thead><tr><th>Guard</th><th>The defect that earned it</th></tr></thead>
+      <tbody>
+        <tr><td><strong>No declared thing goes unexercised.</strong> A declared baseline, parameter or column must be proven reachable.</td><td>Thermal and flood each declared a baseline that was never scored. Thermal was consequently the only composite that appeared to clear its bar.</td></tr>
+        <tr><td><strong>No hand-kept copy of a fact.</strong> Derive it, or test that the copies agree.</td><td>Kernel defaults held retired weights; a brand-new harness hard-coded the same weights and failed its own fidelity gate within the hour.</td></tr>
+        <tr><td><strong>Prove you reproduce the model before judging it.</strong></td><td>A subset harness scored thermal's index at 0.14 against its real 0.85, and would have shipped four recommendations from models it was not reproducing.</td></tr>
+        <tr><td><strong>A partial artefact must never be cacheable.</strong> Write to <code>.part</code>, rename on completion.</td><td>A truncated ASOS body; one cached gridMET file in 30,582 stamped 1900-01-01, which read as a geographic defect for three weeks.</td></tr>
+        <tr><td><strong>Catch the exception the service actually raises.</strong></td><td><code>IncompleteRead</code> subclasses <code>HTTPException</code>, so the <code>except OSError</code> written for truncation never caught one — and its test passed on a fixture wrapped to match the handler.</td></tr>
+        <tr><td><strong>Hold the footprint constant before attributing a delta.</strong></td><td>A 50-county run was compared with a 95-county one and the difference was nearly called drift.</td></tr>
+        <tr><td><strong>Check prose against code.</strong> Documented explanations are hypotheses until verified.</td><td>Four in one week: two missing baselines, a dataset said to lack a field it has, and a corrupt file wearing a geographic explanation.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>What this plan will not achieve</h2>
+  <p class="kicker">Stated up front so it is not discovered at the end</p>
+  <div class="col">
+  <ul>
+    <li><strong>It will not make every composite beat every baseline.</strong> Against reported damage, precipitation is frequently the better predictor and will remain so, because a damage report is hazard × population × reporting practice. The remedy is to stop grading on that exam where a measurement exists — not to keep reweighting until the number moves.</li>
+    <li><strong>It will not give the five conductor-mechanics hazards an observed outcome.</strong> None exists publicly. T1 conformance against IEEE/CIGRE reference solutions is the honest ceiling, and calling that T3 would be the same error as thermal's missing bar.</li>
+    <li><strong>4 km will not resolve convection.</strong> A downburst is 1–5 km across and the nearest station is a median 32.5 km away. Convective <em>environment</em> — CAPE, shear — may be tractable; “what gust occurred in this cell” is not, at any grid spacing this forcing supports.</li>
+    <li><strong>Finer hex output will not add information.</strong> Res 8 and res 9 views are replication. The plan makes that visible rather than fixing it, because it is not fixable — it is a property of the forcing.</li>
+  </ul>
+  </div>
+</section>
+
+<p class="foot">Figures verified against the repository on 2026-10-21 · 3,518 tests green at baseline · grid and storage sizing computed, not estimated</p>
+
+</div>

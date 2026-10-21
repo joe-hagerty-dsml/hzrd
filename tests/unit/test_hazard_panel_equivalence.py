@@ -514,7 +514,55 @@ class TestPanelCellIndependence:
             support[support["h3_index_res9"] == cell],
         )
         mine = panel[panel["h3_index_res9"] == cell].reset_index(drop=True)
-        assert _differing_columns(mine, alone) == set(case.domain_normalized)
+        # SUBSET, not equality. The guard this test exists for is a column
+        # becoming globally normalized without being declared - a widening.
+        # Exact equality also fires on a NARROWING, and a narrowing here can
+        # be pure fixture coincidence: with soil reduced to a single index
+        # term, cell 0 happened to hold the global extremes of
+        # ``anomaly_theta``, so min-max over that cell alone equalled
+        # min-max over all four and the index came out identical. The cells
+        # have different weather; cell 0 simply bounded the range.
+        #
+        # Declaring a column that this fixture does not happen to exercise
+        # is safe. Failing to declare one is the defect. The companion test
+        # below keeps the declaration from being vacuous.
+        undeclared = _differing_columns(mine, alone) - set(case.domain_normalized)
+        assert not undeclared, (
+            f"{sorted(undeclared)} depend on the cell set but are not "
+            "declared in HazardCase.domain_normalized"
+        )
+
+    def test_the_declared_columns_are_not_a_vacuous_declaration(
+        self, case: HazardCase,
+    ) -> None:
+        """At least one cell must actually show the declared dependence.
+
+        Without this, relaxing the assertion above to a subset would let a
+        column stop being globally normalized and nothing would notice -
+        the declaration would quietly become a list of claims about
+        nothing. Every cell is tried, because which cell exposes the
+        dependence is a property of the fixture rather than of the model.
+        """
+        if not case.domain_normalized:
+            pytest.skip("this hazard declares no domain-normalized column")
+        n_cells = 4
+        met, support = _met(n_cells, 120), case.support(n_cells)
+        panel = case.run(met, support)
+        exposed: set[str] = set()
+        for index in range(n_cells):
+            cell = _cell(index)
+            alone = case.run(
+                met[met["h3_index_res9"] == cell],
+                support[support["h3_index_res9"] == cell],
+            )
+            mine = panel[panel["h3_index_res9"] == cell].reset_index(drop=True)
+            exposed |= _differing_columns(mine, alone)
+        missing = set(case.domain_normalized) - exposed
+        assert not missing, (
+            f"{sorted(missing)} are declared cell-set dependent but no cell "
+            "in this fixture shows them changing. Either the declaration is "
+            "stale or the fixture cannot exercise it."
+        )
 
     def test_cell_order_in_the_input_does_not_change_results(
         self, case: HazardCase,
