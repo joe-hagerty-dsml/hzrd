@@ -168,14 +168,20 @@ class TestClaimsAreBacked:
 
         got = Counter(spec.validation for spec in registry.HAZARDS)
         expected = {
-            "validated": 3,                 # drought, thermal, salt_spray
+            # thermal LEFT this bucket on 2026-10-21: scored against the two
+            # baselines it had always declared and never been given - 0.906
+            # against temperature_max_c's 0.979 on heat, 0.765 against
+            # -temperature_min_c's 0.899 on cold. It had been the only
+            # composite in that harness to appear to clear its bar, and it
+            # appeared to because the bar was absent.
+            "validated": 2,                 # drought, salt_spray
             # ice, wind, snow, soil, flood, tropical_cyclone - each beaten by
             # a trivial baseline or by one of their own inputs on at least one
             # headline metric, which is what the badge says. Tropical cyclone
             # joined them in the 2026-10 round: its composite scores Spearman
             # +0.237 against property damage while its own integrated wind
             # energy term scores +0.254.
-            "validated-with-caveats": 6,
+            "validated-with-caveats": 7,
             "conformance-only": 1,          # corrosion
             "no-observed-proxy": 7,
         }

@@ -59,12 +59,15 @@ CORROSION = DEMO / "corrosion_validation"
 ROSTER: tuple[tuple[str, str, str], ...] = (
     ("Drought", "validated",
      "US Drought Monitor D2+ onset, 169 events"),
-    ("Thermal", "validated",
-     "Storm Events heat AND cold scored separately: AUC 0.885 / 0.846"),
     ("Salt Spray", "validated",
      "NADP wet AND TDep dry chloride, ABSOLUTE flux: wet ratio 0.83, "
      "decay 84.6 vs 84.4 km; dry 12.7x high until recalibrated to 1.00"),
 
+    ("Thermal", "validated-with-caveats",
+     "Storm Events heat AND cold scored separately: AUC 0.906 / 0.765, and "
+     "BEATEN BY RAW TEMPERATURE on both - 0.979 on heat, 0.899 on cold. It "
+     "was listed as plainly 'validated' on 0.885 / 0.846 until the two "
+     "baselines it declared were found never to have been scored"),
     ("Ice", "validated-with-caveats",
      "NOAA Storm Events ice storms, 63 events"),
     ("Wind", "validated-with-caveats",
