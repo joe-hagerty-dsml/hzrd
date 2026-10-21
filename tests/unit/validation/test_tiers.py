@@ -1,0 +1,363 @@
+"""Validation tiers must be computed from evidence, never asserted.
+
+The defect this replaces: thermal carried the free-text status
+``validated`` for three weeks on the strength of 0.885 and 0.846 with no
+baseline beside them. Both baselines were declared and neither was ever
+scored. A hand-written status cannot catch that, because the thing it
+asserts is the thing nobody checked.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import ClassVar
+
+import pandas as pd
+import pytest
+
+from hazard_platform.validation.tiers import (
+    EVIDENCE,
+    Evidence,
+    LabelKind,
+    Tier,
+    TierResult,
+    compute_tier,
+    tier_table,
+)
+
+
+def _write(tmp_path: Path, name: str, frame: pd.DataFrame) -> Path:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(path, index=False)
+    return path
+
+
+@pytest.mark.unit
+class TestTheLadderIsOrdered:
+    def test_tiers_compare_as_they_read(self) -> None:
+        assert Tier.T0_UNVALIDATED < Tier.T1_CONFORMANCE < Tier.T2_CORRELATED
+        assert Tier.T2_CORRELATED < Tier.T3_MEASURED < Tier.T4_CALIBRATED
+
+    def test_every_tier_has_a_name(self) -> None:
+        assert {t.label for t in Tier} == {
+            "unvalidated", "conformance", "correlated", "measured",
+            "calibrated",
+        }
+
+
+@pytest.mark.unit
+class TestBeatenIsNotARung:
+    """A model scored and losing has measured something, not achieved a tier."""
+
+    def _beaten(self, tmp_path) -> TierResult:
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "precipitation"],
+            "auc_by_state_mean": [0.70, 0.90],
+            "auc_by_state_std": [0.01, 0.01],
+        }))
+        return compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+
+    def test_a_beaten_model_is_T0(self, tmp_path) -> None:
+        assert self._beaten(tmp_path).tier is Tier.T0_UNVALIDATED
+
+    def test_the_reason_names_the_rival_and_the_margin(self, tmp_path) -> None:
+        reason = self._beaten(tmp_path).reason
+        assert "precipitation" in reason
+        assert "-0.2000" in reason
+
+    def test_the_scores_survive_on_the_result(self, tmp_path) -> None:
+        """Losing is recorded, not discarded - it is a measurement."""
+        result = self._beaten(tmp_path)
+        assert result.model_score == pytest.approx(0.70)
+        assert result.rival_score == pytest.approx(0.90)
+
+
+@pytest.mark.unit
+class TestAModelWithNoRivalCannotPass:
+    """Thermal's defect, mechanised."""
+
+    def test_a_lone_model_row_is_T0_however_good(self, tmp_path) -> None:
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index"],
+            "auc_by_state_mean": [0.99],
+            "auc_by_state_std": [0.001],
+        }))
+        result = compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+        assert "NO RIVAL" in result.reason
+        assert result.model_score == pytest.approx(0.99)
+
+    def test_a_model_absent_from_its_own_artefact_is_T0(self, tmp_path) -> None:
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["precipitation"], "auc_by_state_mean": [0.9],
+        }))
+        result = compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+        assert "not scored" in result.reason
+
+
+@pytest.mark.unit
+class TestTheLabelCapsTheTier:
+    def _winner(self, tmp_path, label: LabelKind) -> TierResult:
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "precipitation"],
+            "auc_by_state_mean": [0.90, 0.70],
+            "auc_by_state_std": [0.01, 0.01],
+        }))
+        return compute_tier(
+            Evidence("x", "s.csv", label, model_contains="hazard_index"),
+            root=tmp_path,
+        )
+
+    def test_a_measured_label_can_reach_T3(self, tmp_path) -> None:
+        assert self._winner(tmp_path, LabelKind.MEASURED).tier is Tier.T3_MEASURED
+
+    def test_a_proxy_label_caps_at_T2(self, tmp_path) -> None:
+        """Beating a rival on a stand-in is not the same claim as beating
+        one on an instrument reading."""
+        result = self._winner(tmp_path, LabelKind.PROXY)
+        assert result.tier is Tier.T2_CORRELATED
+        assert "proxy label caps at T2" in result.reason
+
+
+@pytest.mark.unit
+class TestConformance:
+    def test_full_agreement_is_T1(self, tmp_path) -> None:
+        _write(tmp_path, "c.csv", pd.DataFrame({
+            "environment": list("abcde"), "agrees": [True] * 5,
+        }))
+        result = compute_tier(
+            Evidence("x", "c.csv", LabelKind.STANDARD, kind="conformance"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T1_CONFORMANCE
+        assert "5" in result.reason
+
+    def test_one_disagreement_drops_to_T0(self, tmp_path) -> None:
+        _write(tmp_path, "c.csv", pd.DataFrame({
+            "environment": list("abcde"), "agrees": [True, True, False, True, True],
+        }))
+        result = compute_tier(
+            Evidence("x", "c.csv", LabelKind.STANDARD, kind="conformance"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+        assert "1 of 5" in result.reason
+
+
+@pytest.mark.unit
+class TestTheGapIsComparedWithTheNoise:
+    """Symmetrically, which the first version got wrong."""
+
+    def _result(self, tmp_path, model: float, spread: float) -> TierResult:
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "rival"],
+            "auc_by_state_mean": [model, 0.80],
+            "auc_by_state_std": [spread, 0.01],
+        }))
+        return compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+
+    def test_a_wide_win_is_robust(self, tmp_path) -> None:
+        assert self._result(tmp_path, 0.95, 0.01).margin_exceeds_spread is True
+
+    def test_a_narrow_win_is_flagged_not_counted_silently(self, tmp_path) -> None:
+        result = self._result(tmp_path, 0.82, 0.10)
+        assert result.tier is Tier.T3_MEASURED          # it is still a win
+        assert result.margin_exceeds_spread is False     # but a fragile one
+        assert "INSIDE the fold spread" in result.reason
+
+    def test_a_WIDE_LOSS_is_also_robust(self, tmp_path) -> None:
+        """The bug: comparing ``margin > spread`` made every loss read as
+        ambiguous however large. Snow's -0.177 against a 0.118 spread is a
+        robust loss and was reported as an inconclusive one."""
+        result = self._result(tmp_path, 0.50, 0.05)
+        assert result.margin < 0
+        assert result.margin_exceeds_spread is True
+
+    def test_no_spread_reported_is_None_not_False(self, tmp_path) -> None:
+        """Absent is not the same as narrow."""
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "rival"],
+            "auc_per_gauge_mean": [0.9, 0.8],
+        }))
+        result = compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     score_col="auc_per_gauge_mean", spread_col=None,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+        assert result.margin_exceeds_spread is None
+
+
+@pytest.mark.unit
+class TestAbsenceOfEvidenceProducesTheLowestTier:
+    def test_a_missing_artefact_is_T0(self, tmp_path) -> None:
+        result = compute_tier(
+            Evidence("x", "nope.csv", LabelKind.MEASURED), root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+
+    def test_a_hazard_with_no_declaration_is_T0(self) -> None:
+        """A hazard cannot be omitted into looking better."""
+        table = tier_table(hazards=("galloping",))
+        assert int(table["tier"].iloc[0]) == 0
+        assert "no evidence declared" in table["reason"].iloc[0]
+
+    def test_a_pooled_only_artefact_refuses_to_score(self, tmp_path) -> None:
+        """A blocked statistic is required; pooled can be earned by
+        learning which units are habitually hazardous."""
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "rival"], "auc_pooled": [0.9, 0.8],
+        }))
+        result = compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+        assert "blocked statistic" in result.reason
+
+
+@pytest.mark.unit
+class TestTheRealRepositoryState:
+    """The committed evidence, so a regression in it fails here."""
+
+    @pytest.fixture(scope="class")
+    def table(self) -> pd.DataFrame:
+        return tier_table().set_index("hazard")
+
+    def test_every_declared_evidence_file_exists(self) -> None:
+        missing = [
+            row.reason for row in
+            (compute_tier(e) for e in EVIDENCE)
+            if row.reason == "no evidence artefact"
+        ]
+        assert not missing, f"{len(missing)} declared artefacts are absent"
+
+    def test_salt_spray_is_the_only_T4(self, table) -> None:
+        assert int(table.loc["salt_spray", "tier"]) == 4
+
+    def test_drought_and_flood_reach_T3(self, table) -> None:
+        assert int(table.loc["drought", "tier"]) == 3
+        assert int(table.loc["flood", "tier"]) == 3
+
+    def test_no_proxy_scored_hazard_has_reached_T2(self, table) -> None:
+        """Recorded because it is the headline: of the composites scored on
+        damage reports, none currently beats its best rival."""
+        proxies = table[table["label"] == "proxy"]
+        assert len(proxies) >= 5
+        assert (proxies["tier"] == 0).all()
+
+    def test_droughts_win_is_inside_its_own_fold_spread(self, table) -> None:
+        """The single acceptance is marginal, and must be quoted that way.
+
+        +0.0586 against a by-state spread of 0.0815: one fold from
+        reversing. Pinned so the claim 'one composite beats its baseline'
+        cannot be repeated without this qualifier attached.
+        """
+        row = table.loc["drought"]
+        assert row["margin"] > 0
+        assert row["margin_exceeds_spread"] is False
+
+    def test_only_snows_loss_is_robust(self, table) -> None:
+        """Most gaps here are inside the fold spread in BOTH directions,
+        which is a statistical power problem rather than a verdict on the
+        models. Snow is the exception."""
+        scored = table[table["margin"].notna() & table["spread"].notna()]
+        robust = set(scored[scored["margin_exceeds_spread"]].index)
+        assert robust == {"snow"}, f"robust gaps are {sorted(robust)}"
+
+
+@pytest.mark.unit
+class TestTheLegacyStatusStringCannotOutRunTheEvidence:
+    """The registry's free-text status must not claim more than is proven.
+
+    The two are not required to be identical. ``validated-with-caveats`` is
+    a weaker claim than the evidence may support - flood reaches T3 on
+    gauges while carrying that label because it loses on the other of its
+    two headline numbers, and being conservative is allowed.
+
+    What is NOT allowed is the reverse. ``validated`` is the strong claim
+    and requires T3 or better. Thermal carried exactly that string while
+    its computed tier was T0, because its declared baselines were never
+    scored - this test is what would have caught it.
+    """
+
+    #: Minimum computed tier each legacy string is permitted to assert.
+    FLOOR: ClassVar[dict[str, Tier]] = {
+        "validated": Tier.T3_MEASURED,
+        "validated-with-caveats": Tier.T0_UNVALIDATED,
+        "conformance-only": Tier.T1_CONFORMANCE,
+        "no-observed-proxy": Tier.T0_UNVALIDATED,
+        "unvalidated": Tier.T0_UNVALIDATED,
+    }
+
+    @pytest.fixture(scope="class")
+    def registry(self):
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(
+            0, str(Path(__file__).resolve().parents[3] / "examples"),
+        )
+        import generate_all_hazards as module
+
+        return module
+
+    def test_every_status_string_is_known(self, registry) -> None:
+        unknown = {
+            spec.validation for spec in registry.HAZARDS
+            if spec.validation not in self.FLOOR
+        }
+        assert not unknown, f"unmapped status strings: {sorted(unknown)}"
+
+    def test_no_status_claims_more_than_the_evidence(self, registry) -> None:
+        computed = tier_table().set_index("hazard")["tier"].to_dict()
+        offenders = []
+        for spec in registry.HAZARDS:
+            floor = self.FLOOR[spec.validation]
+            actual = Tier(computed.get(spec.key, 0))
+            if actual < floor:
+                offenders.append(
+                    f"{spec.key}: says {spec.validation!r} (needs "
+                    f"{floor.label}) but evidence supports {actual.label}"
+                )
+        assert not offenders, "\n".join(offenders)
+
+    def test_the_strong_claim_is_reserved_for_measured_evidence(
+        self, registry,
+    ) -> None:
+        """Only a measured label can carry a bare 'validated'."""
+        computed = tier_table().set_index("hazard")
+        for spec in registry.HAZARDS:
+            if spec.validation != "validated":
+                continue
+            assert spec.key in computed.index, (
+                f"{spec.key} claims 'validated' with no declared evidence"
+            )
+            assert computed.loc[spec.key, "label"] == "measured", (
+                f"{spec.key} claims 'validated' on a "
+                f"{computed.loc[spec.key, 'label']} label"
+            )
+
+    def test_a_hazard_claiming_validated_on_T0_fails_this_check(self) -> None:
+        """The thermal defect, reproduced against the rule that now bans it."""
+        floor = self.FLOOR["validated"]
+        assert Tier.T0_UNVALIDATED < floor
