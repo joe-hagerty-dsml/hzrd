@@ -185,8 +185,24 @@ class Target:
     event_types: tuple[str, ...]
     #: Model columns to score. The first is treated as the headline index.
     predictors: tuple[str, ...]
-    #: Raw inputs the model must beat to have earned its complexity.
+    #: Raw MET inputs the model must beat to have earned its complexity.
+    #: These are read from the meteorology frame.
     baselines: tuple[str, ...] = ()
+    #: Bars that come from the hazard's OWN GOLD rather than from raw met -
+    #: a single input the composite is computed from, prefixed like a
+    #: predictor when scored.
+    #:
+    #: This distinction is not bureaucracy. ``liquid_precipitation_mm`` is
+    #: flood's rain/snow partition of precipitation, produced by the flood
+    #: pipeline and absent from gridMET, so declaring it as a met baseline
+    #: could never have worked - and did not: the hand-kept carry list
+    #: filtered it out against ``met.columns`` in silence, and flood was
+    #: scored against ``precipitation`` alone for three weeks while
+    #: appearing to face two bars. The repo's stated bar is "the best
+    #: SINGLE predictor available, counting every individual component",
+    #: so a component IS a legitimate bar; it just has to be fetched from
+    #: the side that produces it.
+    gold_baselines: tuple[str, ...] = ()
     months: tuple[int, ...] = ALL_MONTHS
     #: Stated where the label is a loose stand-in rather than the thing itself.
     proxy_note: str = ""
@@ -233,7 +249,7 @@ TARGETS: tuple[Target, ...] = (
         key="thermal", label="Thermal (heat)",
         event_types=("Excessive Heat", "Heat"),
         predictors=("thermal_hazard_index",),
-        baselines=("temperature_max_c",),
+        baselines=("temperature_max_c", "temperature_extremity"),
         components=THERMAL_TERMS,
         score_key="thermal_heat",
     ),
@@ -241,7 +257,7 @@ TARGETS: tuple[Target, ...] = (
         key="thermal", label="Thermal (cold)",
         event_types=("Extreme Cold/Wind Chill", "Cold/Wind Chill"),
         predictors=("thermal_hazard_index",),
-        baselines=("neg_temperature_min_c",),
+        baselines=("neg_temperature_min_c", "temperature_extremity"),
         score_key="thermal_cold",
     ),
     # NOT A TARGET, and the measurement is why. Frost/Freeze looked like the
@@ -267,7 +283,8 @@ TARGETS: tuple[Target, ...] = (
         key="flood", label="Flood Support",
         event_types=("Flood", "Flash Flood"),
         predictors=("flood_hazard_index",),
-        baselines=("precipitation", "liquid_precipitation_mm"),
+        baselines=("precipitation",),
+        gold_baselines=("liquid_precipitation_mm",),
         components=FLOOD_TERMS,
     ),
     Target(
@@ -284,6 +301,19 @@ TARGETS: tuple[Target, ...] = (
         ),
     ),
 )
+
+
+def declared_baselines() -> tuple[str, ...]:
+    """Every baseline column any target asks for, in declaration order.
+
+    The single source of truth for which raw met columns have to survive
+    the aggregation to county-days. See the note in :func:`run_county`.
+    """
+    seen: dict[str, None] = {}
+    for target in TARGETS:
+        for name in target.baselines:
+            seen.setdefault(name, None)
+    return tuple(seen)
 
 
 def _add_derived(frame: pd.DataFrame) -> pd.DataFrame:
@@ -316,7 +346,9 @@ def _add_derived(frame: pd.DataFrame) -> pd.DataFrame:
         out["neg_temperature_min_c"] = -out["temperature_min_c"]
     if {"temperature_max_c", "temperature_min_c"} <= set(out.columns):
         # Distance from a comfortable 18 C in either direction: the simplest
-        # possible statement of "thermally extreme".
+        # possible statement of "thermally extreme". Declared as a baseline
+        # by BOTH thermal targets - it was computed and carried for three
+        # weeks while no target asked for it, so it was never a bar.
         out["temperature_extremity"] = np.maximum(
             out["temperature_max_c"] - 18.0, 18.0 - out["temperature_min_c"],
         )
@@ -345,10 +377,24 @@ def run_county(county: County, cache: SourceCache) -> pd.DataFrame | None:
     if met.empty or points.empty:
         # gridMET is a LAND surface dataset and the bounding box is a small
         # square around the Census gazetteer centroid, so a county whose
-        # centroid falls over water yields no cells at all. Essex County MA is
-        # the example in this roster: its centroid sits in coastal water.
-        # Reported as a skip rather than left to surface as a reshape error
-        # from inside a pipeline, which reads like a model defect and is not.
+        # centroid falls over water yields no cells at all.
+        #
+        # ESSEX COUNTY MA WAS NOT SUCH A COUNTY, and this comment used to say
+        # it was. It failed every run with "cannot reshape array of size 0",
+        # which was read as the over-water case and explained here as a
+        # centroid sitting in coastal water. It is not: its box subsets to
+        # 3x4 land cells and 48,216 rows. One cached gridMET artefact -
+        # ``vpd/2017``, one file in 30,582 - held 365 time steps ALL STAMPED
+        # 1900-01-01, so slicing to the window returned nothing and the
+        # reader raised on the reshape. A corrupt download wearing a
+        # geographic explanation for three weeks.
+        #
+        # Two things follow. The reader now distinguishes an empty SPATIAL
+        # subset (the real over-water case, which returns no rows for this
+        # guard to catch) from an empty TIME axis (a bad artefact, which
+        # raises and names the file). And the guard below was unreachable
+        # for Essex either way, because the reader raised before returning
+        # anything for ``met.empty`` to inspect.
         logger.warning(
             "%s %s: no gridMET land cells for the centroid box; skipping",
             county.state, county.name,
@@ -383,6 +429,7 @@ def run_county(county: County, cache: SourceCache) -> pd.DataFrame | None:
         wanted = list(target.predictors)
         for t in TARGETS:
             if t.key == key:
+                wanted += [c for c in t.gold_baselines if c not in wanted]
                 wanted += [c for c in t.components if c not in wanted]
         columns = [c for c in wanted if c in gold.columns]
         if not columns:
@@ -395,12 +442,16 @@ def run_county(county: County, cache: SourceCache) -> pd.DataFrame | None:
     if not frames:
         return None
     merged = pd.concat(frames, axis=1).reset_index()
-    base_cols = [
-        c for c in ("precipitation", "cold_and_wet", "wind_speed_max",
-                    "gust_estimate", "temperature_extremity",
-                    "liquid_precipitation_mm")
-        if c in met.columns
-    ]
+    # DERIVED from what the targets declare, not hand-kept alongside them.
+    # A hand-kept list has to be edited every time a baseline is added, and
+    # when it is not the baseline is simply absent - which `score_target`
+    # used to skip in silence. `temperature_max_c` and
+    # `neg_temperature_min_c` were declared by the two thermal targets and
+    # never carried, so thermal - the ONLY composite here that beats its
+    # baseline - was never actually compared to one. Its 0.885 and 0.846
+    # sat in a committed results table for three weeks with no bar beside
+    # them. Deriving the list means declaring a baseline is sufficient.
+    base_cols = [c for c in declared_baselines() if c in met.columns]
     if base_cols:
         met_daily = met.groupby("date")[base_cols].mean().reset_index()
         met_daily["date"] = pd.to_datetime(met_daily["date"])
@@ -417,8 +468,33 @@ def score_target(sample: pd.DataFrame, target: Target) -> pd.DataFrame:
     rows = []
     candidates = [(f"{target.key}__{p}", False) for p in target.predictors]
     candidates += [(b, True) for b in target.baselines]
+    candidates += [
+        (f"{target.key}__{b}", True) for b in target.gold_baselines
+    ]
     for name, is_baseline in candidates:
         if name not in sample.columns:
+            if is_baseline:
+                # Never a silent skip. A missing baseline does not weaken
+                # the result, it REMOVES the bar - and a composite with no
+                # bar beside it reads as having cleared one. This is how
+                # thermal came to be the only apparent success here.
+                gold_sourced = name.startswith(f"{target.key}__")
+                where = (
+                    f"the {target.key} gold frame (declare it in "
+                    "gold_baselines and make sure the pipeline emits it)"
+                    if gold_sourced
+                    else "the met frame (see _add_derived)"
+                )
+                raise RuntimeError(
+                    f"{target.tag} declares the baseline {name!r} but the "
+                    f"sample has no such column. Add it to {where} - do not "
+                    "drop the baseline, because scoring a composite against "
+                    "nothing is how an unverified number ends up looking "
+                    "verified."
+                )
+            logger.warning(
+                "%s: predictor %s absent from the sample", target.tag, name,
+            )
             continue
         values = sample[name].to_numpy(dtype=float)
         if not np.isfinite(values).any():
