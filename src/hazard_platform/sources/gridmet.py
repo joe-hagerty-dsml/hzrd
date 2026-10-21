@@ -303,8 +303,64 @@ class GridMETReader(SourceReader):
                 lats = np.asarray(ds["lat"].values)
                 lons = np.asarray(ds["lon"].values)
                 times = pd.to_datetime(np.asarray(sliced["day"].values)).date
+                # The file's OWN day range, before the window slice. The
+                # slice is what comes back empty, so reporting it would say
+                # only "nothing matched" - the useful fact is what the file
+                # actually holds, which is how the 1900-01-01 stamps were
+                # identified.
+                file_days = pd.to_datetime(np.asarray(ds["day"].values))
 
             n_t, n_y, n_x = values.shape
+            if n_y == 0 or n_x == 0:
+                # gridMET is a LAND SURFACE dataset, so a bounding box that
+                # falls entirely over water subsets to zero cells. That is a
+                # real condition, not a failure - Essex County MA's gazetteer
+                # centroid sits in coastal water - and the caller's job is to
+                # skip the location.
+                #
+                # Previously this reached ``values.reshape(n_t, -1)`` and
+                # raised "cannot reshape array of size 0", from inside the
+                # READER. ``validate_hazards_storm_events`` carried a comment
+                # claiming that case was "reported as a skip rather than left
+                # to surface as a reshape error from inside a pipeline" - and
+                # its ``if met.empty`` guard was unreachable, because the
+                # reader raised before returning anything for it to inspect.
+                logger.warning(
+                    "gridMET %s/%s: the requested box subsets to zero cells "
+                    "(%.4f..%.4f N, %.4f..%.4f E). gridMET covers land only, "
+                    "so this box is most likely entirely over water; "
+                    "returning no rows for the caller to skip.",
+                    var, _year, request.state.min_lat, request.state.max_lat,
+                    request.state.min_lon, request.state.max_lon,
+                )
+                continue
+            if n_t == 0:
+                # Space but no time is a different thing entirely, and it
+                # must NOT be mistaken for the over-water case above: the
+                # file covers land and holds no days in the window.
+                #
+                # This is how one corrupt cache file was finally identified.
+                # A ``vpd/2017`` artefact held 365 steps ALL STAMPED
+                # 1900-01-01, so slicing to the requested window returned
+                # nothing, and the old code reached ``reshape`` and raised
+                # "cannot reshape array of size 0". That surfaced for weeks
+                # as a recurring "Essex County MA failed" warning which
+                # ``validate_hazards_storm_events`` documented as a
+                # coastal-water skip - a geographic explanation for a
+                # corrupt download. One file in 30,582 was affected.
+                held = (
+                    f"holds {len(file_days)} step(s) stamped "
+                    f"{file_days.min().date()}..{file_days.max().date()}"
+                    if len(file_days)
+                    else "holds no time axis at all"
+                )
+                raise RuntimeError(
+                    f"gridMET {var}/{_year} returned {n_y}x{n_x} cells but "
+                    f"zero time steps inside {request.start}..{request.end}; "
+                    f"the file {held}. The box covers land, so this is not an "
+                    "empty spatial subset - the cached file's time axis does "
+                    "not match the year it claims. Delete it and re-fetch."
+                )
             yy, xx = np.meshgrid(np.arange(n_y), np.arange(n_x), indexing="ij")
             tile = pd.DataFrame(
                 {

@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as _dt
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 import requests
 
@@ -174,3 +176,89 @@ class TestAPartialDownloadIsNeverCached:
         )
         assert target.read_bytes() == b"netcdf-bytes"
         assert not list(tmp_path.glob("*.part"))
+
+
+@pytest.mark.unit
+class TestAnEmptySubsetIsDiagnosedNotReshaped:
+    """An empty gridMET subset has two causes that must not be confused.
+
+    A box entirely over water subsets to zero CELLS - gridMET covers land
+    only - and the caller should skip that location. A file whose TIME axis
+    does not reach the requested window is a corrupt artefact and must say
+    so.
+
+    Both used to reach ``values.reshape(n_t, -1)`` and raise "cannot
+    reshape array of size 0 into shape (0,newaxis)", from inside the
+    reader. That error was attributed in the validation harness to Essex
+    County MA having a centroid over coastal water. It does not: its box
+    holds 3x4 land cells and 48,216 rows. One cached ``vpd/2017`` file out
+    of 30,582 held 365 time steps all stamped 1900-01-01, so the window
+    sliced to nothing - a corrupt download wearing a geographic
+    explanation.
+    """
+
+    @staticmethod
+    def _dataset(tmp_path, *, days, n_y, n_x, name="vpd_2017.nc"):
+        import xarray as xr
+
+        path = tmp_path / name
+        stamps = pd.to_datetime(days)
+        data = np.zeros((len(stamps), n_y, n_x), dtype="float32")
+        xr.Dataset(
+            {"mean_vapor_pressure_deficit": (("day", "lat", "lon"), data)},
+            coords={
+                "day": stamps,
+                "lat": np.linspace(42.0, 42.2, n_y) if n_y else np.array([]),
+                "lon": np.linspace(-71.0, -70.8, n_x) if n_x else np.array([]),
+            },
+        ).to_netcdf(path)
+        return path
+
+    @staticmethod
+    def _request():
+        from hazard_platform.sources.base import ReadRequest
+
+        class _Box:
+            min_lat, max_lat, min_lon, max_lon = 42.0, 42.2, -71.0, -70.8
+
+        return ReadRequest(
+            state=_Box(), start=_dt.date(2017, 1, 1), end=_dt.date(2017, 12, 31),
+        )
+
+    def test_a_BOGUS_TIME_AXIS_raises_and_names_the_file(self, tmp_path):
+        """The real Essex cause: 1900-stamped steps over real land cells."""
+        path = self._dataset(
+            tmp_path, days=["1900-01-01"] * 5, n_y=3, n_x=3,
+        )
+        reader = GridMETReader()
+        with pytest.raises(RuntimeError) as caught:
+            reader._to_long_frame([("vpd", 2017, path)], self._request())
+        message = str(caught.value)
+        assert "vpd/2017" in message
+        assert "1900-01-01" in message
+        assert "not an empty spatial subset" in message
+
+    def test_an_OVER_WATER_box_returns_no_rows_instead(self, tmp_path):
+        """The case the harness's skip guard is actually for.
+
+        Zero cells is a real condition for a land-only dataset, so it must
+        come back as an empty frame the caller can skip - not an exception,
+        and not a reshape error.
+        """
+        path = self._dataset(
+            tmp_path, days=pd.date_range("2017-01-01", periods=5), n_y=0, n_x=0,
+        )
+        frame = GridMETReader()._to_long_frame(
+            [("vpd", 2017, path)], self._request(),
+        )
+        assert frame.empty
+
+    def test_a_GOOD_file_is_unaffected(self, tmp_path):
+        path = self._dataset(
+            tmp_path, days=pd.date_range("2017-01-01", periods=5), n_y=3, n_x=4,
+        )
+        frame = GridMETReader()._to_long_frame(
+            [("vpd", 2017, path)], self._request(),
+        )
+        assert len(frame) == 5 * 3 * 4
+        assert "vpd_kpa" in frame.columns
