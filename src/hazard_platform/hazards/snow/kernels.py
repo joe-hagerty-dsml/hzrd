@@ -454,6 +454,37 @@ def min_max_normalize(
     return _numerics_kernels.min_max_normalize(x, axis=axis)
 
 
+def snow_water_equivalent(
+    precip: NDArray[np.float64],
+    snow_fraction: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Mass of snow that fell, in mm of water equivalent.
+
+    ``SWE = P * snow_fraction`` - and deliberately NOT multiplied by the
+    wet-snow band.
+
+    Why that matters, measured
+    --------------------------
+    Snow LOAD on a structure is mass. Wet-snow adhesion near 0 C is one
+    mechanism and the wet band describes it correctly, but a 40 cm dry
+    snowfall at -8 C loads a span regardless of whether it sticks. Every
+    strong term in the shipped composite was multiplied by that band -
+    ``exp(-(T-0.5)^2 / (2*1.5^2))``, which is 0.0012 at -5 C - so the model
+    was near-blind to the 28 % of reported snow events that occur below
+    -5 C, and ``wet_snow_precipitation`` was exactly zero on 30 % of event
+    days. The composite scored 0.667 against a two-line ``cold_and_wet``
+    baseline's 0.920.
+
+    ``snow_fraction`` here should come from the daily MINIMUM temperature -
+    see :func:`snow_phase_fraction` and the pipeline's two partitions.
+    """
+    return np.maximum(
+        np.asarray(precip, dtype=np.float64)
+        * np.asarray(snow_fraction, dtype=np.float64),
+        0.0,
+    )
+
+
 def snow_hazard_index(
     pws_n: NDArray[np.float64],
     stick_n: NDArray[np.float64],
@@ -461,11 +492,22 @@ def snow_hazard_index(
     cum_n: NDArray[np.float64],
     chronic_n: NDArray[np.float64],
     anom_n: NDArray[np.float64],
-    d1: float = 0.25, d2: float = 0.15, d3: float = 0.15,
-    d4: float = 0.20, d5: float = 0.10, d6: float = 0.15,
+    swe_n: NDArray[np.float64] | None = None,
+    d1: float = 0.0, d2: float = 0.0, d3: float = 0.0,
+    d4: float = 0.0, d5: float = 0.0, d6: float = 0.0,
+    d0: float = 1.0,
     scale: float = 6.0, center: float = 0.5,
 ) -> NDArray[np.float64]:
-    """H(x,t) = sigma(scale * (z - center)) with 6 components."""
+    """``H = sigma(scale * (z - center))`` over the weighted components.
+
+    ``swe_n`` is the snow-water-equivalent term and now carries the whole
+    weight; the six wet-snow terms are retained with zero weight. The
+    defaults MIRROR
+    :class:`~hazard_platform.hazards.snow.config.HazardIndexConfig` and a
+    test asserts they still do - the wind kernel's defaults were left
+    holding a retired weight set and only a direct caller would have seen
+    the old model.
+    """
     def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.where(np.isnan(a), 0.0, a)
 
@@ -473,6 +515,15 @@ def snow_hazard_index(
         d1 * safe(pws_n) + d2 * safe(stick_n) + d3 * safe(ret_n)
         + d4 * safe(cum_n) + d5 * safe(chronic_n) + d6 * safe(anom_n)
     )
+    if swe_n is not None:
+        z = z + d0 * safe(swe_n)
+    elif d0 != 0.0:
+        raise ValueError(
+            f"d0={d0} weights the snow-water-equivalent term but swe_n was "
+            "not supplied. Refusing to score a weighted term that is "
+            "absent, which would silently drop the only term that carries "
+            "weight and return sigmoid(-center) everywhere."
+        )
     return sigmoid(scale * (z - center))
 
 

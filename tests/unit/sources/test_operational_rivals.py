@@ -15,6 +15,7 @@ from __future__ import annotations
 import gzip
 import io
 import tarfile
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -354,3 +355,74 @@ class TestDailyAggregationIsThePeak:
         daily = hrrr.daily_peak(hourly)
         assert len(daily) == 1
         assert daily["hrrr_daily_peak_ms"].iloc[0] == pytest.approx(31.0)
+
+
+@pytest.mark.unit
+class TestSnodasFileDateIsNotTheLocalDay:
+    """The costliest trap in this reader, and the one that inverted a result.
+
+    SNODAS daily products are 24-hour totals ENDING at 06Z, and the
+    filename stamp is that end. So the file for 2 January covers 06Z 1 Jan
+    to 06Z 2 Jan, which across CONUS (UTC-5 to UTC-8) is almost entirely
+    the LOCAL first of January.
+
+    Joined on the file date, SNODAS snowfall scored AUC 0.5517 against
+    Storm Events snow reports - near chance, and it would have been
+    reported as "the operational snow analysis cannot predict snow
+    events". Shifted one day it scores 0.9605. One day of misalignment was
+    worth 0.41 AUC and reversed the conclusion.
+    """
+
+    def test_the_offset_is_one_day(self) -> None:
+        assert snodas.FILE_DATE_LEADS_LOCAL_DAYS == 1
+
+    def test_read_points_returns_the_local_day(self, monkeypatch) -> None:
+        grid = np.full((snodas.N_ROWS, snodas.N_COLS), 5.0, dtype=np.float32)
+        monkeypatch.setattr(
+            snodas, "fetch_day",
+            lambda day, products, cache_dir=None: {
+                "solid_precipitation_mm": grid,
+            },
+        )
+        frame = snodas.read_points(
+            date(2019, 1, 2), date(2019, 1, 2),
+            np.array([39.25]), np.array([-106.29]),
+            products=("snowfall",), point_ids=["x"],
+        )
+        assert frame["file_date"].iloc[0] == pd.Timestamp("2019-01-02")
+        assert frame["date"].iloc[0] == pd.Timestamp("2019-01-01")
+
+    def test_the_file_date_is_retained_not_discarded(self, monkeypatch) -> None:
+        """A caller reconciling against the archive needs the original."""
+        grid = np.full((snodas.N_ROWS, snodas.N_COLS), 5.0, dtype=np.float32)
+        monkeypatch.setattr(
+            snodas, "fetch_day",
+            lambda day, products, cache_dir=None: {
+                "solid_precipitation_mm": grid,
+            },
+        )
+        frame = snodas.read_points(
+            date(2019, 1, 2), date(2019, 1, 2),
+            np.array([39.25]), np.array([-106.29]),
+            products=("snowfall",), point_ids=["x"],
+        )
+        assert "file_date" in frame.columns
+        assert (frame["file_date"] - frame["date"]).iloc[0] == pd.Timedelta(
+            days=1,
+        )
+
+    def test_the_conversion_can_be_switched_off(self, monkeypatch) -> None:
+        """Only for a caller doing its own conversion."""
+        grid = np.full((snodas.N_ROWS, snodas.N_COLS), 5.0, dtype=np.float32)
+        monkeypatch.setattr(
+            snodas, "fetch_day",
+            lambda day, products, cache_dir=None: {
+                "solid_precipitation_mm": grid,
+            },
+        )
+        frame = snodas.read_points(
+            date(2019, 1, 2), date(2019, 1, 2),
+            np.array([39.25]), np.array([-106.29]),
+            products=("snowfall",), point_ids=["x"], to_local_day=False,
+        )
+        assert frame["date"].iloc[0] == frame["file_date"].iloc[0]

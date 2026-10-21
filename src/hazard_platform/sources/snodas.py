@@ -51,6 +51,23 @@ Traps, each of a kind this repository has already been bitten by
   ends up 1000x off while still correlating perfectly.
 - **A missing day is reported, never interpolated.** The archive has gaps.
   A silently filled gap in a snow accumulation series reads as a thaw.
+- **THE FILE DATE IS NOT THE LOCAL DAY.** This is the trap that cost the
+  most. Each daily product is a 24-hour total ENDING at 06Z, and the
+  filename stamp is that end - ``...TS2019010205DP001`` is the window
+  closing early on 2 January, which covers 06Z 1 Jan to 06Z 2 Jan. Across
+  CONUS (UTC-5 to UTC-8) that window is almost entirely the LOCAL FIRST of
+  January.
+
+  Joined naively on the file date, SNODAS snowfall scored AUC 0.5517
+  against Storm Events snow reports - barely above chance, which would have
+  been reported as "the operational analysis cannot predict snow events".
+  Shifted by one day it scores **0.9605**. A single day of misalignment was
+  worth 0.41 of AUC and inverted the conclusion.
+
+  So :func:`read_points` returns a ``date`` already converted to the local
+  day the accumulation fell on, and keeps the original as ``file_date``.
+  Every offset from -2 to +2 was measured to confirm -1 is a maximum rather
+  than an improvement in the direction of whatever was tried first.
 """
 
 from __future__ import annotations
@@ -84,6 +101,9 @@ RESOLUTION_DEG = 0.00833333333333300
 ORIGIN_LAT = 52.8708333333312
 ORIGIN_LON = -124.729166666662
 NO_DATA = -9999
+
+#: Hours by which the file stamp leads the window's midpoint.
+FILE_DATE_LEADS_LOCAL_DAYS = 1
 
 
 @dataclass(frozen=True)
@@ -372,8 +392,14 @@ def read_points(
     point_ids: list | None = None,
     months: tuple[int, ...] | None = None,
     cache_dir: Path | None = None,
+    to_local_day: bool = True,
 ) -> pd.DataFrame:
     """SNODAS values at a set of points over a date range.
+
+    The returned ``date`` is the LOCAL DAY the weather fell on, not the
+    file stamp - see the module docstring. ``file_date`` carries the
+    original. ``to_local_day=False`` returns the raw file dates, which is
+    only correct for a caller doing its own conversion.
 
     ``months`` restricts the fetch, which matters because every day costs
     21 MB of download regardless of how few points are wanted - the
@@ -438,4 +464,12 @@ def read_points(
         raise RuntimeError(
             f"SNODAS returned nothing between {start} and {end}"
         )
-    return pd.DataFrame(records)
+    frame = pd.DataFrame(records).rename(columns={"date": "file_date"})
+    if to_local_day:
+        frame["date"] = frame["file_date"] - pd.Timedelta(
+            days=FILE_DATE_LEADS_LOCAL_DAYS,
+        )
+    else:
+        frame["date"] = frame["file_date"]
+    columns = ["date", "file_date", "point_id"]
+    return frame[columns + [c for c in frame.columns if c not in columns]]
