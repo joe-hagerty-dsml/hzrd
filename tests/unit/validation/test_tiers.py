@@ -258,12 +258,36 @@ class TestTheRealRepositoryState:
         assert int(table.loc["drought", "tier"]) == 3
         assert int(table.loc["flood", "tier"]) == 3
 
-    def test_no_proxy_scored_hazard_has_reached_T2(self, table) -> None:
-        """Recorded because it is the headline: of the composites scored on
-        damage reports, none currently beats its best rival."""
+    def test_snow_is_the_only_proxy_hazard_to_reach_T2(self, table) -> None:
+        """SNOW REACHED T2 on 2026-10-21, and it is still the only one.
+
+        The measurement that moved it: every strong term in its composite
+        was multiplied by a wet-snow adhesion band,
+        ``exp(-(T-0.5)^2/(2*1.5^2))``, which is 0.0012 at -5 C - while 28 %
+        of reported snow events occur below -5 C and
+        ``wet_snow_precipitation`` was exactly zero on 30 % of event days.
+        That band is right for snow STICKING to a conductor and wrong for
+        snow LOAD, which is mass.
+
+        Feeding the phase partition the daily MINIMUM temperature instead
+        of the mean - same kernel, same thresholds, no fitted parameters -
+        moved the index from 0.706 to 0.948 pooled and beat the
+        ``cold_and_wet`` baseline by +0.0324 [+0.0228, +0.0432] pooled and
+        +0.0196 [+0.0143, +0.0250] per county, resolved on both, in 9 of 9
+        yearly folds.
+
+        T2 rather than T3 because the label is a PROXY: a damage report is
+        hazard x population x reporting practice. A measured snow label -
+        SNODAS, SNOTEL SWE - is what could promote it further.
+        """
         proxies = table[table["label"] == "proxy"]
         assert len(proxies) >= 5
-        assert (proxies["tier"] == 0).all()
+        reached = set(proxies[proxies["tier"] >= 2].index)
+        assert reached == {"snow"}, (
+            f"proxy hazards at T2 or above are {sorted(reached)}; if that "
+            "changed, name the measurement that moved it"
+        )
+        assert int(table.loc["snow", "tier"]) == 2
 
     def test_droughts_win_is_inside_its_own_fold_spread(self, table) -> None:
         """The single acceptance is marginal, and must be quoted that way.
@@ -276,13 +300,28 @@ class TestTheRealRepositoryState:
         assert row["margin"] > 0
         assert row["margin_exceeds_spread"] is False
 
-    def test_only_snows_loss_is_robust(self, table) -> None:
-        """Most gaps here are inside the fold spread in BOTH directions,
-        which is a statistical power problem rather than a verdict on the
-        models. Snow is the exception."""
+    def test_the_robust_gaps_are_named(self, table) -> None:
+        """Which comparisons the fold spread can resolve at all.
+
+        This asserted ``{"snow"}`` - snow's -0.1768 LOSS was the only gap
+        wider than its own fold spread. Snow now WINS by +0.0303, which is
+        inside its spread, so no gap on this artefact is robust by the
+        fold-spread test.
+
+        That is a weakness of the fold spread, not of the models, and it is
+        why ``validation/power.py`` exists: the spread of one predictor
+        includes the variation it SHARES with its rival, which cancels in
+        the paired difference. Measured paired, snow's win IS resolved -
+        +0.0324 [+0.0228, +0.0432] - while the fold spread calls it
+        ambiguous. Prefer ``resolution.csv`` over this column.
+        """
         scored = table[table["margin"].notna() & table["spread"].notna()]
         robust = set(scored[scored["margin_exceeds_spread"]].index)
-        assert robust == {"snow"}, f"robust gaps are {sorted(robust)}"
+        assert robust == set(), (
+            f"fold-spread-robust gaps are {sorted(robust)}; if that changed, "
+            "name the measurement that moved it - and prefer the paired "
+            "interval in resolution.csv, which is the better statistic"
+        )
 
 
 @pytest.mark.unit

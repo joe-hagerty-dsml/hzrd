@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from pyspark.sql.types import (
-    BooleanType, DoubleType, StringType, StructField, StructType, TimestampType,
+    BooleanType,
+    DoubleType,
+    StringType,
+    StructField,
+    StructType,
+    TimestampType,
 )
+
 from hazard_platform.schemas._registry import register
 
 HAZARD_DAILY_SNOW = register(
@@ -28,6 +34,8 @@ HAZARD_DAILY_SNOW = register(
         StructField("wet_snow_temp_band", DoubleType(), True),
         StructField("snow_fraction", DoubleType(), True),
         StructField("liquid_equivalent_precipitation", DoubleType(), True),
+        StructField("snow_fraction_occurrence", DoubleType(), True),
+        StructField("snow_water_equivalent_mm", DoubleType(), True),
         StructField("wet_snow_precipitation", DoubleType(), True),
         StructField("sticking_efficiency", DoubleType(), True),
         StructField("wetness_retention", DoubleType(), True),

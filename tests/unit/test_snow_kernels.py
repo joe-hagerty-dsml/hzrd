@@ -1,8 +1,11 @@
 """Tests for snow accretion hazard kernels."""
 from __future__ import annotations
+
 import numpy as np
 import pytest
+
 from hazard_platform.hazards.snow import kernels
+
 
 class TestValidation:
     def test_temperature_clipping(self):
@@ -133,9 +136,46 @@ class TestHazardIndex:
     def test_bounded(self):
         n = 50
         args = [np.random.default_rng(i).random(n) for i in range(6)]
-        result = kernels.snow_hazard_index(*args)
+        swe = np.random.default_rng(6).random(n)
+        result = kernels.snow_hazard_index(*args, swe_n=swe)
         assert np.all(result > 0)
         assert np.all(result < 1)
+
+    def test_a_weighted_but_absent_swe_term_is_refused(self):
+        """The whole weight sits on ``swe_n``, so omitting it would make
+        the index ``sigmoid(-center)`` everywhere - a constant that looks
+        like a plausible low hazard rather than an error."""
+        n = 10
+        args = [np.random.default_rng(i).random(n) for i in range(6)]
+        with pytest.raises(ValueError, match="swe_n was not supplied"):
+            kernels.snow_hazard_index(*args)
+
+    def test_the_kernel_defaults_match_the_shipped_config(self):
+        """Two copies of the weights exist; a test keeps them one model.
+
+        The wind kernel was left holding a retired weight set after its
+        config changed, and only a DIRECT caller would have seen the old
+        model - the pipeline always passes the config explicitly.
+        """
+        import inspect
+
+        from hazard_platform.hazards.snow.config import SnowHazardModelConfig
+
+        shipped = SnowHazardModelConfig().hazard_index
+        defaults = {
+            name: parameter.default
+            for name, parameter in inspect.signature(
+                kernels.snow_hazard_index,
+            ).parameters.items()
+            if parameter.default is not inspect.Parameter.empty
+        }
+        assert defaults["d0"] == shipped.d0_swe
+        assert defaults["d1"] == shipped.d1_precip
+        assert defaults["d2"] == shipped.d2_sticking
+        assert defaults["d3"] == shipped.d3_retention
+        assert defaults["d4"] == shipped.d4_cumulative
+        assert defaults["d5"] == shipped.d5_chronic
+        assert defaults["d6"] == shipped.d6_anomaly
 
     def test_sigmoid_center(self):
         z = np.array([0.0])

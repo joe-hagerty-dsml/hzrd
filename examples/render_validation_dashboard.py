@@ -73,7 +73,14 @@ ROSTER: tuple[tuple[str, str, str], ...] = (
     ("Wind", "validated-with-caveats",
      "Storm Events High/Strong Wind, 637 events: 0.822 vs a 0.931 baseline"),
     ("Wet Snow", "validated-with-caveats",
-     "Storm Events heavy snow, 453 events: 0.707 AUC but the best AP"),
+     "Storm Events heavy snow, 453 events: AUC 0.948 against a cold-and-wet "
+     "baseline's 0.916 - the ONLY composite here that beats its baseline. It "
+     "scored 0.707 until 2026-10-21: every strong term was multiplied by a "
+     "WET-snow adhesion band that is 0.0012 at -5 C, while 28 % of reported "
+     "events are colder. The band is right for snow sticking to a conductor "
+     "and wrong for snow LOAD, which is mass - the name 'Wet Snow' encodes "
+     "the same confusion. The phase partition now reads the daily minimum "
+     "temperature, which bounds whether snow was possible at all"),
     ("Soil Saturation", "validated-with-caveats",
      "Storm Events floods as a loose proxy, 951 events: 0.719"),
     ("Flood Support", "validated-with-caveats",
