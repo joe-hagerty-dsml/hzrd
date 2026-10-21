@@ -181,54 +181,69 @@ def run_arena(
     for name, value in sorted(aucs.items(), key=lambda kv: -kv[1]):
         print(f"  {name:38s} {value:7.4f}")
 
-    # The question: composite against the OPERATIONAL product, paired.
+    # BOTH statistics, because they can disagree in SIGN and the
+    # disagreement is itself information. Flood proved it on real data: its
+    # composite is ahead of a rainfall sum per gauge and behind it pooled,
+    # so reporting one silently would have settled a question the data does
+    # not settle. Pooled asks "is this day hazardous anywhere"; per-cluster
+    # asks "is this a bad day FOR THIS COUNTY" and cannot be earned by
+    # learning which counties are habitually snowy.
     rows = []
-    for rival_name, rival_column in (
-        (arena.rival_name, arena.rival_col),
-        (arena.baseline_name, arena.baseline),
-    ):
-        result = paired_auc_difference(
-            y, frame[arena.composite].to_numpy(float),
-            frame[rival_column].to_numpy(float),
-            frame[arena.cluster_col].to_numpy(), draws=draws,
+    for statistic in ("per_cluster", "pooled"):
+        print(f"\n  --- {statistic} statistic ---")
+        for rival_name, rival_column in (
+            (arena.rival_name, arena.rival_col),
+            (arena.baseline_name, arena.baseline),
+        ):
+            result = paired_auc_difference(
+                y, frame[arena.composite].to_numpy(float),
+                frame[rival_column].to_numpy(float),
+                frame[arena.cluster_col].to_numpy(),
+                statistic=statistic, draws=draws,
+            )
+            need = clusters_needed(result)
+            print(f"  composite ({result.auc_model:.4f}) vs {rival_name} "
+                  f"({result.auc_rival:.4f}):")
+            print(f"    {result.verdict}")
+            if need:
+                print(f"    would need ~{need} counties to resolve "
+                      f"(has {result.clusters})")
+            rows.append({
+                "hazard": arena.hazard, "label": arena.label_col,
+                "statistic": statistic, "rival": rival_name,
+                "rival_is_operational": rival_column == arena.rival_col,
+                "auc_composite": result.auc_model,
+                "auc_rival": result.auc_rival,
+                "delta": result.delta, "ci_low": result.ci_low,
+                "ci_high": result.ci_high, "clusters": result.clusters,
+                "resolved": result.resolved, "clusters_needed": need,
+                "events": events, "rows": len(frame),
+            })
+
+    # And the scale the two-line baseline was hiding: how far is the
+    # BASELINE itself from the operational product? Without this the
+    # composite's distance from the frontier has nothing to be read
+    # against.
+    for statistic in ("per_cluster", "pooled"):
+        gap = paired_auc_difference(
+            y, frame[arena.baseline].to_numpy(float),
+            frame[arena.rival_col].to_numpy(float),
+            frame[arena.cluster_col].to_numpy(),
+            statistic=statistic, draws=draws,
         )
-        need = clusters_needed(result)
-        print(f"\n  composite vs {rival_name}:")
-        print(f"    {result.verdict}")
-        if need:
-            print(f"    would need ~{need} counties to resolve "
-                  f"(has {result.clusters})")
+        print(f"\n  for scale ({statistic}) - {arena.baseline_name} vs "
+              f"{arena.rival_name}:\n    {gap.verdict}")
         rows.append({
             "hazard": arena.hazard, "label": arena.label_col,
-            "rival": rival_name,
-            "rival_is_operational": rival_column == arena.rival_col,
-            "auc_composite": result.auc_model,
-            "auc_rival": result.auc_rival,
-            "delta": result.delta, "ci_low": result.ci_low,
-            "ci_high": result.ci_high, "clusters": result.clusters,
-            "resolved": result.resolved, "clusters_needed": need,
+            "statistic": statistic,
+            "rival": f"{arena.baseline_name} vs {arena.rival_name}",
+            "rival_is_operational": True,
+            "auc_composite": gap.auc_model, "auc_rival": gap.auc_rival,
+            "delta": gap.delta, "ci_low": gap.ci_low, "ci_high": gap.ci_high,
+            "clusters": gap.clusters, "resolved": gap.resolved,
+            "clusters_needed": clusters_needed(gap),
             "events": events, "rows": len(frame),
         })
-
-    # And the frontier gap the baseline never revealed: how far is the
-    # TRIVIAL baseline itself from the operational product?
-    gap = paired_auc_difference(
-        y, frame[arena.baseline].to_numpy(float),
-        frame[arena.rival_col].to_numpy(float),
-        frame[arena.cluster_col].to_numpy(), draws=draws,
-    )
-    print(f"\n  for scale - {arena.baseline_name} vs {arena.rival_name}:")
-    print(f"    {gap.verdict}")
-    rows.append({
-        "hazard": arena.hazard, "label": arena.label_col,
-        "rival": f"{arena.baseline_name} vs {arena.rival_name}",
-        "rival_is_operational": True,
-        "auc_composite": gap.auc_model, "auc_rival": gap.auc_rival,
-        "delta": gap.delta, "ci_low": gap.ci_low, "ci_high": gap.ci_high,
-        "clusters": gap.clusters, "resolved": gap.resolved,
-        "clusters_needed": clusters_needed(gap),
-        "events": events, "rows": len(frame),
-    })
     return rows
 
 

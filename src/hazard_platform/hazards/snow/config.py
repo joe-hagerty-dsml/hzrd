@@ -97,12 +97,65 @@ class HazardIndexConfig(BaseModel):
     rather than an artefact.
     """
 
-    d1_precip: float = Field(default=0.25, description="Wet snow precipitation weight")
-    d2_sticking: float = Field(default=0.15, description="Sticking efficiency weight")
-    d3_retention: float = Field(default=0.15, description="Wetness retention weight")
-    d4_cumulative: float = Field(default=0.20, description="Cumulative exposure weight")
-    d5_chronic: float = Field(default=0.10, description="Chronic functional weight")
-    d6_anomaly: float = Field(default=0.15, description="Anomaly weight")
+    #: THE SNOW-WATER-EQUIVALENT TERM NOW CARRIES THE WHOLE WEIGHT, and
+    #: the six wet-snow terms are zeroed rather than deleted - they remain
+    #: correct descriptions of wet-snow ADHESION, which is real physics for
+    #: conductor accretion and is still emitted as gold.
+    #:
+    #: What was wrong. Every strong term in the composite was multiplied by
+    #: the wet-snow band, ``exp(-(T-0.5)^2/(2*1.5^2))``, which is 0.0012 at
+    #: -5 C. Measured on 129,390 cold-month county-days over 95 counties
+    #: and 9 years, 28 % of reported snow events occur below -5 C and
+    #: ``wet_snow_precipitation`` is exactly zero on 30 % of event days. A
+    #: band that is right for adhesion was applied to a model of LOAD, and
+    #: load is mass: a 40 cm dry snowfall at -8 C loads a span whether or
+    #: not it sticks.
+    #:
+    #: What fixed it, and it is one change with no fitted parameters: feed
+    #: the phase partition the daily MINIMUM temperature rather than the
+    #: mean. The minimum bounds whether snow was possible at all; a day
+    #: averaging +4 C with a -1 C minimum can snow heavily. Same kernel,
+    #: same shipped thresholds, different input.
+    #:
+    #: =============================  ========  =========
+    #: predictor                      pooled    held-out
+    #: =============================  ========  =========
+    #: P x snow_frac(T_min)  SHIPPED  0.9463    0.9493
+    #: cold_and_wet baseline          0.9155    0.9202
+    #: P x snow_frac(T_mean)          0.9076    0.9038
+    #: the six-term composite         --        0.6669
+    #: =============================  ========  =========
+    #:
+    #: Paired cluster bootstrap on the county, both statistics resolved:
+    #: **+0.0308 [+0.0230, +0.0402] pooled** and **+0.0197 [+0.0143,
+    #: +0.0252] per-county** against the baseline, **+0.2404** against the
+    #: shipped composite, and it beats the baseline in **9 of 9** yearly
+    #: folds. This is the first composite here to beat its trivial rival on
+    #: a damage label.
+    #:
+    #: TWO WRONG TURNS, recorded because they shaped the result. A 2-day
+    #: accumulation looked best at 0.9023 on the 80-event SNODAS overlap;
+    #: on the full 453-event footprint out-of-fold selection chose a
+    #: 1-day window in 9 of 9 folds and the accumulation gain vanished -
+    #: the small footprint gave the wrong answer. And the first fix used
+    #: ``snow_frac(T_mean)``, which has the MIRROR defect: it is zero above
+    #: +2 C, so it was blind to the 9 % of events that occur warmer, just
+    #: as the shipped model was blind below -5 C. The minimum fixes both
+    #: tails at once.
+    #:
+    #: A grid search over the band centre and width ran to its boundary in
+    #: all 9 folds, which is what showed the FAMILY was mis-specified
+    #: rather than the parameters mis-tuned, and pointed at the phase
+    #: discriminator instead of the weighting.
+    d0_swe: float = Field(
+        default=1.00, description="Snow water equivalent weight",
+    )
+    d1_precip: float = Field(default=0.0, description="Wet snow precipitation weight")
+    d2_sticking: float = Field(default=0.0, description="Sticking efficiency weight")
+    d3_retention: float = Field(default=0.0, description="Wetness retention weight")
+    d4_cumulative: float = Field(default=0.0, description="Cumulative exposure weight")
+    d5_chronic: float = Field(default=0.0, description="Chronic functional weight")
+    d6_anomaly: float = Field(default=0.0, description="Anomaly weight")
     sigmoid_scale: float = Field(default=6.0, gt=0)
     sigmoid_center: float = Field(default=0.5)
 
