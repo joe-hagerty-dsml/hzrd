@@ -41,10 +41,29 @@ very different resolution:
     computed for the terrain-v2 work. Every cell in a county gets that
     county's value.
 ``z0_m``
-    NOT MEASURED HERE. It needs land cover, which this module does not
-    read; it keeps whatever the caller swept. Said explicitly because a
-    silently unmeasured column is the thing that makes a support frame
-    look more real than it is.
+    MEASURED PER CELL from NLCD land cover, as the modal class over a
+    0.04-degree box (about one gridMET cell) mapped through
+    ``state_runner.NLCD_Z0_M`` - the platform's single definition of z0.
+    This is the input the roughness correction needs to VARY: while it was
+    uniform, correcting that factor was a global rescale and no
+    rank-based metric could see it. Cached to disk, so it is 95 small WMS
+    requests on a cold run and none on a warm one; where a fetch fails the
+    column keeps its swept value and the run says so.
+
+ONE OVERLAP THIS LEAVES OPEN. Measured over the footprint, 10 of the
+first 49 cells come back as open water at z0 = 0.001 - the smoothest
+value in the table, carrying the largest roughness amplification. All ten
+sit within 1.8 km of the ocean (median 0.5 km) and none is inland, so
+they are genuinely coastal cells whose 4.4 km box is mostly sea rather
+than inland lakes misread as ocean. An open-water surface really is that
+smooth, so the value is right.
+
+What is not settled is whether it should then ALSO receive the coastal
+amplification. ``f_r`` says the local surface is water; ``f_c`` says the
+upwind fetch is marine. For a cell that IS water both are true and the
+combined 1.13 x 1.3 = 1.47 on an onshore wind is plausible for an exposed
+shoreline - but the two terms are describing overlapping physics, and
+nothing here has measured whether the product is right or double-counted.
 
 THE COUNTY AGGREGATION DESTROYS TPI AND THAT IS NOT A BUG IN THE DATA.
 TPI is signed - positive on ridges, negative in hollows - so averaging it
@@ -218,6 +237,215 @@ def coast_geometry(
     })
 
 
+#: Side of the NLCD box fetched around each point, degrees. ~4.4 km, which
+#: is about one gridMET cell - the footprint whose roughness the wind at
+#: that cell actually feels. A county-wide box would average a city and a
+#: forest into one number.
+Z0_BOX_DEG = 0.04
+
+#: Pixels per degree for the fetched raster. 1,100 gives about 100 m,
+#: close to NLCD's native 30 m after the server's own resampling and fine
+#: enough that a ``Z0_BOX_DEG`` window holds a few hundred pixels. The
+#: request is clamped to the WMS image cap, so a very wide footprint comes
+#: back coarser rather than failing.
+Z0_PX_PER_DEG = 1100.0
+
+#: Points are bucketed onto a grid of this size before fetching, so the
+#: pixel size stays pinned to ``Z0_PX_PER_DEG`` however far apart the
+#: footprint's cells are. 1 degree keeps a bucket's raster near 1,100 px
+#: and well inside the WMS cap.
+Z0_BUCKET_DEG = 1.0
+
+Z0_CACHE = HERE / "demo_outputs" / "cache" / "sources" / "landcover_z0.json"
+
+
+def _z0_cache() -> dict[str, float]:
+    import json
+
+    if not Z0_CACHE.exists():
+        return {}
+    try:
+        return json.loads(Z0_CACHE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _z0_cache_write(cache: dict[str, float]) -> None:
+    import json
+
+    Z0_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    Z0_CACHE.write_text(json.dumps(cache, sort_keys=True))
+
+
+def _modal_z0(codes: np.ndarray, table: dict[int, float]) -> float:
+    """Modal NLCD class of ``codes``, mapped to z0, or NaN.
+
+    Ties break toward the LOWER class code, matching
+    ``landcover.cell_landcover`` - disagreeing would give two different
+    modal classes for the same pixels depending on which function asked.
+    """
+    codes = np.asarray(codes)
+    codes = codes[np.isfinite(codes)] if codes.dtype.kind == "f" else codes
+    codes = codes[codes > 0]
+    if not codes.size:
+        return float("nan")
+    values, counts = np.unique(codes.astype(int), return_counts=True)
+    best = int(values[np.lexsort((values, -counts))[0]])
+    z0 = table.get(best)
+    return float("nan") if z0 is None else float(z0)
+
+
+def landcover_z0(
+    latitudes: np.ndarray,
+    longitudes: np.ndarray,
+    *,
+    box_deg: float = Z0_BOX_DEG,
+    px_per_deg: float = Z0_PX_PER_DEG,
+) -> np.ndarray:
+    """Aerodynamic roughness length per point, from NLCD land cover.
+
+    Returns metres, NaN where land cover could not be read, so a caller
+    can tell an unmeasured cell from a smooth one.
+
+    THE MODAL CLASS, MAPPED THROUGH ``state_runner.NLCD_Z0_M``. That table
+    is the platform's single definition of z0 and this deliberately does
+    not add a second one. A blended roughness would be more physical for a
+    patchy cell - drag depends on ``ln(z/z0)``, so the area-weighted
+    GEOMETRIC mean is the usual approximation, and over Marin County the
+    modal evergreen forest at 1.1 m sits beside a fifth of the box in
+    shrub and grass at 0.05-0.1 m. Using it anyway would mean two
+    definitions of z0 in one codebase that could drift apart, which
+    ``real_support`` and ``sources.landcover`` both warn about in their own
+    comments. The modal class is the CONSISTENT choice, not the best one,
+    and that is worth knowing when reading a z0 over mixed cover.
+
+    ONE RASTER PER CALL, NOT ONE PER POINT. The validation harnesses hand
+    this a whole county at a time - about a dozen gridMET cells inside a
+    0.1-degree box - so per-point fetching meant roughly 1,140 WMS
+    requests for a 95-county footprint, over boxes that overlap almost
+    completely. A single raster covering all the points, sampled in a
+    ``box_deg`` window around each, is one request instead of twelve for
+    the same answer.
+
+    Results are cached to disk by rounded coordinate, so a cold run pays
+    for the fetch once and every later run pays nothing.
+    """
+    lat = np.asarray(latitudes, dtype=np.float64)
+    lon = np.asarray(longitudes, dtype=np.float64)
+    out = np.full(len(lat), np.nan)
+    if not len(lat):
+        return out
+
+    cache = _z0_cache()
+    keys = [
+        f"{a:.4f},{o:.4f},{box_deg:g}" for a, o in zip(lat, lon, strict=True)
+    ]
+    todo = [i for i, k in enumerate(keys) if k not in cache]
+    for i, k in enumerate(keys):
+        if k in cache:
+            out[i] = cache[k]
+    if not todo:
+        return out
+
+    # Bucket onto a coarse grid before fetching. One raster for ALL points
+    # would be clamped to the WMS image cap, and a footprint spanning the
+    # continent then comes back at ~80 km pixels - at which point a
+    # box_deg window is a single pixel and the modal class is whatever
+    # that pixel happens to be. Verified: six points from California to
+    # Massachusetts returned the right z0 anyway, which was luck, not
+    # correctness. Bucketing keeps the pixel size pinned to px_per_deg
+    # whatever the footprint's extent.
+    dirty = False
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for i in todo:
+        key = (
+            int(np.floor(lat[i] / Z0_BUCKET_DEG)),
+            int(np.floor(lon[i] / Z0_BUCKET_DEG)),
+        )
+        buckets.setdefault(key, []).append(i)
+    logger.info(
+        "footprint_terrain: land cover for %d cell(s) in %d fetch(es)",
+        len(todo), len(buckets),
+    )
+    for members in buckets.values():
+        dirty |= _fill_bucket(
+            members, lat, lon, cache, keys, out,
+            box_deg=box_deg, px_per_deg=px_per_deg,
+        )
+
+    if dirty:
+        _z0_cache_write(cache)
+    return out
+
+
+def _fill_bucket(
+    todo: list[int],
+    lat: np.ndarray,
+    lon: np.ndarray,
+    cache: dict[str, float],
+    keys: list[str],
+    out: np.ndarray,
+    *,
+    box_deg: float,
+    px_per_deg: float,
+) -> bool:
+    """Fetch one raster covering ``todo`` and fill their z0. True if changed."""
+    from hazard_platform.orchestration.state_runner import NLCD_Z0_M
+    from hazard_platform.sources import landcover as LC
+
+    half = box_deg / 2.0
+    west = float(lon[todo].min()) - half
+    east = float(lon[todo].max()) + half
+    south = float(lat[todo].min()) - half
+    north = float(lat[todo].max()) + half
+    cols = int(np.clip(round((east - west) * px_per_deg), 16, LC.MAX_IMAGE_PX))
+    rows = int(np.clip(round((north - south) * px_per_deg), 16, LC.MAX_IMAGE_PX))
+    # If the cap still bites, the window around each point is too few
+    # pixels to hold a meaningful mode - say so rather than returning a
+    # plausible single-pixel answer.
+    px_deg = max((east - west) / cols, (north - south) / rows)
+    if px_deg > box_deg / 4.0:
+        logger.warning(
+            "footprint_terrain: land cover pixels are %.3f deg across for a "
+            "%.3f deg sampling window, so each z0 rests on too few pixels "
+            "to have a mode; z0 stays swept for %d cell(s)",
+            px_deg, box_deg, len(todo),
+        )
+        return False
+
+    try:
+        window, palette = LC.fetch_nlcd_raster(
+            west, south, east, north, size=(cols, rows),
+        )
+        classes = np.asarray(LC.decode_landcover(window, palette))
+    except Exception as error:  # a cold cache with no network is normal
+        logger.warning(
+            "footprint_terrain: no land cover over %.2f..%.2f, %.2f..%.2f "
+            "(%s); z0 stays swept for %d cell(s)",
+            west, east, south, north, error, len(todo),
+        )
+        return False
+
+    n_rows, n_cols = classes.shape
+    dirty = False
+    for i in todo:
+        # Rows run north to south in the fetched image, columns west to
+        # east. Getting that inverted would sample the wrong latitude and
+        # still return a perfectly plausible land cover class.
+        r0 = (north - (lat[i] + half)) / (north - south) * n_rows
+        r1 = (north - (lat[i] - half)) / (north - south) * n_rows
+        c0 = ((lon[i] - half) - west) / (east - west) * n_cols
+        c1 = ((lon[i] + half) - west) / (east - west) * n_cols
+        rs = slice(max(0, int(np.floor(r0))), min(n_rows, max(1, int(np.ceil(r1)))))
+        cs = slice(max(0, int(np.floor(c0))), min(n_cols, max(1, int(np.ceil(c1)))))
+        z0 = _modal_z0(classes[rs, cs], NLCD_Z0_M)
+        if not np.isfinite(z0):
+            continue
+        out[i] = cache[keys[i]] = z0
+        dirty = True
+    return dirty
+
+
 def nearest_county(
     latitudes: np.ndarray, longitudes: np.ndarray, centroids: pd.DataFrame,
 ) -> np.ndarray:
@@ -244,6 +472,7 @@ def overlay(
     centroids: pd.DataFrame | None = None,
     *,
     lambda_decay: float = 0.1,
+    with_z0: bool = True,
 ) -> pd.DataFrame:
     """Replace swept terrain with measured values where they exist.
 
@@ -288,6 +517,13 @@ def overlay(
             "marine_exposure",
         ]
 
+    if with_z0 and "z0_m" in out.columns:
+        z0 = landcover_z0(lat, lon)
+        if np.isfinite(z0).any():
+            swept = out["z0_m"].to_numpy(dtype=np.float64)
+            out["z0_m"] = np.where(np.isfinite(z0), z0, swept)
+            applied.append("z0_m")
+
     terrain = _county_terrain()
     if centroids is None:
         centroids = county_centroids()
@@ -311,9 +547,10 @@ def overlay(
                 out[column] = values
             applied.append(column)
 
+    unmeasured = [c for c in ("z0_m", "slope_deg", "tpi_500m") if c not in applied]
     logger.info(
-        "footprint_terrain: measured %s over %d cell(s); z0_m is NOT "
-        "measured here and keeps its swept value",
+        "footprint_terrain: measured %s over %d cell(s)%s",
         ", ".join(applied) if applied else "nothing", len(out),
+        f"; still swept or absent: {', '.join(unmeasured)}" if unmeasured else "",
     )
     return out

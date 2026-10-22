@@ -18,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hazard_platform.validation import metrics as M
 from hazard_platform.validation.power import (
     clusters_needed,
     paired_auc_difference,
@@ -310,3 +311,68 @@ class TestTheStatisticIsAChoiceNotADetail:
         )
         assert result.se > 0
         assert result.draws > 100
+
+
+@pytest.mark.unit
+class TestTheMetricParameter:
+    """Average precision, because that is where these composites differ.
+
+    At a 0.2 % event rate AUC is insensitive to the base rate and can sit
+    in a dead heat while the top of the ranking - the decision-relevant
+    part - differs. The wind composite is exactly that case: AUC equal to
+    six decimals against its baseline, AP ahead by 0.0024.
+    """
+
+    @staticmethod
+    def _sample(n: int = 4000, seed: int = 0):
+        rng = np.random.default_rng(seed)
+        clusters = rng.integers(0, 40, n)
+        y = (rng.random(n) < 0.01).astype(int)
+        model = y * 1.5 + rng.normal(0, 1, n)
+        rival = y * 1.0 + rng.normal(0, 1, n)
+        return y, model, rival, clusters
+
+    def test_average_precision_is_differenced_not_auc(self) -> None:
+        y, model, rival, clusters = self._sample()
+        auc = paired_auc_difference(
+            y, model, rival, clusters, metric="auc", draws=300,
+        )
+        ap = paired_auc_difference(
+            y, model, rival, clusters, metric="average_precision", draws=300,
+        )
+        assert auc.delta != ap.delta, "the two metrics must not coincide"
+        assert ap.auc_model == pytest.approx(
+            M.average_precision(y, model),
+        ), "the reported model score must BE the requested metric"
+
+    def test_an_unknown_metric_raises(self) -> None:
+        """Rather than silently scoring something else."""
+        y, model, rival, clusters = self._sample()
+        with pytest.raises(ValueError, match="metric must be"):
+            paired_auc_difference(
+                y, model, rival, clusters, metric="brier", draws=10,
+            )
+
+    def test_average_precision_refuses_a_per_cluster_mean(self) -> None:
+        """A statistic nobody has reasoned about should not appear quietly.
+
+        The per-cluster mean exists for AUC because flood's question is
+        within-gauge. No one has asked for a per-cluster mean of average
+        precision, and at a rare base rate most clusters would carry too
+        few positives for one to mean anything.
+        """
+        y, model, rival, clusters = self._sample()
+        with pytest.raises(ValueError, match="only defined pooled"):
+            paired_auc_difference(
+                y, model, rival, clusters,
+                metric="average_precision", statistic="per_cluster", draws=10,
+            )
+
+    def test_auc_remains_the_default(self) -> None:
+        """So every existing caller keeps the behaviour it was written for."""
+        y, model, rival, clusters = self._sample()
+        default = paired_auc_difference(y, model, rival, clusters, draws=200)
+        explicit = paired_auc_difference(
+            y, model, rival, clusters, metric="auc", draws=200,
+        )
+        assert default.delta == explicit.delta
