@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hazard_platform.foundation.terrain import kernels as _terrain
 from hazard_platform.hazards.wind import kernels
 from hazard_platform.hazards.wind.config import WindHazardModelConfig
 
@@ -405,3 +406,127 @@ class TestHazardIndex:
         h_high = kernels.hazard_index(ones, ones, ones, ones, ones)
         h_low = kernels.hazard_index(zeros, zeros, zeros, zeros, zeros)
         assert h_high[0] > h_low[0]
+
+
+@pytest.mark.unit
+class TestCoastalAmplificationIsGatedOnDirection:
+    """The marine fetch bonus belongs only to air that came off the water.
+
+    Applied without a direction term, this gave an OFFSHORE gale - air that
+    had crossed tens of kilometres of land to reach the coast - the same
+    1.3x amplification as an onshore one. Same shape of defect as the
+    roughness factor: an amplification applied unconditionally where the
+    sign depends on something the model was not looking at.
+    """
+
+    def test_an_onshore_wind_is_amplified(self) -> None:
+        a = _terrain.onshore_alignment(np.array([180.0]), np.array([180.0]))
+        f_c = kernels.coastal_amplification(np.array([1.0]), 0.3, 1.0, 1.5, a)
+        assert f_c[0] == pytest.approx(1.3)
+
+    def test_an_offshore_wind_gets_NO_bonus_but_is_not_zeroed(self) -> None:
+        """The floor is 1.0, not 0. An offshore gale is still a gale.
+
+        Hard-zeroing a wind on a direction test is what destroyed the
+        tropical cyclone surge term, which zeroed 36 % of its days. The
+        worst this can do to a day is decline to amplify it.
+        """
+        a = _terrain.onshore_alignment(np.array([0.0]), np.array([180.0]))
+        assert a[0] == pytest.approx(0.0)
+        f_c = kernels.coastal_amplification(np.array([1.0]), 0.3, 1.0, 1.5, a)
+        assert f_c[0] == pytest.approx(1.0), "neutral, never zero"
+
+    def test_the_lobe_is_broad_rather_than_a_beam(self) -> None:
+        """A fetch effect is slowed over a wide upwind sector.
+
+        Unlike salt aerosol, which salt_spray concentrates with an
+        exponent above 1, boundary-layer flow over water is retarded
+        across a broad sector - so the default exponent is a plain cosine
+        and a wind 45 degrees off onshore still carries most of the bonus.
+        """
+        bearing = np.full(3, 180.0)
+        a = _terrain.onshore_alignment(np.array([180.0, 135.0, 120.0]), bearing)
+        f_c = kernels.coastal_amplification(np.ones(3), 0.3, 1.0, 1.5, a)
+        assert f_c[0] == pytest.approx(1.300, abs=1e-3)
+        assert f_c[1] == pytest.approx(1.212, abs=1e-3)
+        assert f_c[2] == pytest.approx(1.150, abs=1e-3)
+
+    def test_the_default_reproduces_the_direction_blind_behaviour(self) -> None:
+        """So the change is opt-in at the call site, not a silent swap."""
+        blind = kernels.coastal_amplification(np.array([1.0]), 0.3, 1.0, 1.5)
+        explicit = kernels.coastal_amplification(
+            np.array([1.0]), 0.3, 1.0, 1.5, 1.0,
+        )
+        assert blind[0] == explicit[0] == pytest.approx(1.3)
+
+    def test_an_inland_cell_is_untouched_whatever_the_wind_does(self) -> None:
+        """Marine exposure zero means the direction cannot matter."""
+        for direction in (0.0, 90.0, 180.0, 270.0):
+            a = _terrain.onshore_alignment(
+                np.array([direction]), np.array([180.0]),
+            )
+            f_c = kernels.coastal_amplification(
+                np.array([0.0]), 0.3, 1.0, 1.5, a,
+            )
+            assert f_c[0] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+class TestTopographicSpeedUpIsGatedOnPosition:
+    """Speed-up belongs at crests, not on any steep ground.
+
+    Without a position term this amplified on slope MAGNITUDE alone, so a
+    valley floor was sped up exactly like a ridge crest. Measured over 333
+    real gauge cells, 50.2 % sit on a ridge and 49.5 % in a hollow - the
+    sign was wrong for about half the terrain it touched.
+    """
+
+    def test_position_weight_is_signed_and_bounded(self) -> None:
+        tpi = np.array([-1e6, -20.0, 0.0, 20.0, 1e6])
+        p = kernels.topographic_position_weight(tpi, 20.0)
+        assert p[0] == pytest.approx(-1.0)
+        assert p[1] == pytest.approx(-np.tanh(1.0))
+        assert p[2] == 0.0, "a uniform slope must be exactly neutral"
+        assert p[3] == pytest.approx(np.tanh(1.0))
+        assert p[4] == pytest.approx(1.0)
+
+    def test_a_hollow_is_sheltered_and_a_crest_accelerated(self) -> None:
+        slope = np.full(3, np.radians(25.0))
+        p = kernels.topographic_position_weight(
+            np.array([60.0, 0.0, -60.0]), 20.0,
+        )
+        f_s = kernels.slope_factor(slope, 0.5, 2.0, p, 0.8)
+        assert f_s[0] > 1.0, "a prominent ridge accelerates the flow"
+        assert f_s[1] == pytest.approx(1.0), "a uniform slope is neutral"
+        assert f_s[2] < 1.0, "a hollow shelters it"
+
+    def test_flat_ground_gets_no_speed_up_whatever_its_position(self) -> None:
+        """A broad plateau has no local acceleration.
+
+        This is why the term is ``slope * position`` and not ``position``
+        alone: the standard's speed-up is driven by the slope the flow has
+        to climb, so zero slope must give exactly 1.0 even at the top of
+        the most prominent hill in the domain.
+        """
+        for tpi in (-1000.0, 0.0, 1000.0):
+            p = kernels.topographic_position_weight(np.array([tpi]), 20.0)
+            f_s = kernels.slope_factor(np.array([0.0]), 0.5, 2.0, p, 0.8)
+            assert f_s[0] == pytest.approx(1.0)
+
+    def test_the_default_reproduces_the_position_blind_behaviour(self) -> None:
+        """So the change is opt-in at the call site."""
+        slope = np.array([np.radians(25.0)])
+        blind = kernels.slope_factor(slope, 0.5, 2.0)
+        assert blind[0] == pytest.approx(1.0 + 0.5 * np.radians(25.0))
+
+    def test_a_nonpositive_reference_raises(self) -> None:
+        with pytest.raises(ValueError, match="reference_m must be positive"):
+            kernels.topographic_position_weight(np.array([1.0]), 0.0)
+
+    def test_the_shelter_credit_is_bounded(self) -> None:
+        """Shelter is direction- and scale-dependent and only POSITION is
+        modelled, so the credit must not run away on steep ground."""
+        f_s = kernels.slope_factor(
+            np.array([np.radians(80.0)]), 0.5, 2.0, np.array([-1.0]), 0.8,
+        )
+        assert f_s[0] == pytest.approx(0.8)
