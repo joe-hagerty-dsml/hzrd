@@ -415,7 +415,8 @@ class WindHazardPipeline:
         slope_rad = np.radians(per_cell("slope_deg"))
 
         f_r = kernels.roughness_factor(
-            z0, cfg.terrain.z_ref_m, cfg.terrain.beta,
+            z0, cfg.terrain.z_ref_m, cfg.terrain.z0_reference_m,
+            cfg.terrain.blending_height_m,
             cfg.terrain.z0_min, cfg.terrain.z0_max,
         )
         f_s = kernels.slope_factor(

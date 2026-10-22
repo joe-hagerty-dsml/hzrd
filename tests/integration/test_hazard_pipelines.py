@@ -721,14 +721,24 @@ class TestWindFatiguePipelineIntegration:
         wind speed in the loading model *and* raises turbulence here, so on
         a pure roughness contrast the two agree.
 
-        The met speeds below are low because the Wind hazard applies a large
-        roughness factor over a very smooth fetch - roughly 3x at
-        z0 = 0.0002 - so a 2 m/s met wind is what actually lands inside the
-        1-7 m/s aeolian band at the site. That coupling is real and worth
-        knowing: smooth terrain both lowers turbulence (raising fatigue) and
-        raises site speed (which can push a cell out of the band), so the
-        two effects of roughness on this hazard pull in opposite directions
-        once the wind gold is in the loop.
+        THE MET SPEEDS HERE USED TO BE CALIBRATED AROUND A DEFECT. This
+        docstring said a 2 m/s met wind lands in the 1-7 m/s aeolian band
+        because the loading model applies "roughly 3x at z0 = 0.0002" - and
+        it did, 5.07x, because ``roughness_factor`` was a GAIN with no
+        reference roughness rather than a correction. With the two-step
+        log-law conversion the factor at that roughness is 1.12, so a 2 m/s
+        met wind reaches the site at 2.28 m/s, which carries 77 microstrain
+        against a 150 microstrain endurance limit: no damage, correctly,
+        because a 2 m/s wind does not fatigue a conductor.
+
+        So the fixture now puts the site speed in the band on purpose. At
+        4.5 m/s met the site sees 5.1 m/s and 173 microstrain, above the
+        endurance limit; the gale cell at 20 m/s is swept past the band's
+        upper edge entirely and takes zero aeolian damage while carrying
+        20x the loading pressure. The coupling the old note described is
+        still real - smooth terrain lowers turbulence AND raises site
+        speed, pulling in opposite directions - it just no longer needs a
+        bug to be visible.
         """
         from hazard_platform.hazards.wind.pipeline import WindHazardPipeline
         from hazard_platform.hazards.wind_fatigue.pipeline import (
@@ -741,7 +751,7 @@ class TestWindFatiguePipelineIntegration:
         # swept by a gale.
         met = met.copy()
         met["wind_speed_mps"] = np.where(
-            met["h3_index_res9"] == breezy, 2.0, 10.0,
+            met["h3_index_res9"] == breezy, 4.5, 20.0,
         )
         support = grid.copy()
         support["z0_m"] = 0.0002

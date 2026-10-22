@@ -144,6 +144,9 @@ from hazard_platform.validation import splits as S
 
 logger = logging.getLogger("validate_wind_asos")
 
+#: Set from --no-outlier-clip; read by :func:`arm` when it builds a config.
+NO_OUTLIER_CLIP = False
+
 CACHE = Path(__file__).parent / "demo_outputs" / "cache" / "validation"
 ASOS_CACHE = CACHE / "asos"
 OUTPUT = Path(__file__).parent / "demo_outputs" / "wind_asos_validation"
@@ -404,6 +407,11 @@ def run_arm(
     """
     config = WindHazardModelConfig()
     config.cadence.samples_per_day = samples_per_day
+    if NO_OUTLIER_CLIP:
+        # p_low=0 / p_high=100 makes clip_outliers a no-op: the bounds
+        # become the series min and max.
+        config.outlier_percentile_low = 0.0
+        config.outlier_percentile_high = 100.0
     if measured_gust:
         config.gust.measured_column = "gust_speed_mps"
     gold = WindHazardPipeline(config).run(wind, support)
@@ -478,6 +486,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--counties-per-state", type=int, default=12)
     parser.add_argument(
+        "--no-outlier-clip", action="store_true",
+        help="disable Section 2's percentile clip, to measure what it "
+             "costs. Same footprint either way, so the delta is the clip.",
+    )
+    parser.add_argument(
         "--raw-asos", action="store_true",
         help="skip asos.quality_control, to measure what it is worth. The "
              "county and station footprint is chosen from the same cached "
@@ -511,6 +524,11 @@ def main(argv: list[str] | None = None) -> int:
           f"{args.first_year}-{args.last_year}")
 
     print("ASOS observations...")
+    global NO_OUTLIER_CLIP
+    NO_OUTLIER_CLIP = args.no_outlier_clip
+    if NO_OUTLIER_CLIP:
+        print("  --no-outlier-clip: Section 2 percentile clip DISABLED")
+
     observations, stations, assignment = asos_observations(
         counties, networks, start, end,
         quality_control=not args.raw_asos,
