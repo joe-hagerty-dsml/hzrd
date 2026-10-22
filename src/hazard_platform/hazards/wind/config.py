@@ -621,16 +621,39 @@ class WindHazardModelConfig(BaseModel):
     #: percentile clip ties, while AUC averages over every threshold pair
     #: and barely registers it. No other hazard's score moved.
     #:
-    #: Cumulative effect of the three wind fixes on that footprint, for
-    #: the index against the ``wind_speed_max`` baseline's 0.930 / 0.0782::
+    #: Cumulative effect of the wind work on that footprint, index against
+    #: the ``wind_speed_max`` baseline's 0.9303 / 0.0782::
     #:
+    #:                                        AUC       AP
     #:     fixed-reference normalisation   0.9083   0.0477
     #:     + corrected roughness factor    0.9146   0.0559
     #:     + percentile clip off           0.9163   0.0683
+    #:     + measured terrain and coast    0.9261   0.0653
+    #:     + measured z0 from land cover   0.9303   0.0806
     #:
-    #: The AP gap to the baseline closed from 0.0305 to 0.0099. The index
-    #: still LOSES, and is still rejected - but it is no longer losing
-    #: because of defects in its own exposure chain.
+    #: THE INDEX HAS DRAWN LEVEL WITH ITS BASELINE. NOT BEATEN IT. The
+    #: final numbers read index 0.930323 / 0.080599 against baseline
+    #: 0.930329 / 0.078187 - an AUC dead heat to six decimals and an AP
+    #: lead of +0.0024 - and a paired cluster bootstrap says that lead is
+    #: UNRESOLVED on all eight combinations tried (both rivals, clustered
+    #: by county and by state, on AUC and on average precision). By county
+    #: the AP interval is [-0.0155, +0.0268]: a half-width NINE TIMES the
+    #: observed difference, with the model ahead in 67 % of resamples
+    #: rather than 95 %.
+    #:
+    #: ``clusters_needed`` puts the sample required to resolve a gap that
+    #: size at 13,063 counties - 138x the 95 here, and more than the
+    #: roughly 3,100 counties the United States contains. So this is not
+    #: a difference awaiting more data; on this design it is unresolvable,
+    #: and chasing it further is not worth anyone's time.
+    #:
+    #: What IS large relative to the noise: the index's own movement.
+    #: Average precision went 0.0477 -> 0.0806, a gain of +0.033 against a
+    #: bootstrap half-width of 0.021, so the improvement sits above the
+    #: scale at which this sample can see anything while the residual gap
+    #: sits nine times below it. The composite stopped being held back by
+    #: defects in its own exposure chain; it did not become better than
+    #: reading the wind.
     #:
     #: What still catches bad data: :func:`kernels.validate_wind_speed`'s
     #: physical ceiling, which is cadence- and record-independent, and
