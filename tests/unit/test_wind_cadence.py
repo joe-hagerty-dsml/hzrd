@@ -86,15 +86,52 @@ class TestADailyRunIsUnchanged:
     #: The PHYSICS columns: ``(row, exceedance_7d,
     #: windowed_cumulative_7d, cumulative_exposure, fatigue_damage,
     #: variability_7d, gust_factor)``. These are what the bitwise
-    #: comparison covered, and they must not move for any cadence reason.
+    #: comparison covered, and they must not move for any CADENCE reason.
+    #:
+    #: They moved on 2026-10-22 for a reason that is not cadence: the
+    #: roughness factor was corrected from a gain to a ratio, so every
+    #: speed downstream of the exposure factor changed. The previous set
+    #: was
+    #:
+    #:   (0,   0.0, 109.9658,   109.9658, 12092.4816,   0.0,    1.4)
+    #:   (6,   5.0, 4017.7664,  4017.7664, 3136125.5511, 371.9457, 1.4)
+    #:   (7,   6.0, 4552.6927,  4662.6585, 3552011.3491, 310.6223, 1.4)
+    #:   (119, 6.0, 3831.5268, 58609.161, 43003892.4738, 129.0663, 1.4)
+    #:   (120, 1.0, 383.6683,   383.6683, 147201.3562,   0.0,    1.55)
+    #:   (200, 1.0, 1224.8921, 21025.0555, 7723560.2113, 141.3972, 1.55)
+    #:   (359, 1.0, 2102.1948, 24270.8292, 7289135.7787, 84.5015, 1.7)
+    #:
+    #: and the pressure-derived columns fall by about 5.7x, which is
+    #: (2.390/1.0)^2 - the old factor at this fixture's roughness, squared
+    #: because q goes as v^2. ``gust_factor`` is unchanged, as it must be:
+    #: it is upstream of the exposure correction.
+    #:
+    #: NOTE A LOSS OF COVERAGE. ``exceedance_count_7d`` is now 0.0 in all
+    #: seven rows, where it was 0, 5, 6, 6, 1, 1, 1. The fixture's winds
+    #: never reach the 25 m/s site threshold once the inflation is gone, so
+    #: this table no longer exercises that term at all - it only pins it at
+    #: zero. The term IS still exercised, by
+    #: ``test_a_daily_mean_that_does_cross_overstates_the_duration``, which
+    #: was added with speeds chosen to cross on their own merits rather
+    #: than on the back of a 2.4x gain.
+    #: Moved again, later the same day, when Section 2's percentile clip
+    #: was defaulted OFF - it had made a day's value depend on weather
+    #: that came after it. Only the ACCUMULATING columns move, and only
+    #: from row 119 on: ``cumulative_exposure`` 10258.9256 -> 10269.5380,
+    #: 5737.5206 -> 5746.5120 and 6461.3321 -> 6474.9641, with
+    #: ``fatigue_damage`` following. The clip was binding on a handful of
+    #: days in this fixture, so the per-day columns are unchanged and the
+    #: difference only shows up once it has been summed. THE INDEX DID NOT
+    #: MOVE AT ALL, which is why ``GOLDEN_INDEX`` below is untouched by
+    #: this change.
     GOLDEN_TERMS = (
-        (0, 0.0, 109.9658, 109.9658, 12092.4816, 0.0, 1.4),
-        (6, 5.0, 4017.7664, 4017.7664, 3136125.5511, 371.9457, 1.4),
-        (7, 6.0, 4552.6927, 4662.6585, 3552011.3491, 310.6223, 1.4),
-        (119, 6.0, 3831.5268, 58609.161, 43003892.4738, 129.0663, 1.4),
-        (120, 1.0, 383.6683, 383.6683, 147201.3562, 0.0, 1.55),
-        (200, 1.0, 1224.8921, 21025.0555, 7723560.2113, 141.3972, 1.55),
-        (359, 1.0, 2102.1948, 24270.8292, 7289135.7787, 84.5015, 1.7),
+        (0, 0.0000, 19.2484, 19.2484, 370.5000, 0.0000, 1.4000),
+        (6, 0.0000, 703.2683, 703.2683, 96087.3450, 65.1052, 1.4000),
+        (7, 0.0000, 796.9016, 816.1500, 108829.6162, 54.3712, 1.4000),
+        (119, 0.0000, 670.6690, 10269.5380, 1322991.2690, 22.5917, 1.4000),
+        (120, 0.0000, 104.6991, 104.6991, 10961.9048, 0.0000, 1.5500),
+        (200, 0.0000, 334.2604, 5746.5120, 578831.7031, 38.5858, 1.5500),
+        (359, 0.0000, 559.6421, 6474.9641, 520731.8863, 22.4958, 1.7000),
     )
 
     #: The INDEX is pinned separately, because it is not the same kind of
@@ -113,9 +150,17 @@ class TestADailyRunIsUnchanged:
     #: 0.545877 - came from min-max against the run's own extremes, so every
     #: one was a function of which cells happened to be in the call. These
     #: do not move when the cell set changes, which is asserted below.
+    #:
+    #: Then the CORRECTED ROUGHNESS FACTOR moved them again, on the same
+    #: day: 0.071814, 0.552455, 0.421154, 0.223806, 0.250559, 0.014862 and
+    #: 0.164744 became the values below. Because the index is now a fixed
+    #: fraction of a design pressure, this is readable rather than
+    #: arbitrary - row 6 fell from 0.55 to 0.097, i.e. from "half of the
+    #: ASCE design load" to "a tenth of it", and the tenth is right. The
+    #: old figure was a 2.4x exposure gain squared into the pressure.
     GOLDEN_INDEX = (
-        (0, 0.071814), (6, 0.552455), (7, 0.421154), (119, 0.223806),
-        (120, 0.250559), (200, 0.014862), (359, 0.164744),
+        (0, 0.012570), (6, 0.096702), (7, 0.073719), (119, 0.039175),
+        (120, 0.068375), (200, 0.004056), (359, 0.043858),
     )
 
     @pytest.fixture(scope="class")
@@ -340,14 +385,58 @@ class TestHourlyInputSeesWithinDayStructure:
         # LOWER than the daily mean's. See _outlier_percentiles.
         assert hourly_peak > 3 * daily_peak
 
-        # And the duration term is corrected in the other direction, which
-        # is the less obvious half. The daily run does cross the threshold
-        # here - exposure amplifies the squall day's mean about fourfold -
-        # but it then counts the WHOLE DAY as above it. The hourly run
-        # counts the three hours that actually were, so the daily figure
-        # overstates the duration roughly eightfold. Sub-daily input is not
-        # only about seeing peaks the mean hides; it is about not inflating
-        # the ones it does see.
+        # The duration term now shows something sharper than it used to.
+        # This comment previously said the daily run DOES cross the 25 m/s
+        # threshold because "exposure amplifies the squall day's mean about
+        # fourfold" - and it did, because roughness_factor was a gain with
+        # no reference roughness. With the two-step log-law conversion the
+        # squall day's 7.5 m/s mean reaches the site at about 16.7 m/s and
+        # never crosses at all, so the daily arm misses the squall
+        # ENTIRELY rather than overstating its duration. That is a cleaner
+        # statement of what this test is named for.
+        #
+        # The overstatement property is real too, and now has its own test
+        # below with a scenario whose daily mean does cross.
+        daily_days = daily_out["exceedance_count_7d"].max()
+        hourly_days = hourly_out["exceedance_count_7d"].max()
+        assert daily_days == pytest.approx(0.0, abs=1e-9), (
+            "the daily mean should not reach 25 m/s at the site"
+        )
+        assert hourly_days == pytest.approx(3 / 24, abs=1e-4)
+
+    def test_a_daily_mean_that_does_cross_overstates_the_duration(self) -> None:
+        """The less obvious half of the cadence argument.
+
+        When the daily mean IS high enough to cross the threshold, the
+        daily run counts the WHOLE DAY as above it while the hourly run
+        counts the three hours that actually were - so the daily figure
+        overstates the duration eightfold. Sub-daily input is not only
+        about seeing peaks the mean hides; it is about not inflating the
+        ones it does see.
+
+        The speeds are higher than the test above because a correct
+        exposure factor no longer multiplies the mean fourfold. This
+        scenario is chosen so the daily mean crosses on its own merits.
+        """
+        stamps = pd.date_range("2023-01-01", periods=14 * 24, freq="1h")
+        squall = (stamps >= "2023-01-07 13:00") & (stamps < "2023-01-07 16:00")
+        hourly = pd.DataFrame({
+            "h3_index_res9": "cell_A",
+            "timestamp": stamps,
+            "wind_speed_mps": np.where(squall, 50.0, 12.0),
+            "wind_direction_deg": 200.0,
+        })
+        daily = (
+            hourly.set_index("timestamp")
+            .resample("D")
+            .agg({"h3_index_res9": "first", "wind_speed_mps": "mean",
+                  "wind_direction_deg": "mean"})
+            .reset_index()
+        )
+        support = _support().head(1)
+        hourly_out = WindHazardPipeline().run(hourly, support)
+        daily_out = WindHazardPipeline().run(daily, support)
+
         daily_days = daily_out["exceedance_count_7d"].max()
         hourly_days = hourly_out["exceedance_count_7d"].max()
         assert daily_days == pytest.approx(1.0, abs=1e-9)
@@ -642,3 +731,84 @@ class TestTheKernelDefaultsCannotDriftFromTheConfig:
             e=shipped.e_fatigue,
         )
         np.testing.assert_array_equal(kernels.hazard_index(*terms), explicit)
+
+
+@pytest.mark.unit
+class TestTheClipDoesNotLookAhead:
+    """A day's hazard must not depend on weather that came after it.
+
+    Section 2's percentile clip was ON by default at 1 / 99, and it is per
+    SERIES - so a cell's bound was its own 99th percentile over whatever
+    record it happened to be given. That makes the output a function of the
+    window, not of the weather: extend the record to include a later storm
+    and the storm raises the percentile, which moves days that were already
+    scored.
+
+    This is the same defect as per-run min-max normalisation, which was
+    removed from the index for the same reason, except in time rather than
+    space. It is worth a test of its own because it is invisible to every
+    accuracy metric - both answers look perfectly plausible.
+    """
+
+    @staticmethod
+    def _series(n_days: int, storm_from: int | None) -> pd.DataFrame:
+        cell = _support().head(1)["h3_index_res9"].iloc[0]
+        days = pd.date_range("2020-01-01", periods=n_days, freq="D")
+        # Continuous variation, deterministic seed. A two-valued series
+        # would NOT exercise the defect: the leak needs some early days to
+        # sit above the short record's own percentile so that the clip
+        # actually binds on them in one run and not the other.
+        speed = 5.0 + np.random.default_rng(7).normal(0.0, 1.0, n_days)
+        if storm_from is not None:
+            speed[storm_from:storm_from + 10] = 28.0
+        return pd.DataFrame({
+            "h3_index_res9": cell, "timestamp": days,
+            "wind_speed_mps": speed, "wind_direction_deg": 200.0,
+        })
+
+    def _run(self, frame: pd.DataFrame, low: float, high: float) -> pd.Series:
+        config = WindHazardModelConfig()
+        config.outlier_percentile_low = low
+        config.outlier_percentile_high = high
+        out = WindHazardPipeline(config).run(frame, _support().head(1))
+        out.index = pd.to_datetime(out["timestamp"]).dt.normalize()
+        return out["dynamic_pressure_pa"]
+
+    def test_the_shipped_default_is_window_independent(self) -> None:
+        """The first 300 days must score identically either way."""
+        short = self._run(self._series(300, None), 0.0, 100.0)
+        long_ = self._run(self._series(400, 350), 0.0, 100.0)
+        common = short.index.intersection(long_.index)
+        assert len(common) == 300
+        pd.testing.assert_series_equal(
+            short.loc[common], long_.loc[common], check_names=False,
+        )
+
+    def test_the_old_default_looked_ahead(self) -> None:
+        """Pinning the defect, so re-enabling the clip cannot hide it.
+
+        At 1 / 99 the same 300 days move because of a storm on day 350.
+        Measured: 7 rows differ, by up to 10.14 Pa.
+        """
+        short = self._run(self._series(300, None), 1.0, 99.0)
+        long_ = self._run(self._series(400, 350), 1.0, 99.0)
+        common = short.index.intersection(long_.index)
+        delta = (long_.loc[common] - short.loc[common]).abs()
+        assert delta.max() > 1.0, (
+            "the clip is supposed to leak the future here; if this passes "
+            "cleanly the fixture has stopped exercising the defect"
+        )
+
+    def test_the_shipped_default_keeps_the_observed_maximum(self) -> None:
+        """The clip made the output smaller than its own input.
+
+        On the validation footprint the adjusted gust maxed at 24.70 m/s
+        against a raw observed gust of 38.58. Exposure factors are around
+        1.1-1.3, so the adjusted peak must EXCEED the raw peak, not fall
+        below it.
+        """
+        frame = self._series(400, 350)
+        config = WindHazardModelConfig()
+        out = WindHazardPipeline(config).run(frame, _support().head(1))
+        raw_peak = frame["wind_speed_mps"].max()
+        assert out["wind_speed_gust_mps"].max() > raw_peak

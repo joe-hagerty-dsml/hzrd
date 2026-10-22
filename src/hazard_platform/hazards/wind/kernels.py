@@ -103,20 +103,64 @@ def direction_to_radians(theta_deg: NDArray[np.float64]) -> NDArray[np.float64]:
 #   z0        <- foundation.grid_static_roughness_length.z0_m
 #   slope_deg <- foundation.grid_static_terrain_slope.slope_deg
 #
-# The boundary-layer profile (z_ref / z0)^beta is wind-specific physics
-# and is intentionally NOT in the terrain foundation engine.
+# The boundary-layer roughness conversion is wind-specific physics and is
+# intentionally NOT in the terrain foundation engine.
 
 
 def roughness_factor(
     z0: NDArray[np.float64],
     z_ref: float = 10.0,
-    beta: float = 0.15,
+    z0_reference: float = 0.03,
+    blending_height: float = 60.0,
     z0_min: float = 0.0001,
     z0_max: float = 2.0,
 ) -> NDArray[np.float64]:
-    """Boundary-layer roughness factor ``f_r = (z_ref / z0)^beta``."""
+    """Roughness correction carrying a wind from ``z0_reference`` to ``z0``.
+
+    THIS IS A RATIO, AND IT EQUALS EXACTLY 1.0 WHERE THE CELL'S ROUGHNESS
+    MATCHES THE OBSERVATION'S. The previous form, ``(z_ref / z0) ** beta``,
+    had no reference and so was a GAIN rather than a correction: it never
+    fell below 1.273 anywhere in the valid ``z0`` range, meaning a dense
+    forest AMPLIFIED the wind, and a cell with textbook open-country
+    roughness - the exposure surface observations are referenced to - was
+    multiplied by 2.390. The product ``f_r * f_s`` reached 11.2 and only the
+    ``f_e_max`` clip hid it, so the clip was doing the physics.
+
+    The correction here is the standard two-step roughness conversion used
+    by ESDU 82026 and WAsP, and the basis of ASCE 7's exposure categories.
+    In a neutral surface layer the log law gives ``V(z) = (u*/k) ln(z/z0)``.
+    Two sites do not share ``u*``, so the wind is carried UP to a blending
+    height where the flow no longer feels the surface, and back DOWN over
+    the new roughness::
+
+        f_r = [ln(z_b/z0_ref) / ln(z/z0_ref)] * [ln(z/z0) / ln(z_b/z0)]
+
+    Both brackets are 1.0-normalised at ``z0 = z0_reference``, so the
+    product is exactly 1.0 there - the property the old form lacked.
+
+    Measured over the full ``z0`` range the factor spans 0.619 (forest) to
+    1.132 (smooth ice), against ASCE 7 exposure speed ratios of roughly
+    0.82 (Exposure B, suburban) to 1.10 (Exposure D, open water). Rougher
+    ground now REDUCES the wind, which is the whole point.
+
+    ``z0_reference`` defaults to 0.03 m, open country - the WMO standard
+    exposure for a surface anemometer and ASCE 7's Exposure C, which is
+    what both the ASOS observations and the gridMET field represent.
+    """
+    if z_ref <= z0_max:
+        raise ValueError(
+            f"z_ref={z_ref} must exceed z0_max={z0_max}; otherwise "
+            "ln(z_ref/z0) turns negative and the factor changes sign"
+        )
+    if blending_height <= z_ref:
+        raise ValueError(
+            f"blending_height={blending_height} must exceed z_ref={z_ref}; "
+            "the wind is carried UP to it before coming back down"
+        )
     z0_clipped = np.clip(z0, max(z0_min, 1e-6), z0_max)
-    return np.power(z_ref / z0_clipped, beta)
+    up = np.log(blending_height / z0_reference) / np.log(z_ref / z0_reference)
+    down = np.log(z_ref / z0_clipped) / np.log(blending_height / z0_clipped)
+    return up * down
 
 
 def slope_factor(

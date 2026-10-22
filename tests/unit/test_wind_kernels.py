@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from hazard_platform.hazards.wind import kernels
+from hazard_platform.hazards.wind.config import WindHazardModelConfig
 
 
 class TestValidation:
@@ -60,28 +61,64 @@ class TestValidation:
 class TestTerrainAdjustment:
     """Section 3 — Terrain + roughness adjustment."""
 
-    def test_roughness_factor_formula(self):
-        z0 = np.array([0.001, 0.1, 1.0])
-        f_r = kernels.roughness_factor(z0, z_ref=10.0, beta=0.15)
-        # f_r = (10/z0)^0.15
-        expected_0 = (10.0 / 0.001) ** 0.15
-        np.testing.assert_almost_equal(f_r[0], expected_0, decimal=3)
+    def test_roughness_factor_is_exactly_one_at_the_reference(self):
+        """The property the old power law lacked, and the whole fix.
 
-    def test_roughness_higher_z0_lower_factor(self):
-        z0 = np.array([0.01, 0.1, 1.0, 2.0])
-        f_r = kernels.roughness_factor(z0, z_ref=10.0, beta=0.15)
-        # Higher roughness → lower wind amplification
-        for i in range(len(f_r) - 1):
-            assert f_r[i] > f_r[i + 1]
+        ``(z_ref/z0)**beta`` had no reference roughness, so it was a GAIN,
+        not a correction: a cell with textbook open-country roughness - the
+        exposure both the ASOS and gridMET winds are referenced to - came
+        out multiplied by 2.390 rather than left alone.
+        """
+        f_r = kernels.roughness_factor(np.array([0.03]), z0_reference=0.03)
+        np.testing.assert_allclose(f_r[0], 1.0, atol=1e-12)
+
+    def test_rougher_ground_REDUCES_the_wind(self):
+        """The old form amplified a forest by 1.273.
+
+        It never returned a value below 1.273 anywhere in the valid z0
+        range, which is how a gain disguises itself as a correction: it was
+        still monotone decreasing in roughness, so the sign error was
+        invisible to a test that only checked the ordering.
+        """
+        f_r = kernels.roughness_factor(np.array([0.03, 0.3, 2.0]))
+        assert f_r[0] == pytest.approx(1.0)
+        assert f_r[1] < 1.0, "suburban roughness must slow the wind"
+        assert f_r[2] < f_r[1], "forest must slow it further"
+        assert f_r[2] == pytest.approx(0.619, abs=0.001)
+
+    def test_roughness_factor_stays_in_the_asce_exposure_band(self):
+        """Across the whole z0 range, not just at sampled points.
+
+        ASCE 7's exposure categories imply speed ratios against open
+        country of roughly 0.82 (B, suburban) to 1.10 (D, open water). The
+        two-step conversion spans 0.619 to 1.132, which brackets that; the
+        old power law spanned 1.273 to 5.623 and contained none of it.
+        """
+        z0 = np.geomspace(1e-4, 2.0, 200)
+        f_r = kernels.roughness_factor(z0)
+        assert f_r.min() == pytest.approx(0.619, abs=0.001)
+        assert f_r.max() == pytest.approx(1.132, abs=0.001)
+        assert np.all(np.diff(f_r) < 0.0), "must be monotone in roughness"
 
     def test_z0_clipping(self):
         z0 = np.array([0.00001, 10.0])
-        f_r = kernels.roughness_factor(z0, z_ref=10.0, beta=0.15, z0_min=0.0001, z0_max=2.0)
-        # Values should be clipped before computation
-        expected_min = (10.0 / 0.0001) ** 0.15
-        expected_max = (10.0 / 2.0) ** 0.15
-        np.testing.assert_almost_equal(f_r[0], expected_min, decimal=3)
-        np.testing.assert_almost_equal(f_r[1], expected_max, decimal=3)
+        f_r = kernels.roughness_factor(z0, z0_min=0.0001, z0_max=2.0)
+        inside = kernels.roughness_factor(np.array([0.0001, 2.0]))
+        np.testing.assert_allclose(f_r, inside)
+
+    def test_a_reference_height_below_the_roughness_raises(self):
+        """Otherwise ln(z_ref/z0) turns negative and the factor flips sign.
+
+        A negative wind multiplier would not look like an error
+        downstream; it would look like a calm cell.
+        """
+        with pytest.raises(ValueError, match="must exceed z0_max"):
+            kernels.roughness_factor(np.array([0.03]), z_ref=1.0, z0_max=2.0)
+
+    def test_a_blending_height_below_the_reference_raises(self):
+        """The wind is carried UP to it; below z_ref there is nothing to do."""
+        with pytest.raises(ValueError, match="must exceed z_ref"):
+            kernels.roughness_factor(np.array([0.03]), blending_height=5.0)
 
     def test_slope_factor_formula(self):
         slope = np.array([0.0, 0.1, 0.5, 1.0])
@@ -101,6 +138,32 @@ class TestTerrainAdjustment:
         f_e = kernels.exposure_factor(f_r, f_s, f_e_min=0.5, f_e_max=3.0)
         assert f_e[0] == 0.5  # clipped up
         assert f_e[1] == 3.0  # clipped down
+
+    def test_the_shipped_exposure_bound_cannot_be_REACHED(self):
+        """f_e_max is a signal that the inputs are wrong, not a safety net.
+
+        With the roughness factor corrected, f_r tops out at 1.132 and f_s
+        at 1.785 (a vertical slope), so the product cannot exceed 2.021
+        against a bound of 2.0 - it is reachable only by a slope steeper
+        than vertical. Before the fix the bound was 3.0 against a raw
+        product reaching 11.2, so the clip was performing the physics: the
+        amplification hit 5.99 on real data with a median of 1.62.
+        """
+        cfg = WindHazardModelConfig().terrain
+        z0 = np.geomspace(cfg.z0_min, cfg.z0_max, 100)
+        f_r = kernels.roughness_factor(
+            z0, cfg.z_ref_m, cfg.z0_reference_m, cfg.blending_height_m,
+            cfg.z0_min, cfg.z0_max,
+        )
+        f_s = kernels.slope_factor(
+            np.full_like(z0, np.radians(90.0)), cfg.gamma, cfg.f_s_max,
+        )
+        assert (f_r * f_s).max() < cfg.f_e_max * 1.02
+        # And at a realistic steep slope the headroom is comfortable.
+        f_s_30 = kernels.slope_factor(
+            np.full_like(z0, np.radians(30.0)), cfg.gamma, cfg.f_s_max,
+        )
+        assert (f_r * f_s_30).max() < 1.45
 
     def test_terrain_adjusted_speed(self):
         v = np.array([10.0, 20.0])

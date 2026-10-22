@@ -8,16 +8,135 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class TerrainAdjustmentConfig(BaseModel):
-    """Terrain and roughness adjustment parameters (Section 3)."""
+    """Terrain and roughness adjustment parameters (Section 3).
+
+    THE ROUGHNESS FACTOR USED TO BE A GAIN RATHER THAN A CORRECTION, and
+    that was the largest error in this hazard. ``f_r = (z_ref/z0)**beta``
+    has no reference roughness, so it never fell below 1.273 anywhere in
+    the valid range: a dense forest AMPLIFIED the wind, and a cell with
+    textbook open-country roughness - the exposure the ASOS and gridMET
+    winds are both referenced to - was multiplied by 2.390. Combined with
+    ``f_s`` the raw product reached 11.2 and only ``f_e_max`` hid it, which
+    means the clip was doing the physics rather than bounding it.
+
+    Measured consequence, before the fix, on 312,360 county-days - the
+    ratio of the implied amplified speed to the raw gridMET
+    ``gust_estimate``::
+
+        median  1.616
+        p99     3.536      <- one day in a hundred amplified over 3.5x
+        max     5.989      <- 75.2 m/s from a 31.28 m/s raw gust
+
+    A sixfold exposure correction is not a terrain effect, and the p99 is
+    the number that shows it was not a rare edge case either. This is what
+    pushed ordinary days past the ASCE design-level reference in
+    :class:`NormalisationConfig`, which is where the guard caught it.
+
+    ``beta`` is gone, replaced by ``z0_reference_m`` and
+    ``blending_height_m``: see :func:`kernels.roughness_factor` for the
+    two-step log-law conversion that replaces the power law.
+
+    WHAT THE FIX CHANGED, MEASURED. On the 50-county footprint (54,201
+    county-days, 43 synoptic and 493 convective event-days, identical
+    before and after):
+
+      - The hazard index's AUC is UNCHANGED to six decimals: -0.000001 on
+        synoptic, -0.000001 on convective. The reason is geometric rather
+        than reassuring - across 50 flat Oklahoma and Kansas counties the
+        exposure factor is nearly uniform, so correcting it is nearly a
+        global rescale, and AUC is invariant under any monotone transform.
+        Expect this fix to MOVE the ranking where terrain actually varies -
+        mountains, coastlines - and to do nothing on a plain.
+      - The design reference in :class:`NormalisationConfig` stopped
+        binding entirely: five warnings became zero. Before the fix it was
+        exceeded on 0.478 % to 15.264 % of a panel's county-days with a
+        maximum of 4468 Pa. A 50 m/s design gust should be a rare extreme,
+        not an ordinary Tuesday, and now it is.
+      - ``exceedance_count_7d`` went DEGENERATE on daily input: identically
+        zero over all 54,201 rows for both the ASOS-daily and gridMET-daily
+        arms, so the validation harness now returns NaN for it rather than
+        a score - the "refuse to score a predictor that does not vary"
+        guard firing correctly. The hourly arm fires on 170 rows. This
+        costs the hazard nothing because the term carries weight 0.0, but
+        it says plainly that the term's 0.6338 AUC was earned on inflated
+        speeds: the 25 m/s threshold used to be reached by an ORDINARY
+        6 m/s wind once a 2.75x gain was applied to it.
+
+    AND IT EXPOSED A LARGER DEFECT, NOW ALSO FIXED. The adjusted gust was
+    maxing at 24.70 m/s where the RAW observed gust reached 38.58 - the
+    output smaller than its own input - because the 99th-percentile
+    outlier clip in pipeline Section 2 flattened the windiest ~542 rows of
+    54,201 into one tied value, 13x the 43 synoptic event-days. See
+    ``outlier_percentile_low`` / ``_high`` below: it is off by default now,
+    and the reason it had to go is that it made a day's value depend on
+    weather that came AFTER it.
+
+    WHERE THE AMPLIFICATION FIX SHOWED UP AND WHERE IT DID NOT. On the
+    312,360-county-day storm-events footprint (637 wind event-days,
+    identical before and after) the wind index gained AUC 0.9083 -> 0.9146
+    and average precision 0.0477 -> 0.0559, and NO other hazard's score
+    moved by so much as 1e-9 - the control that says this was the wind
+    exposure chain and nothing else. On the 50-county Oklahoma/Kansas
+    footprint the same fix moved AUC by -0.000001, because across 50 flat
+    counties the exposure factor is nearly uniform and correcting it is
+    nearly a global rescale, which AUC cannot see. Same fix, same code,
+    two footprints, two answers - and the difference is terrain, exactly as
+    predicted before either run.
+
+    TWO SIBLINGS OF THAT DEFECT ARE STILL OPEN, both the same shape - an
+    amplification applied unconditionally where the sign depends on
+    something the model is not looking at. They are left alone here so
+    this change stays attributable, and because each needs an input the
+    pipeline does not currently pass:
+
+    1. ``f_s`` takes the slope MAGNITUDE and nothing else, so a valley
+       floor is amplified exactly like a ridge crest. ASCE 7's topographic
+       factor applies at crests and escarpments; a lee slope sees reduced
+       wind, not increased. The fix needs topographic POSITION, which the
+       terrain foundation already computes as TPI. Bounded at ``f_s_max``,
+       and about 1.26 at a 30 degree slope, so it is a smaller error than
+       the roughness one was - but it has the same wrong sign in half the
+       terrain it touches.
+    2. ``f_c`` (see :class:`CoastalAmplificationConfig`) takes marine
+       exposure and nothing else, so it amplifies a coastal cell
+       regardless of WIND DIRECTION. An offshore wind there has a land
+       fetch and should not be amplified at all. Reaches 1.3 at the
+       shoreline. The direction is available - the pipeline already
+       carries it for the vector decomposition - so this one is a wiring
+       question rather than a missing input.
+    """
 
     z_ref_m: float = Field(default=10.0, gt=0, description="Reference height in meters")
-    beta: float = Field(default=0.15, ge=0.1, le=0.3, description="Roughness exponent")
+
+    #: Roughness the incoming wind is referenced TO, metres. 0.03 m is open
+    #: country - the WMO standard exposure for a surface anemometer and
+    #: ASCE 7's Exposure C. Both the ASOS observations and the gridMET
+    #: field represent that exposure, so the factor is 1.0 for a cell that
+    #: matches it and the correction only acts on the DIFFERENCE.
+    z0_reference_m: float = Field(default=0.03, gt=0)
+
+    #: Height, metres, at which the flow is taken to have forgotten the
+    #: surface, so the two sites can be matched there. 60 m is the standard
+    #: choice in ESDU 82026 and WAsP. Must exceed ``z_ref_m``.
+    blending_height_m: float = Field(default=60.0, gt=0)
+
     gamma: float = Field(default=0.5, gt=0, description="Slope amplification coefficient")
     z0_min: float = Field(default=0.0001, gt=0)
     z0_max: float = Field(default=2.0, gt=0)
     f_s_max: float = Field(default=2.0, description="Max slope factor")
     f_e_min: float = Field(default=0.5, description="Min exposure factor")
-    f_e_max: float = Field(default=3.0, description="Max exposure factor")
+
+    #: 2.0, not the 3.0 it was. With the roughness factor corrected, f_r
+    #: spans [0.619, 1.132] and f_s reaches 1.785 at a vertical slope, so
+    #: the product cannot exceed 2.021 - the bound now sits just above what
+    #: the physics can produce instead of three times the median. For
+    #: reference ASCE 7's topographic speed-up, 1 + K1*K2*K3, maxes near
+    #: 1.7 at a crest.
+    #:
+    #: A bound that BINDS is a signal, not a safety net: if this clips, the
+    #: inputs are wrong, because nothing in the chain can legitimately
+    #: reach it.
+    f_e_max: float = Field(default=2.0, description="Max exposure factor")
 
 
 class CoastalAmplificationConfig(BaseModel):
@@ -398,6 +517,67 @@ class WindHazardModelConfig(BaseModel):
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     fatigue: FatigueConfig = Field(default_factory=FatigueConfig)
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
-    outlier_percentile_low: float = Field(default=1.0, ge=0, le=50)
-    outlier_percentile_high: float = Field(default=99.0, ge=50, le=100)
+    #: OFF BY DEFAULT (0 / 100 makes :func:`kernels.clip_outliers` a no-op,
+    #: because the bounds become the series minimum and maximum). It used
+    #: to be 1 / 99, and that was wrong for three separate reasons.
+    #:
+    #: 1. IT MADE THE HAZARD TIME-WINDOW DEPENDENT, which is the decisive
+    #:    one and needs no reference to any score. The clip is per series,
+    #:    so a cell's bound is its OWN 99th percentile. Scoring the same
+    #:    300 days with and without a later storm in the record changed 7
+    #:    of them, by up to 10.14 Pa: a January value moved because of
+    #:    December weather. That is the same comparability violation as
+    #:    per-run min-max normalisation - see
+    #:    :class:`NormalisationConfig` - only in time rather than space,
+    #:    and it is asserted against in
+    #:    ``test_wind_cadence.py::TestTheClipDoesNotLookAhead``.
+    #: 2. IT TIED THE TOP OF THE RANKING, WHERE THE LABEL LIVES. On the
+    #:    54,201-county-day footprint the clip flattened the windiest ~542
+    #:    rows into one value - 13x the 43 synoptic event-days. The
+    #:    adjusted gust maxed at 24.70 m/s while the raw observed gust
+    #:    reached 38.58, i.e. the output was smaller than its own input.
+    #: 3. ITS APPARENT BENEFIT WAS AN ARTEFACT. With the clip, the synoptic
+    #:    ``asos_hourly`` index scored AP 0.0320 against the raw gust's
+    #:    0.0212 - the index beating the measurement it is derived from,
+    #:    which is the same information-leak signature that exposed the
+    #:    min-max normalisation. Removing the clip drops it to exactly
+    #:    0.0212, the honest value.
+    #:
+    #: Measured on the better-powered convective arm (493 event-days),
+    #: removing it GAINS average precision outright: ``asos_daily``
+    #: 0.0389 -> 0.0511 and ``asos_hourly`` 0.0401 -> 0.0511, both landing
+    #: exactly on raw ASOS peak gust. The clip was the only thing making
+    #: the index worse than its own input.
+    #:
+    #: And on the 312,360-county-day storm-events footprint (637 wind
+    #: event-days), removing it moved the index AUC 0.9146 -> 0.9163 but
+    #: average precision 0.0559 -> 0.0683 - SEVEN TIMES the gain in AP
+    #: than in AUC. That ratio is the point: average precision is
+    #: dominated by the top of the ranking, which is exactly what a
+    #: percentile clip ties, while AUC averages over every threshold pair
+    #: and barely registers it. No other hazard's score moved.
+    #:
+    #: Cumulative effect of the three wind fixes on that footprint, for
+    #: the index against the ``wind_speed_max`` baseline's 0.930 / 0.0782::
+    #:
+    #:     fixed-reference normalisation   0.9083   0.0477
+    #:     + corrected roughness factor    0.9146   0.0559
+    #:     + percentile clip off           0.9163   0.0683
+    #:
+    #: The AP gap to the baseline closed from 0.0305 to 0.0099. The index
+    #: still LOSES, and is still rejected - but it is no longer losing
+    #: because of defects in its own exposure chain.
+    #:
+    #: What still catches bad data: :func:`kernels.validate_wind_speed`'s
+    #: physical ceiling, which is cadence- and record-independent, and
+    #: :func:`sources.asos.quality_control` at the reader. The percentile
+    #: clip was never the instrument check - ``_outlier_percentiles`` says
+    #: so explicitly - which is exactly why it should not have been
+    #: destroying real extremes.
+    #:
+    #: The cadence rescaling in ``_outlier_percentiles`` is kept and still
+    #: correct for anyone who sets these deliberately; it is simply not on
+    #: by default.
+    outlier_percentile_low: float = Field(default=0.0, ge=0, le=50)
+    outlier_percentile_high: float = Field(default=100.0, ge=50, le=100)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
