@@ -1039,3 +1039,258 @@ class TestAllowEmptyIsOptIn:
         assert {"station", "timestamp", "wind_mps", "gust_mps"} <= set(
             obs.columns,
         )
+
+
+KT = asos.KNOTS_TO_MPS
+
+
+def _series(station, values, *, start="2016-12-18 06:00", freq="20min"):
+    """A station's wind series from (sknt, gust) pairs, in knots.
+
+    ``None`` is a blank gust, which is what the archive sends when nothing
+    gusty happened - NOT a zero.
+    """
+    stamps = pd.date_range(start, periods=len(values), freq=freq)
+    return pd.DataFrame({
+        "station": station,
+        "timestamp": stamps,
+        "wind_mps": [s * KT for s, _ in values],
+        "gust_mps": [np.nan if g is None else g * KT for _, g in values],
+    })
+
+
+class TestQualityControl:
+    """The archive is not quality-controlled and its errors sit at the top.
+
+    Every case here is taken from the validation cache, not invented: WDG
+    (Enid Woodring, OK) and EHA (Elkhart, KS) emit isolated sustained winds
+    of 40-174 knots, and two rows carry gusts of 99 and 200 knots against
+    sustained winds of 10 and 15.
+    """
+
+    def test_an_isolated_sustained_wind_with_no_gust_is_rejected(self) -> None:
+        """WDG 2016-11-01: 174 kt between 17 kt neighbours, no gust."""
+        frame = _series("WDG", [
+            (11, None), (10, None), (9, None), (12, None), (8, None),
+            (174, None),
+            (10, None), (14, None), (11, None), (9, None), (12, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["sustained_no_gust"] == 1
+        assert np.isnan(clean.loc[5, "wind_mps"])
+        # Everything else is untouched - this is a surgical rejection.
+        assert clean["wind_mps"].notna().sum() == len(frame) - 1
+
+    def test_two_adjacent_corrupt_values_do_not_shield_each_other(self) -> None:
+        """The case that defeats a pairwise neighbour test.
+
+        WDG reported 67 kt at 12:50 and 127 kt at 13:50 on 2016-12-18. As
+        each other's neighbour the ratios are 1.9 and 0.53, so a comparison
+        against the adjacent observations clears BOTH. A rolling median over
+        11 observations is unmoved by two contaminated ones.
+        """
+        frame = _series("WDG", [
+            (11, None), (9, None), (6, None), (8, None), (7, None),
+            (67, None), (127, None),
+            (15, None), (7, None), (9, None), (11, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["sustained_no_gust"] == 2
+        assert np.isnan(clean.loc[5, "wind_mps"])
+        assert np.isnan(clean.loc[6, "wind_mps"])
+
+    def test_a_real_convective_gust_is_kept(self) -> None:
+        """A microburst is isolated too, which is why the gust is exempt.
+
+        GLD 2017-06-28: 54 kt gust on a 15 kt mean, one observation, issued
+        as a SPECIAL *because* it happened. An isolated-spike test on the
+        gust series removes 19 of these to catch 2 bad ones.
+        """
+        frame = _series("GLD", [
+            (12, None), (10, None), (13, None), (11, None), (14, None),
+            (15, 54),
+            (12, None), (10, None), (11, None), (13, None), (9, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["values_rejected"] == 0
+        assert clean.loc[5, "gust_mps"] == pytest.approx(54 * KT)
+
+    def test_a_gust_below_its_own_sustained_wind_blames_the_isolated_one(
+        self,
+    ) -> None:
+        """WDG 2016-09-12: a 161 kt mean beside a 24 kt gust.
+
+        A gust is the PEAK of the window the mean describes, so it cannot be
+        lower. The local baseline says which of the two lies - here the mean
+        is 8x its surroundings and the gust is ordinary.
+        """
+        frame = _series("WDG", [
+            (18, 25), (20, 26), (19, 24), (21, 27), (20, 25),
+            (161, 24),
+            (20, 26), (18, 24), (19, 25), (20, 27), (21, 26),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["gust_below_sustained"] == 1
+        assert np.isnan(clean.loc[5, "wind_mps"]), "the mean is the liar"
+        assert clean.loc[5, "gust_mps"] == pytest.approx(24 * KT), (
+            "the gust is ordinary for this station and must survive"
+        )
+
+    def test_a_gust_below_an_ordinary_sustained_wind_blames_the_gust(
+        self,
+    ) -> None:
+        """WDG 2015-10-19: a 21 kt mean with a 2 kt gust.
+
+        The mirror of the case above, and the reason the rule needs the
+        baseline to resolve it rather than always blaming one field.
+        """
+        frame = _series("WDG", [
+            (14, 20), (15, 21), (16, 22), (14, 20), (15, 21),
+            (21, 2),
+            (16, 22), (15, 20), (14, 21), (16, 23), (15, 22),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["gust_below_sustained"] == 1
+        assert np.isnan(clean.loc[5, "gust_mps"]), "the gust is the liar"
+        assert clean.loc[5, "wind_mps"] == pytest.approx(21 * KT)
+
+    def test_an_extreme_gust_needs_a_supporting_mean(self) -> None:
+        """HLC 2015-02-24: a 99 kt gust on a 10 kt mean.
+
+        A 2-minute mean of 10 kt cannot contain a 99 kt peak. A 40 kt gust
+        on a 3 kt mean CAN, and that ratio is larger - which is why the rule
+        is gated on the gust's absolute size, not on the ratio alone.
+        """
+        frame = _series("HLC", [
+            (10, None), (9, None), (8, None), (10, None), (9, None),
+            (10, 99),
+            (8, None), (9, None), (7, None), (10, None), (9, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["gust_unsupported"] == 1
+        assert np.isnan(clean.loc[5, "gust_mps"])
+        assert clean.loc[5, "wind_mps"] == pytest.approx(10 * KT)
+
+    def test_a_high_gust_factor_on_a_small_gust_is_kept(self) -> None:
+        """TQH 2014-10-02: 3 kt sustained, 40 kt gust - a ratio of 13.3.
+
+        Identical to WDG's corrupt 15/200 as a ratio, and real. This is why
+        a gust-factor ceiling alone cannot do the job.
+        """
+        frame = _series("TQH", [
+            (4, None), (3, None), (5, None), (4, None), (3, None),
+            (3, 40),
+            (4, None), (5, None), (3, None), (4, None), (5, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["values_rejected"] == 0
+        assert clean.loc[5, "gust_mps"] == pytest.approx(40 * KT)
+
+    def test_a_sustained_windstorm_is_kept(self) -> None:
+        """A genuine windstorm is NOT isolated - the baseline rises with it.
+
+        This is what stops the rule deleting real high winds: 45 kt in the
+        middle of a 40 kt event is 1.1x its baseline, not 3x.
+        """
+        frame = _series("DDC", [
+            (38, None), (40, None), (42, None), (39, None), (41, None),
+            (45, None),
+            (43, None), (40, None), (38, None), (41, None), (39, None),
+        ])
+        clean, report = asos.quality_control(frame)
+        assert report["values_rejected"] == 0
+        assert clean["wind_mps"].notna().all()
+
+    def test_a_duplicate_row_cannot_keep_a_rejected_value(self) -> None:
+        """Overlapping cache windows duplicate rows, and the verdict must
+        reach every copy.
+
+        A NaN gust never equals itself, so de-duplicating on the whole row
+        leaves these behind. An earlier version flagged only the first copy
+        and left the archive maximum at exactly the 174 kt it removed.
+        """
+        frame = _series("WDG", [
+            (11, None), (10, None), (9, None), (12, None), (8, None),
+            (174, None),
+            (10, None), (14, None), (11, None), (9, None), (12, None),
+        ])
+        doubled = pd.concat([frame, frame.iloc[[5]]], ignore_index=True)
+        clean, _ = asos.quality_control(doubled)
+        assert np.isnan(clean.loc[5, "wind_mps"])
+        assert np.isnan(clean.loc[len(frame), "wind_mps"]), (
+            "the duplicate carries the same corrupt value"
+        )
+        assert clean["wind_mps"].max() == pytest.approx(14 * KT)
+
+    def test_quality_control_runs_before_the_gust_fallback(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """The ordering that decides whether this works at all.
+
+        ``gust_mps`` is filled from the sustained wind where no gust was
+        reported, so a corrupt sustained value is COPIED into the gust and
+        becomes the day's peak. 20 of the corrupt values measured report no
+        gust, so running the QC afterwards would clean the field nobody
+        reads and leave the one the hazard does.
+        """
+        rows = ["station,valid,sknt,gust,drct"]
+        speeds = [11, 10, 9, 12, 8, 174, 10, 14, 11, 9, 12]
+        for i, s in enumerate(speeds):
+            stamp = pd.Timestamp("2016-11-01 06:00") + pd.Timedelta(minutes=20 * i)
+            rows.append(f"WDG,{stamp:%Y-%m-%d %H:%M},{s:.2f},,270.00")
+        monkeypatch.setattr(asos, "_get", lambda url, *, timeout_s: "\n".join(rows) + "\n")
+        obs = asos.fetch_observations(
+            ["WDG"], pd.Timestamp("2016-11-01"), pd.Timestamp("2016-11-02"),
+            cache_dir=tmp_path,
+        )
+        assert obs["gust_mps"].max() == pytest.approx(14 * KT), (
+            "174 kt reached the gust column through the fallback"
+        )
+        assert obs["wind_mps"].max(skipna=True) == pytest.approx(14 * KT)
+
+    def test_raw_feed_is_available_for_inspection(
+        self, tmp_path, monkeypatch,
+    ) -> None:
+        """Opting out must return the corruption, so it can be studied."""
+        rows = ["station,valid,sknt,gust,drct"]
+        speeds = [11, 10, 9, 12, 8, 174, 10, 14, 11, 9, 12]
+        for i, s in enumerate(speeds):
+            stamp = pd.Timestamp("2016-11-01 06:00") + pd.Timedelta(minutes=20 * i)
+            rows.append(f"WDG,{stamp:%Y-%m-%d %H:%M},{s:.2f},,270.00")
+        monkeypatch.setattr(asos, "_get", lambda url, *, timeout_s: "\n".join(rows) + "\n")
+        obs = asos.fetch_observations(
+            ["WDG"], pd.Timestamp("2016-11-01"), pd.Timestamp("2016-11-02"),
+            cache_dir=tmp_path, quality_control_reports=False,
+        )
+        assert obs["wind_mps"].max() == pytest.approx(174 * KT)
+
+    def test_missing_columns_raise(self) -> None:
+        """Rather than silently returning the frame unchecked."""
+        with pytest.raises(ValueError, match="quality_control needs"):
+            asos.quality_control(pd.DataFrame({"station": ["A"]}))
+
+    def test_an_empty_frame_is_returned_unchanged(self) -> None:
+        """A station with no coverage is normal, not an error."""
+        empty = _series("PVD", []).iloc[:0]
+        clean, report = asos.quality_control(empty)
+        assert clean.empty
+        assert report["values_rejected"] == 0
+
+    def test_the_report_names_the_offending_stations(self) -> None:
+        """A single total hides that the faults are concentrated.
+
+        In the validation archive WDG and EHA account for all but two of the
+        rejections, which points at a sensor rather than at weather. An
+        operator needs the station, not just the count.
+        """
+        bad = _series("WDG", [
+            (11, None), (10, None), (9, None), (12, None), (8, None),
+            (174, None),
+            (10, None), (14, None), (11, None), (9, None), (12, None),
+        ])
+        fine = _series("PVD", [(12, 18)] * 11, start="2016-12-18 06:00")
+        clean, report = asos.quality_control(
+            pd.concat([bad, fine], ignore_index=True),
+        )
+        assert report["by_station"] == {"WDG": 1}
+        assert clean["wind_mps"].notna().sum() == len(bad) + len(fine) - 1
