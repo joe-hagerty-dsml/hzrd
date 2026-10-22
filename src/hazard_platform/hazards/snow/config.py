@@ -174,10 +174,32 @@ class ExecutionConfig(BaseModel):
     max_cells_per_panel: int = Field(default=1024, ge=1)
 
 
+class NormalisationConfig(BaseModel):
+    """Fixed reference for the index (replaces per-run min-max).
+
+    THE REFERENCE IS A DESIGN-LEVEL DAILY SNOW WATER EQUIVALENT. 50 mm of
+    SWE in a day is about 50 cm of settled snow at a 10:1 ratio - a major
+    storm, and the scale at which daily snow loading becomes a structural
+    question rather than a nuisance. ASCE 7 maps GROUND snow load, which is
+    a seasonal accumulation and the wrong quantity for a daily index; this
+    reference is stated as the engineering scale it is rather than borrowed
+    from a standard that measures something else.
+
+    Comparable between places and runs, which min-max is not. See
+    :func:`foundation.numerics.kernels.normalize_to_reference`.
+    """
+
+    swe_reference_mm: float = Field(
+        default=50.0, gt=0,
+        description="design-level daily snow water equivalent, mm",
+    )
+
+
 class SnowHazardModelConfig(BaseModel):
     """Complete snow accretion hazard model configuration."""
 
     model_version: str = "1.0.0"
+    normalisation: NormalisationConfig = Field(default_factory=NormalisationConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     wet_snow_band: WetSnowBandConfig = Field(default_factory=WetSnowBandConfig)
     phase: PhasePartitionConfig = Field(default_factory=PhasePartitionConfig)

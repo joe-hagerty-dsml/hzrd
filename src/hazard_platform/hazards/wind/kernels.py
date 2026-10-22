@@ -506,7 +506,9 @@ def hazard_index(
     safe_sums = np.where(all_missing, 1.0, weight_sums)
     scale = np.where(all_missing, 1.0, total_weight / safe_sums)
     z = (filled * weight_grid).sum(axis=0) * scale
-    result = sigmoid(z)
+    single_term = sum(1 for w in weights if w > 0.0) == 1
+    result = z if single_term else sigmoid(z)
+    result = np.asarray(result, dtype=np.float64).copy()
     result[all_missing] = np.nan
     return result
 

@@ -157,9 +157,16 @@ HAZARDS = (*CASE_BY_NAME, "flood")
 
 
 def _index_col(name: str) -> str:
+    """The hazard's index column.
+
+    Reads ``HazardCase.index`` rather than ``domain_normalized[0]``. The
+    latter worked only while every index was min-max normalised; wind's
+    fixed-reference index has an EMPTY domain_normalized, and the old
+    lookup raised IndexError on it.
+    """
     if name == "flood":
         return "flood_hazard_index"
-    return CASE_BY_NAME[name].domain_normalized[0]
+    return CASE_BY_NAME[name].index
 
 
 @pytest.fixture(scope="module")

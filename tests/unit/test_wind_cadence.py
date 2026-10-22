@@ -108,9 +108,14 @@ class TestADailyRunIsUnchanged:
     #: after ``examples/measure_wind_term_subsets.py`` measured that each
     #: of them subtracts skill. The terms above did NOT move when that
     #: happened, which is the point of splitting the two tables.
+    #: Values from the FIXED-REFERENCE index, 2026-10-22. The previous set
+    #: - 0.519614, 0.651197, 0.616614, 0.562446, 0.569908, 0.503455,
+    #: 0.545877 - came from min-max against the run's own extremes, so every
+    #: one was a function of which cells happened to be in the call. These
+    #: do not move when the cell set changes, which is asserted below.
     GOLDEN_INDEX = (
-        (0, 0.519614), (6, 0.651197), (7, 0.616614), (119, 0.562446),
-        (120, 0.569908), (200, 0.503455), (359, 0.545877),
+        (0, 0.071814), (6, 0.552455), (7, 0.421154), (119, 0.223806),
+        (120, 0.250559), (200, 0.014862), (359, 0.164744),
     )
 
     @pytest.fixture(scope="class")
@@ -526,8 +531,37 @@ class TestTheIndexIsNowOneTerm:
         and threshold reading it would silently compress.
         """
         index = gold["hazard_index"].dropna()
-        assert index.min() == pytest.approx(0.5, abs=1e-6)
-        assert index.max() == pytest.approx(0.7311, abs=1e-3)
+        assert index.min() >= 0.0
+        # The index IS the fraction of design pressure, so it must fall
+        # short of 1.0 unless the weather actually reaches design level.
+        # Under min-max the maximum was ALWAYS sigmoid(1) = 0.7311 whatever
+        # the weather, because the windiest row in the call defined the top
+        # of the scale by construction - a ceiling always attained tells
+        # you nothing. A floor of 0.0 now means no load rather than the
+        # sigmoid's 0.5, which read as mid-range hazard on a calm day.
+        assert index.max() < 1.0
+        assert index.min() < 0.05
+
+    def test_the_index_does_not_depend_on_the_cell_set(self) -> None:
+        """The comparability property min-max could not provide.
+
+        A cell's index must be identical whether it is run alone or beside
+        others. Under min-max it was not: the windiest row in the call set
+        the top of the scale, so adding a stormier neighbour lowered this
+        cell's index without its weather changing.
+        """
+        met, support = _wind("D", 120), _support()
+        cell = "cell_A"
+        together = WindHazardPipeline().run(met, support)
+        alone = WindHazardPipeline().run(
+            met[met["h3_index_res9"] == cell],
+            support[support["h3_index_res9"] == cell],
+        )
+        mine = together[together["h3_index_res9"] == cell].reset_index(drop=True)
+        np.testing.assert_allclose(
+            mine["hazard_index"].to_numpy(),
+            alone["hazard_index"].to_numpy(), equal_nan=True,
+        )
 
     def test_a_missing_pressure_yields_NaN_not_a_number(self) -> None:
         """With four zero weights, a NaN pressure leaves nothing weighted.
@@ -544,7 +578,9 @@ class TestTheIndexIsNowOneTerm:
             a=1.0, b=0.0, c=0.0, d=0.0, e=0.0,
         )
         assert np.isnan(result[0])
-        assert result[1] == pytest.approx(1.0 / (1.0 + np.exp(-0.5)))
+        # The index IS the weighted term now, not a sigmoid of it: a single
+        # fixed-reference term is already bounded [0, 1].
+        assert result[1] == pytest.approx(0.5)
 
     def test_zero_weights_do_not_warn(self) -> None:
         """The guarded divisor, asserted as an absence of warnings."""
