@@ -327,7 +327,16 @@ class HazardCase:
 
 
 CASES = [
-    HazardCase("thermal", ThermalHazardPipeline, ("thermal_hazard_index",)),
+    # Three globally-normalized columns: the combined index and the two
+    # SPLIT ARMS added 2026-10-21. Heat and cold are opposite hazards and a
+    # single scalar cannot rank both extremes at its top, so each arm gets
+    # its own min-max over the frame - which makes all three functions of
+    # the cell set, by design.
+    HazardCase("thermal", ThermalHazardPipeline, (
+        "thermal_hazard_index",
+        "thermal_heat_hazard_index",
+        "thermal_cold_hazard_index",
+    )),
     HazardCase("ice", IceHazardPipeline, ("ice_hazard_index",)),
     HazardCase("snow", SnowHazardPipeline, ("snow_hazard_index",)),
     HazardCase(

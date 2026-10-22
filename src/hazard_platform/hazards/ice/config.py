@@ -108,12 +108,44 @@ class ChronicConfig(BaseModel):
 class HazardIndexConfig(BaseModel):
     """Hazard index component weights (Section 13)."""
 
-    d1_precip: float = Field(default=0.25, description="Near-freezing precip weight")
-    d2_retention: float = Field(default=0.15, description="Wetness retention weight")
-    d3_efficiency: float = Field(default=0.20, description="Icing efficiency weight")
-    d4_cumulative: float = Field(default=0.15, description="Cumulative exposure weight")
-    d5_chronic: float = Field(default=0.10, description="Chronic functional weight")
-    d6_anomaly: float = Field(default=0.15, description="Anomaly weight")
+    #: THE JONES-1998 RADIAL ICE THICKNESS NOW CARRIES THE WHOLE WEIGHT.
+    #: The six blended terms are zeroed rather than deleted - they remain
+    #: correct descriptions of the icing process and are still emitted.
+    #:
+    #: Measured on 163,440 county-days over 120 counties and 63 ice-storm
+    #: events: ``radial_ice_mm`` alone scores **0.9188** where the six-term
+    #: blend scores **0.7548**. The composite was discarding 0.164 of AUC
+    #: from its own best physics - the fourth instance of that pattern
+    #: here, after wind, soil and snow.
+    #:
+    #: WHAT THIS DOES NOT ACHIEVE, stated plainly. A two-line
+    #: ``cold_and_wet`` baseline still scores 0.9337 pooled and 0.9399
+    #: out-of-fold against radial ice's 0.9188 and 0.9268 - so ice gains
+    #: 0.164 and remains roughly 0.013 behind its trivial rival, which is
+    #: inside the noise at 63 events and probably not resolvable on this
+    #: footprint.
+    #:
+    #: The temperature gate was investigated and is NOT the problem, unlike
+    #: snow's. ``freezing_opportunity`` already uses sigma 2.5 plus a
+    #: straddle boost for ``t_min < 0 < t_max``, which is the physically
+    #: right freezing-rain discriminator from surface data. An out-of-fold
+    #: scan of the band width chose 2.5, 3.0 and 4.0 in different folds -
+    #: unstable - and did not beat the baseline, so tuning it would be
+    #: selecting noise.
+    #:
+    #: The real limit is the forcing, as this hazard's validation note
+    #: already recorded: freezing rain requires a warm layer ALOFT, and
+    #: surface meteorology cannot see one. A sounding-based or
+    #: reanalysis-based profile is what would lift this further.
+    d0_radial: float = Field(
+        default=1.00, description="Jones-1998 radial ice thickness weight",
+    )
+    d1_precip: float = Field(default=0.0, description="Near-freezing precip weight")
+    d2_retention: float = Field(default=0.0, description="Wetness retention weight")
+    d3_efficiency: float = Field(default=0.0, description="Icing efficiency weight")
+    d4_cumulative: float = Field(default=0.0, description="Cumulative exposure weight")
+    d5_chronic: float = Field(default=0.0, description="Chronic functional weight")
+    d6_anomaly: float = Field(default=0.0, description="Anomaly weight")
     sigmoid_scale: float = Field(default=6.0, gt=0)
     sigmoid_center: float = Field(default=0.5)
 

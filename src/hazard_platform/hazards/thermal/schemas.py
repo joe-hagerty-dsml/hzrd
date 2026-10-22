@@ -53,6 +53,8 @@ HAZARD_DAILY_THERMAL = register(
         StructField("temperature_percentile", DoubleType(), True),
         # Final
         StructField("thermal_hazard_index", DoubleType(), True),
+        StructField("thermal_heat_hazard_index", DoubleType(), True),
+        StructField("thermal_cold_hazard_index", DoubleType(), True),
         # Coverage
         StructField("coverage_flag", BooleanType(), True),
         # Metadata

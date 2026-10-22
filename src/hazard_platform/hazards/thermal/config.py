@@ -81,6 +81,71 @@ class ChronicConfig(BaseModel):
 class HazardIndexConfig(BaseModel):
     """Hazard index component weights (Section 13)."""
 
+    #: SPLIT ARM WEIGHTS. Heat and cold are opposite hazards: measured
+    #: against NOAA Storm Events, ``mean_temperature`` scores 0.9783 on
+    #: Excessive Heat and 0.0584 on Extreme Cold - the same column is a
+    #: near-perfect predictor of one and a near-perfect ANTI-predictor of
+    #: the other. A single scalar index must therefore rank both the
+    #: hottest and the coldest days at its top, which is impossible, and
+    #: the combined index below loses to BOTH specialised baselines: 0.886
+    #: against ``temperature_max_c``'s 0.976, and 0.847 against
+    #: ``-temperature_min_c``'s 0.947.
+    #:
+    #: MEASURED END TO END through the pipeline, which is the number that
+    #: counts - 95 counties, 2012-2020, 118 heat and 108 cold events:
+    #:
+    #: ======  =========  =========  ========  ========  ========
+    #: arm     arm AUC    base AUC   arm AP    base AP   combined
+    #: ======  =========  =========  ========  ========  ========
+    #: heat    0.959      0.976      **0.0242**  0.0150  0.886
+    #: cold    0.936      0.947      **0.0561**  0.0217  0.847
+    #: ======  =========  =========  ========  ========  ========
+    #:
+    #: So the split is worth **+0.073 and +0.089 of AUC over the combined
+    #: index**, which was the point. Against the specialised baselines the
+    #: arms are BEHIND on AUC by 0.017 and 0.011 and substantially AHEAD on
+    #: average precision - by 61 % and 158 %. At a base rate near 0.0003,
+    #: AP is the metric an alerting threshold cares about and AUC averages
+    #: away; ice shows the same split verdict. Neither arm beats its
+    #: baseline outright, and that is stated rather than rounded.
+    #:
+    #: A PROTOTYPE PREDICTED +0.0131 FOR HEAT AND WAS WRONG. It scored
+    #: min-max of the county-MEAN temperature at 0.9783; the shipped arm
+    #: reaches 0.9591, because the pipeline normalises and squashes PER
+    #: CELL and the harness then averages to county-days -
+    #: ``mean(sigmoid(x)) != sigmoid(mean(x))``. The same trap that
+    #: invalidated a subset harness earlier the same day, fallen into
+    #: again: a prototype on aggregated gold is a different model, and only
+    #: a pipeline re-run settles it.
+    #:
+    #: WHERE THE REMAINING 0.017 PROBABLY SITS, measured but not yet
+    #: pursued: ``sigmoid_scale`` 6.0 maps the top tenth of the input range
+    #: into 0.036 of output (sigmoid(2.4)=0.917 to sigmoid(3)=0.953), so
+    #: the hottest days are compressed almost flat and their ordering does
+    #: not survive the cell average. A gentler scale would preserve it. The
+    #: sigmoid's job is bounding, not compression, and that is the next
+    #: thing to test.
+    #:
+    #: The selection chose the temperature term ALONE in every fold for
+    #: both arms, so the other six terms earn nothing here and carry zero
+    #: weight. They remain emitted as gold: diurnal range, solar loading
+    #: and the 30-day counts are real descriptions of the thermal regime.
+    #:
+    #: TWO THINGS MEASURED AND NOT YET SHIPPED, recorded so the next
+    #: attempt need not rediscover them. The cold label is literally
+    #: "Extreme Cold/WIND CHILL" and NWS wind chill from ``t_min`` and wind
+    #: scores **0.9501** against bare ``-t_min``'s 0.9473 - the physically
+    #: right quantity, which this pipeline cannot compute because it does
+    #: not read wind. And the only cold term besides temperature is a
+    #: THIRTY-DAY freeze count, far too slow for a daily event label; there
+    #: is no same-day cold magnitude in the term set at all.
+    h1_heat_magnitude: float = Field(default=1.00)
+    h2_solar: float = Field(default=0.0)
+    h3_hot_days: float = Field(default=0.0)
+    h4_cumulative: float = Field(default=0.0)
+    k1_cold_magnitude: float = Field(default=1.00)
+    k2_freeze_days: float = Field(default=0.0)
+
     c1_tmean: float = Field(default=0.15, description="Mean temperature weight")
     c2_diurnal: float = Field(default=0.10, description="Diurnal range weight")
     c3_solar: float = Field(default=0.10, description="Solar loading weight")
