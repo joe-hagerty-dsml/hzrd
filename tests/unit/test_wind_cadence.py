@@ -871,6 +871,27 @@ class TestTheCoastalGateInThePipeline:
             "treated as ONSHORE" in r.getMessage() for r in caplog.records
         ), "the fallback must announce itself"
 
+    def test_a_missing_wind_direction_also_announces_itself(
+        self, caplog,
+    ) -> None:
+        """The quiet half of the same fallback.
+
+        A NaN direction disables the onshore gate just as completely as a
+        missing bearing, and the first version of this warned only about
+        the bearing - so a footprint whose met frame carried no wind
+        direction would have run with an inert gate and said nothing. A
+        gate that is silently inert looks exactly like a gate that passed.
+        """
+        support = self._shore_support(180.0)
+        met = self._met(support, 0.0)
+        met["wind_direction_deg"] = np.nan
+        with caplog.at_level("WARNING"):
+            out = WindHazardPipeline().run(met, support)
+        assert out["coastal_factor"].iloc[0] == pytest.approx(1.3)
+        assert any(
+            "NO wind direction" in r.getMessage() for r in caplog.records
+        ), "an inert gate must announce itself"
+
     def test_an_inland_cell_does_not_warn(self) -> None:
         """No bearing is needed where the amplification cannot act."""
         support = _support().head(1).copy()

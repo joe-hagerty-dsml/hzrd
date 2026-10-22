@@ -129,6 +129,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import footprint_terrain
 from validate_drought_usdm import County, county_centroids
 from validate_tropical_cyclone import spread_or_nan
 
@@ -202,10 +203,24 @@ def select_counties(states: tuple[str, ...], per_state: int) -> list[County]:
 def support_frame(counties: list[County]) -> pd.DataFrame:
     """Per-county support, keyed on an H3 cell at the centroid.
 
-    Terrain is left at the pipeline's defaults - see the module docstring.
+    TERRAIN IS MEASURED, not defaulted. This docstring used to say
+    "terrain is left at the pipeline's defaults", and the consequence was
+    that every county here had ``slope_deg`` absent (so the pipeline's
+    0.0 default removed the topographic term entirely) and sat at the
+    default 50 km from the coast - which is not a neutral placeholder but
+    a specific wrong claim, worth a marine exposure of exp(-0.1*50) on a
+    county 1,000 km inland.
+
+    ``footprint_terrain`` supplies measured coast geometry per cell and
+    county-aggregated 3DEP slope and TPI. ``z0_m`` stays at the
+    pipeline's default because that needs land cover, which is not read
+    here; it is the one input to the roughness correction that is still
+    uniform across this footprint, so that correction remains a global
+    rescale here and AUC cannot see it. Said plainly rather than left for
+    someone to infer from a flat score.
     """
     cells = [h3.latlng_to_cell(c.lat, c.lon, 9) for c in counties]
-    return pd.DataFrame({
+    frame = pd.DataFrame({
         "h3_index_res9": cells,
         "grid_cell_id": [c.fips for c in counties],
         "h3_res7": [h3.cell_to_parent(c, 7) for c in cells],
@@ -213,6 +228,7 @@ def support_frame(counties: list[County]) -> pd.DataFrame:
         "centroid_lat": [c.lat for c in counties],
         "centroid_lon": [c.lon for c in counties],
     })
+    return footprint_terrain.overlay(frame)
 
 
 def gridmet_wind(
