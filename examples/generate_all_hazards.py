@@ -42,6 +42,7 @@ import pandas as pd
 # examples/ must be importable whether this module is run directly or
 # imported by one of the render_* scripts.
 sys.path.insert(0, str(Path(__file__).parent))
+import footprint_terrain
 import real_support
 
 from hazard_platform.config.loader import load_domain_config
@@ -182,6 +183,30 @@ def _chem_frame(met: pd.DataFrame) -> pd.DataFrame:
 
 
 def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
+    """Wind support, with measured terrain wherever a reader has it.
+
+    The sweeps below are the FALLBACK, not the intent. Two of them were
+    actively misleading outside Rhode Island, which is what
+    ``footprint_terrain`` is for: measured against the 95-county
+    validation footprint, the swept ``slope_deg`` had a Spearman of
+    **-0.296** against the real thing - it ranked counties backwards,
+    handing California 1.1 degrees and Oklahoma 4.1 where the measured
+    values are 16.3 and 2.0 - and the ``distance_to_coast_km`` formula,
+    which is fitted to Rhode Island's longitude, put a California county
+    7.3 km from the Pacific at 2,080 km inland, an error of 286x. Worst
+    of all it gave ALL 95 counties a marine exposure above 0.01 where
+    only 16 have any, so Colorado and Montana were collecting a coastal
+    wind amplification.
+
+    ORDER MATTERS HERE. ``footprint_terrain`` runs FIRST because it both
+    DECLARES and coarsely fills the columns; ``_with_real`` then refines
+    them per cell where a reader reaches. That precedence is deliberate -
+    per-cell beats county-mean - and it only works in this order because
+    ``real_support.overlay`` touches a column solely when the frame
+    already defines it. ``tpi_500m`` and ``nearest_coast_bearing_deg``
+    were never declared by anything, so no overlay could ever have
+    populated them and the gates that read them could not have acted.
+    """
     s = grid.copy()
     s["elevation_m"] = np.linspace(20.0, 95.0, len(s))
     s["slope_deg"] = np.linspace(0.5, 4.5, len(s))
@@ -189,6 +214,7 @@ def _wind_support(grid: pd.DataFrame) -> pd.DataFrame:
     s["distance_to_coast_km"] = (30.0 - (s["centroid_lon"] + 71.5) * 40.0).clip(lower=1.0)
     s["marine_exposure"] = (30.0 / s["distance_to_coast_km"]).clip(upper=1.0)
     s["gust_factor"] = 1.7
+    s = footprint_terrain.overlay(s)
     return _with_real(s)
 
 
