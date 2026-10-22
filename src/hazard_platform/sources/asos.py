@@ -119,6 +119,28 @@ KNOTS_TO_MPS = 1852.0 / 3600.0
 #: series ONLY, where a value that rises and falls by 3x inside three hours is
 #: not meteorology, and the gust is judged by a different rule (below).
 
+#: WHAT THE QUALITY CONTROL IS WORTH, MEASURED. Running
+#: ``examples/validate_wind_asos.py`` with and without ``--raw-asos`` scores
+#: both on IDENTICAL rows (25,794 county-days, 24 counties, 21 stations, 20
+#: synoptic and 236 convective event-days), so the difference is the QC and
+#: not the footprint moving. The gridMET arms move by exactly 0.0000, which
+#: is the control that says the comparison isolates ASOS.
+#:
+#: The effect on the scores is INDISTINGUISHABLE FROM NOISE, and it costs a
+#: little AUC. On synoptic, ASOS peak gust goes 0.8359 -> 0.8306 (-0.0053)
+#: and the hourly index 0.8350 -> 0.8303; on convective the AUC falls by
+#: 0.0015 while average precision RISES, peak gust 0.0411 -> 0.0459. A
+#: by-state spread of 0.045-0.072 is an order of magnitude larger than any
+#: of these, and the average precision moving in opposite directions on the
+#: two arms is what noise looks like.
+#:
+#: That is not an argument for keeping the corrupt values. Retaining reports
+#: of 174 and 200 knots to buy 0.005 of AUC on 20 events would be fitting to
+#: noise in data already shown to be impossible. What the QC actually buys
+#: is a physical scale: the ASOS arm's peak dynamic pressure drops from 3173
+#: to 1813 Pa, so the fixed design reference in ``hazards.wind.config`` means
+#: something again - a 174 kt report saturates any reference ever chosen.
+
 #: Minimum sustained wind, knots, before the spike test will consider a value
 #: at all. Ordinary gusty weather must never be a candidate.
 QC_SPIKE_FLOOR_KT = 40.0
