@@ -154,6 +154,22 @@ class HazardIndexConfig(BaseModel):
     #: would settle it, and is the only thing that can promote this past a
     #: proxy correlation.
     #:
+    #: WHY THIS LABEL CANNOT BE WON, measured rather than argued. The soil
+    #: model predicts a STATE - how saturated the profile is - and the label
+    #: is an EVENT. Their timescales are incompatible: the lag-1
+    #: autocorrelation of ``anomaly_theta`` is **0.944** while the
+    #: precipitation that drives flood reports is **0.191**. A predictor
+    #: that smooth cannot rank instantaneous events within a county however
+    #: it is weighted, and no reweighting changes an autocorrelation.
+    #:
+    #: Bending soil toward the label would mean adding a same-day rainfall
+    #: interaction, which is the flood hazard - this platform already has
+    #: one. The honest fix is the right exam: measured soil moisture (SCAN,
+    #: USCRN, SMAP L4, or NOAA CPC's operational analysis, which is
+    #: reachable without authentication). That is the only thing that can
+    #: promote this past a proxy correlation, and it is why no model change
+    #: was made on 2026-10-22 when the question was asked again.
+    #:
     #: One suspicion was checked and refused. On a flood-report label the
     #: soil term that most resembles precipitation should win for the wrong
     #: reason - but it does not: ``anomaly_theta`` correlates with
