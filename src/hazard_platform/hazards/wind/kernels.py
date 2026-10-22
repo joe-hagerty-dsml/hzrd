@@ -163,14 +163,67 @@ def roughness_factor(
     return up * down
 
 
+def topographic_position_weight(
+    tpi_m: NDArray[np.float64],
+    reference_m: float = 20.0,
+) -> NDArray[np.float64]:
+    """Where on the hillslope a cell sits, as ``tanh(TPI / reference)``.
+
+    ``+1`` on a prominent ridge or spur, ``-1`` in a deep hollow, ``0`` on
+    a uniform slope *at any steepness*. TPI is elevation minus the mean of
+    a surrounding neighbourhood, in metres, from
+    :func:`foundation.terrain.raster_kernels.topographic_position_index`.
+
+    ``reference_m`` is the prominence at which the weighting saturates.
+    20 m is picked from two places that agree: ASCE 7 applies its
+    topographic factor only where the hill height H exceeds roughly 4.5 to
+    18 m (the threshold depends on exposure category), and measured over
+    333 real gauge cells the 95th percentile of ``|tpi_500m|`` is 20.86 m.
+    A consequence worth stating plainly - most cells have small TPI, so
+    most cells get almost NO speed-up, which is exactly what the standard
+    says: Kzt is 1.0 unless the site is on a hill that qualifies.
+    """
+    if reference_m <= 0:
+        raise ValueError("reference_m must be positive")
+    return np.tanh(np.asarray(tpi_m, dtype=np.float64) / reference_m)
+
+
 def slope_factor(
     slope_rad: NDArray[np.float64],
     gamma: float = 0.5,
     f_s_max: float = 2.0,
+    position: NDArray[np.float64] | float = 1.0,
+    f_s_min: float = 1.0,
 ) -> NDArray[np.float64]:
-    """Slope amplification factor ``f_s = clip(1 + gamma * S, 1, f_s_max)``."""
-    f_s = 1.0 + gamma * slope_rad
-    return np.clip(f_s, 1.0, f_s_max)
+    """Topographic speed-up ``f_s = clip(1 + gamma*S*P, f_s_min, f_s_max)``.
+
+    ``S`` is slope in radians, ``P`` the topographic position weight from
+    :func:`topographic_position_weight`.
+
+    WHY POSITION IS NOT OPTIONAL. Without ``P`` this amplified on slope
+    MAGNITUDE alone, so a valley floor was sped up exactly like a ridge
+    crest. Measured over 333 real gauge cells, 50.2 % sit on a ridge
+    (TPI > 0) and 49.5 % in a hollow - so the sign was wrong for about half
+    the terrain it touched. ASCE 7's topographic factor applies at crests
+    and escarpments; a lee slope or a hollow is sheltered, not accelerated.
+
+    ``S * P`` and not ``P`` alone: flat ground gets no speed-up whatever
+    its position, which is right - a broad plateau has no local
+    acceleration, and the standard's speed-up is driven by the slope the
+    flow has to climb.
+
+    ``f_s_min`` admits a modest shelter credit below 1.0. A design code
+    would refuse it (ignoring shelter is the conservative error), but this
+    model is ranked against observed damage, and asserting that a hollow
+    is as windy as a crest throws away real discrimination. The credit is
+    deliberately small because shelter is direction- and scale-dependent
+    and only the POSITION is modelled here.
+
+    ``position`` defaults to 1.0, reproducing the position-blind
+    behaviour exactly; the pipeline warns when it falls back to that.
+    """
+    f_s = 1.0 + gamma * slope_rad * position
+    return np.clip(f_s, f_s_min, f_s_max)
 
 
 def exposure_factor(
@@ -213,9 +266,37 @@ def coastal_amplification(
     alpha: float = 0.3,
     f_c_min: float = 1.0,
     f_c_max: float = 1.5,
+    onshore: NDArray[np.float64] | float = 1.0,
 ) -> NDArray[np.float64]:
-    """Wind-specific coastal amplification ``f_c = clip(1 + alpha*M, fmin, fmax)``."""
-    f_c = 1.0 + alpha * m_exposure
+    """Coastal amplification ``f_c = clip(1 + alpha*M*A, fmin, fmax)``.
+
+    ``M`` is marine exposure, a distance decay. ``A`` is the onshore
+    alignment from
+    :func:`foundation.terrain.kernels.onshore_alignment` - the fraction of
+    the wind arriving off the water.
+
+    WHY THE DIRECTION TERM IS NOT OPTIONAL PHYSICS. Without ``A`` this
+    amplified a coastal cell by up to 1.3 whatever the wind was doing, so
+    an OFFSHORE gale - air that has crossed tens of kilometres of land to
+    reach the coast - was given the same marine fetch bonus as an onshore
+    one. The amplification exists because an unobstructed sea fetch has
+    no roughness to slow the flow; that is a statement about where the air
+    came FROM, and it is simply false for half the wind rose.
+
+    ``A`` SCALES THE BONUS, IT DOES NOT GATE THE WIND. At ``A = 0`` this
+    returns 1.0 - no amplification - and never 0. An offshore gale is
+    still a gale. Hard-zeroing a wind on a direction test is what
+    destroyed the tropical cyclone surge term, which zeroed 36 % of its
+    days; the floor here is neutral by construction, so the worst this
+    can do to a day is decline to amplify it.
+
+    ``onshore`` defaults to 1.0, which reproduces the direction-blind
+    behaviour exactly. That default is the CONSERVATIVE reading - every
+    wind treated as onshore - and the pipeline warns when it falls back
+    to it on cells where the amplification actually acts, because silently
+    assuming the worst case is still assuming.
+    """
+    f_c = 1.0 + alpha * m_exposure * onshore
     return np.clip(f_c, f_c_min, f_c_max)
 
 

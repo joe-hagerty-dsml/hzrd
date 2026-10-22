@@ -55,10 +55,14 @@ Foundation delegations
 - monthly climatology / anomaly / percentile
                                     -> ``foundation.climatology.kernels.*``
 
+- ``onshore_alignment``             -> ``foundation.terrain.kernels``
+                                       ``.onshore_alignment`` (shared with
+                                       the wind hazard's coastal gate)
+
 Salt-spray-specific physics kept local: the whitecap source function, the
-onshore-alignment gate, the wind-stretched inland transport, the
-dry/wet deposition split, the washoff efficiency, the surface salt-load
-recursion, the favorability composite and the final hazard index.
+wind-stretched inland transport, the dry/wet deposition split, the washoff
+efficiency, the surface salt-load recursion, the favorability composite and
+the final hazard index.
 """
 
 from __future__ import annotations
@@ -151,13 +155,22 @@ def onshore_alignment(
     narrows the acceptance lobe, reflecting that aerosol transport is
     concentrated in the downwind sector rather than spread over a
     half-plane.
+
+    Delegates to :func:`foundation.terrain.kernels.onshore_alignment`. The
+    wind hazard needs the same geometry to gate its coastal amplification,
+    and a second copy is how this codebase acquired four divergent
+    sigmoids; verified bitwise identical to the previous local body before
+    the delegation was made.
+
+    Note what does NOT transfer with the geometry. Here a zero is a hard
+    zero - an offshore gale delivers no salt. In the wind hazard it must
+    not be, because an offshore gale is still a gale; there the alignment
+    scales the coastal AMPLIFICATION, which falls to 1.0 and never to
+    zero.
     """
-    if exponent <= 0:
-        raise ValueError("exponent must be positive")
-    wind = np.nan_to_num(np.asarray(wind_direction_deg, dtype=np.float64), nan=0.0)
-    coast = np.asarray(coast_bearing_deg, dtype=np.float64)
-    delta = np.deg2rad(wind - coast)
-    return np.clip(np.maximum(np.cos(delta), 0.0) ** exponent, 0.0, 1.0)
+    return _terrain_kernels.onshore_alignment(
+        wind_direction_deg, coast_bearing_deg, exponent=exponent,
+    )
 
 
 def source_strength(

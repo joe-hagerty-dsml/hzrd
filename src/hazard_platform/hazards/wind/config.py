@@ -71,17 +71,32 @@ class TerrainAdjustmentConfig(BaseModel):
     and the reason it had to go is that it made a day's value depend on
     weather that came AFTER it.
 
-    WHERE THE AMPLIFICATION FIX SHOWED UP AND WHERE IT DID NOT. On the
+    WHERE THE AMPLIFICATION FIX SHOWED UP, AND WHY - CORRECTED. On the
     312,360-county-day storm-events footprint (637 wind event-days,
     identical before and after) the wind index gained AUC 0.9083 -> 0.9146
-    and average precision 0.0477 -> 0.0559, and NO other hazard's score
-    moved by so much as 1e-9 - the control that says this was the wind
-    exposure chain and nothing else. On the 50-county Oklahoma/Kansas
-    footprint the same fix moved AUC by -0.000001, because across 50 flat
-    counties the exposure factor is nearly uniform and correcting it is
-    nearly a global rescale, which AUC cannot see. Same fix, same code,
-    two footprints, two answers - and the difference is terrain, exactly as
-    predicted before either run.
+    and average precision 0.0477 -> 0.0559, with NO other hazard's score
+    moving by so much as 1e-9. On the 50-county Oklahoma/Kansas footprint
+    the same fix moved AUC by -0.000001.
+
+    An earlier version of this note attributed that difference to TERRAIN
+    VARIATION - the ranking moving where terrain varies and not on a
+    plain. Checked afterwards, the evidence does not support it. The
+    per-county median amplification on the storm-events footprint runs
+    min 0.841, p25 0.843, median 0.844, p75 0.850, max 1.355: three
+    quarters of those counties sit within one per cent of each other, so
+    for the bulk of them the correction was a near-global rescale too -
+    the same thing AUC cannot see in Oklahoma.
+
+    The mechanism that IS evidenced is the normalisation cap. Before the
+    fix 773 of 312,360 rows sat at or above the design reference and were
+    clipped to 1.0, tying the windiest rows together; after it, zero. On
+    the Oklahoma footprint only 0.012-0.195 % of rows were binding, so
+    there were almost no ties to release and almost nothing to gain. That
+    also explains the shape of the clip fix below, which moved average
+    precision seven times more than AUC: BOTH of these fixes earn their
+    gain by untying the top of the ranking, and the size of the gain
+    tracks how many rows were tied there rather than how varied the
+    terrain is.
 
     TWO SIBLINGS OF THAT DEFECT ARE STILL OPEN, both the same shape - an
     amplification applied unconditionally where the sign depends on
@@ -124,6 +139,31 @@ class TerrainAdjustmentConfig(BaseModel):
     z0_min: float = Field(default=0.0001, gt=0)
     z0_max: float = Field(default=2.0, gt=0)
     f_s_max: float = Field(default=2.0, description="Max slope factor")
+
+    #: Shelter credit floor for the slope factor. Was implicitly 1.0, which
+    #: forbade any sheltering - so a hollow could only ever be as windy as
+    #: flat ground, never less. 0.8 admits a modest credit, deliberately
+    #: small because shelter is direction- and scale-dependent and only
+    #: the topographic POSITION is modelled. A design code would refuse
+    #: the credit entirely (ignoring shelter is the conservative error);
+    #: this model is ranked against observed damage, where asserting a
+    #: hollow is as windy as a crest throws away real discrimination.
+    f_s_min: float = Field(default=0.8, gt=0, le=1.0)
+
+    #: Which TPI radius gates the speed-up. ASCE 7's topographic factor is
+    #: driven by a hill of horizontal extent Lh - hundreds of metres for
+    #: the 20 m-scale hills that qualify - so 500 m is the matching scale.
+    #: ``tpi_30m`` finds the ditch beside a road and ``tpi_2000m`` the
+    #: whole range the hill belongs to; neither is the feature the flow
+    #: accelerates over.
+    tpi_column: str = Field(default="tpi_500m")
+
+    #: Prominence, metres, at which the position weighting saturates. See
+    #: :func:`kernels.topographic_position_weight` - 20 m is where ASCE 7's
+    #: hill-height thresholds (4.5-18 m) and the measured 95th percentile
+    #: of |tpi_500m| over 333 real cells (20.86 m) agree.
+    tpi_reference_m: float = Field(default=20.0, gt=0)
+
     f_e_min: float = Field(default=0.5, description="Min exposure factor")
 
     #: 2.0, not the 3.0 it was. With the roughness factor corrected, f_r
@@ -140,9 +180,33 @@ class TerrainAdjustmentConfig(BaseModel):
 
 
 class CoastalAmplificationConfig(BaseModel):
-    """Coastal amplification parameters (Section 4)."""
+    """Coastal amplification parameters (Section 4).
+
+    GATED ON WIND DIRECTION SINCE 2026-10-22. The amplification exists
+    because an unobstructed sea fetch has no roughness to slow the flow -
+    a statement about where the air came FROM. Applied without a direction
+    term it gave an OFFSHORE gale, air that had crossed tens of kilometres
+    of land, the same 1.3x marine bonus as an onshore one. That is the same
+    shape of defect as the roughness factor in
+    :class:`TerrainAdjustmentConfig`: an amplification applied
+    unconditionally where the sign depends on something the model was not
+    looking at.
+
+    The alignment SCALES the bonus and never gates the wind: at zero
+    alignment ``f_c`` is 1.0, not 0. An offshore gale is still a gale.
+    Hard-zeroing a wind on a direction test is what destroyed the tropical
+    cyclone surge term, which zeroed 36 % of its days.
+    """
 
     alpha: float = Field(default=0.3, gt=0, description="Coastal amplification coefficient")
+
+    #: Narrows the acceptance lobe of the onshore test. 1.0 is a plain
+    #: cosine - a half-plane weighting, maximal cross-shore tolerance -
+    #: which is the conservative choice for a FETCH effect: unlike salt
+    #: aerosol, which salt_spray concentrates with an exponent above 1,
+    #: boundary-layer flow over water is slowed over a broad upwind
+    #: sector rather than a narrow beam. Raise it only with evidence.
+    onshore_exponent: float = Field(default=1.0, gt=0)
     lambda_decay: float = Field(default=0.1, gt=0, description="Marine exposure decay rate")
     f_c_min: float = Field(default=1.0)
     f_c_max: float = Field(default=1.5)

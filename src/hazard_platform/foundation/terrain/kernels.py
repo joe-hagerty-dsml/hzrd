@@ -56,6 +56,43 @@ def roughness_length(
     return out
 
 
+def onshore_alignment(
+    wind_direction_deg: np.ndarray,
+    coast_bearing_deg: np.ndarray,
+    *,
+    exponent: float = 1.0,
+) -> np.ndarray:
+    """Fraction of the wind arriving off the water, in ``[0, 1]``.
+
+    ``A = max(cos(theta_wind - theta_coast), 0) ** exponent``
+
+    ``wind_direction_deg`` is the meteorological convention - the bearing
+    the wind blows FROM. ``coast_bearing_deg`` is the bearing from the cell
+    TO the nearest coast. When they agree the air is arriving off the
+    water; when they oppose it has come over land.
+
+    Lives in foundation because it is geometry, not any one hazard's
+    physics, and because two hazards now need it: salt spray gates its
+    source function with it, and wind gates its coastal amplification.
+    The alternative - a second copy - is how this codebase ended up with
+    four divergent sigmoids.
+
+    WHAT THE CALLER DOES WITH A ZERO IS NOT THE SAME IN BOTH CASES, and
+    that distinction matters more than the formula. For salt spray a zero
+    is a hard zero: an offshore gale delivers no salt at all. For wind it
+    must NOT be, because an offshore gale is still a gale - it simply gets
+    no marine-fetch bonus, so the amplification falls to 1.0 (neutral) and
+    never to zero. Gating a wind SPEED on direction is what destroyed the
+    tropical cyclone surge term, which hard-zeroed 36 % of its days.
+    """
+    if exponent <= 0:
+        raise ValueError("exponent must be positive")
+    wind = np.nan_to_num(np.asarray(wind_direction_deg, dtype=np.float64), nan=0.0)
+    coast = np.asarray(coast_bearing_deg, dtype=np.float64)
+    delta = np.deg2rad(wind - coast)
+    return np.clip(np.maximum(np.cos(delta), 0.0) ** exponent, 0.0, 1.0)
+
+
 def coastal_exposure(
     distance_to_coast_km: np.ndarray,
     lam_per_km: float,
