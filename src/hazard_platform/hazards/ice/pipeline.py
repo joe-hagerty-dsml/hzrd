@@ -302,6 +302,7 @@ class IceHazardPipeline:
             ("cumulative_icing_exposure_7d", "_cum_n"),
             ("chronic_icing_functional", "_chronic_n"),
             ("icing_anomaly", "_anom_n"),
+            ("radial_ice_mm", "_radial_n"),
         ]:
             result[alias] = kernels.min_max_normalize(result[col].values.astype(np.float64))
         return result
@@ -312,12 +313,15 @@ class IceHazardPipeline:
             result["_pnf_n"].values, result["_wret_n"].values,
             result["_eta_n"].values, result["_cum_n"].values,
             result["_chronic_n"].values, result["_anom_n"].values,
+            radial_n=result["_radial_n"].values,
             d1=hi.d1_precip, d2=hi.d2_retention, d3=hi.d3_efficiency,
             d4=hi.d4_cumulative, d5=hi.d5_chronic, d6=hi.d6_anomaly,
+            d0=hi.d0_radial,
             scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(columns=[
             "_pnf_n", "_wret_n", "_eta_n", "_cum_n", "_chronic_n", "_anom_n",
+            "_radial_n",
         ])
         result["ice_hazard_index"] = np.round(result["ice_hazard_index"], 6)
         return result

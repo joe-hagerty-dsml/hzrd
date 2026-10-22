@@ -160,19 +160,57 @@ class TestHazardIndex:
     def test_bounded(self):
         rng = np.random.default_rng(42)
         args = [rng.uniform(0, 1, 100) for _ in range(6)]
-        r = kernels.ice_hazard_index(*args)
+        r = kernels.ice_hazard_index(*args, radial_n=rng.uniform(0, 1, 100))
         assert np.all(r > 0) and np.all(r < 1)
 
     def test_higher_inputs_higher(self):
         low = [np.array([0.1])] * 6
         high = [np.array([0.9])] * 6
-        assert kernels.ice_hazard_index(*high)[0] > kernels.ice_hazard_index(*low)[0]
+        assert (
+            kernels.ice_hazard_index(*high, radial_n=np.array([0.9]))[0]
+            > kernels.ice_hazard_index(*low, radial_n=np.array([0.1]))[0]
+        )
 
     def test_nan_safe(self):
         args = [np.array([0.5] * 5) for _ in range(6)]
         args[0][0] = np.nan
-        r = kernels.ice_hazard_index(*args)
+        r = kernels.ice_hazard_index(*args, radial_n=np.array([0.5] * 5))
         assert not np.any(np.isnan(r))
+
+    def test_a_weighted_but_absent_radial_term_is_refused(self):
+        """The whole weight sits on ``radial_n``, so omitting it would make
+        the index ``sigmoid(-center)`` everywhere - a constant that reads as
+        plausible low hazard rather than as an error."""
+        args = [np.array([0.5] * 5) for _ in range(6)]
+        with pytest.raises(ValueError, match="radial_n was not supplied"):
+            kernels.ice_hazard_index(*args)
+
+    def test_the_kernel_defaults_match_the_shipped_config(self):
+        """Two copies of the weights exist; a test keeps them one model.
+
+        The wind kernel was left holding a retired weight set after its
+        config changed, reachable only by a direct caller because the
+        pipeline always passes the config explicitly.
+        """
+        import inspect
+
+        from hazard_platform.hazards.ice.config import IceHazardModelConfig
+
+        shipped = IceHazardModelConfig().hazard_index
+        defaults = {
+            name: parameter.default
+            for name, parameter in inspect.signature(
+                kernels.ice_hazard_index,
+            ).parameters.items()
+            if parameter.default is not inspect.Parameter.empty
+        }
+        assert defaults["d0"] == shipped.d0_radial
+        assert defaults["d1"] == shipped.d1_precip
+        assert defaults["d2"] == shipped.d2_retention
+        assert defaults["d3"] == shipped.d3_efficiency
+        assert defaults["d4"] == shipped.d4_cumulative
+        assert defaults["d5"] == shipped.d5_chronic
+        assert defaults["d6"] == shipped.d6_anomaly
 
     def test_sigmoid_zero_half(self):
         assert abs(kernels.sigmoid(np.array([0.0]))[0] - 0.5) < 0.001
