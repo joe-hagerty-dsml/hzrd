@@ -119,27 +119,46 @@ KNOTS_TO_MPS = 1852.0 / 3600.0
 #: series ONLY, where a value that rises and falls by 3x inside three hours is
 #: not meteorology, and the gust is judged by a different rule (below).
 
-#: WHAT THE QUALITY CONTROL IS WORTH, MEASURED. Running
-#: ``examples/validate_wind_asos.py`` with and without ``--raw-asos`` scores
-#: both on IDENTICAL rows (25,794 county-days, 24 counties, 21 stations, 20
-#: synoptic and 236 convective event-days), so the difference is the QC and
-#: not the footprint moving. The gridMET arms move by exactly 0.0000, which
-#: is the control that says the comparison isolates ASOS.
+#: WHAT THE QUALITY CONTROL IS WORTH, MEASURED. On the full 50-county
+#: footprint - 54,201 county-days, 39 stations, 43 synoptic and 493
+#: convective event-days - against the same harness run on the contaminated
+#: series (54,224 rows, same event counts):
 #:
-#: The effect on the scores is INDISTINGUISHABLE FROM NOISE, and it costs a
-#: little AUC. On synoptic, ASOS peak gust goes 0.8359 -> 0.8306 (-0.0053)
-#: and the hourly index 0.8350 -> 0.8303; on convective the AUC falls by
-#: 0.0015 while average precision RISES, peak gust 0.0411 -> 0.0459. A
-#: by-state spread of 0.045-0.072 is an order of magnitude larger than any
-#: of these, and the average precision moving in opposite directions on the
-#: two arms is what noise looks like.
+#:   synoptic, 43 events        dAUC      dAP
+#:   INDEX asos_hourly       -0.0021  +0.0044   (AP 0.0282 -> 0.0325)
+#:   term asos_hourly press. -0.0021  +0.0038
+#:   INDEX asos_daily        -0.0017  +0.0028
+#:   raw ASOS peak gust      -0.0025  +0.0019
+#:   raw ASOS peak sustained +0.0001  +0.0020
+#:   INDEX gridmet_daily     +0.0001  +0.0001   <- control, untouched
 #:
-#: That is not an argument for keeping the corrupt values. Retaining reports
-#: of 174 and 200 knots to buy 0.005 of AUC on 20 events would be fitting to
-#: noise in data already shown to be impossible. What the QC actually buys
-#: is a physical scale: the ASOS arm's peak dynamic pressure drops from 3173
-#: to 1813 Pa, so the fixed design reference in ``hazards.wind.config`` means
-#: something again - a 174 kt report saturates any reference ever chosen.
+#:   convective, 493 events     dAUC      dAP
+#:   raw ASOS peak gust      -0.0020  +0.0050
+#:   raw ASOS peak sustained -0.0025  +0.0022
+#:   INDEX asos_hourly       -0.0019  +0.0019
+#:   INDEX asos_daily        -0.0019  +0.0018
+#:   INDEX gridmet_daily     +0.0000  -0.0000   <- control, untouched
+#:
+#: IT TRADES ABOUT 0.002 OF AUC FOR A CONSISTENT GAIN IN AVERAGE PRECISION,
+#: across all ten ASOS predictor-arm combinations and in both arms. That is
+#: the expected signature of removing FALSE POSITIVES FROM THE TOP of a
+#: ranking: average precision is dominated by the top, so it rises, while
+#: AUC weights every threshold pair and barely notices. The gain is largest
+#: on ``raw ASOS peak gust``, the field most directly contaminated. At base
+#: rates of 0.079 % and 0.910 % average precision is the metric that matters
+#: - ROC-AUC is insensitive to the base rate and can look healthy while the
+#: top-ranked predictions are mostly wrong.
+#:
+#: The gridMET arms moving by 0.0000 is what makes this attributable. It also
+#: disposes of the 23-row difference between the two footprints (QC NaNs drop
+#: those county-days for a missing predictor): if changing the row set were
+#: doing the work, the control would have moved too.
+#:
+#: AN EARLIER READING OF THIS SAID THE EFFECT WAS INDISTINGUISHABLE FROM
+#: NOISE. That came from a 24-county run with 20 synoptic events, where the
+#: average-precision deltas pointed in opposite directions on the two arms.
+#: It was underpowered, not null - with 43 and 493 events the direction is
+#: consistent everywhere. A null on 20 events is not a null.
 
 #: Minimum sustained wind, knots, before the spike test will consider a value
 #: at all. Ordinary gusty weather must never be a candidate.
