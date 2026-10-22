@@ -203,6 +203,7 @@ class TierResult:
 EVIDENCE: tuple[Evidence, ...] = (
     Evidence(
         "drought", "drought_validation/scores.csv", LabelKind.MEASURED,
+        paired_source="drought_validation/resolution.csv",
         model_contains="drought_hazard_index",
         note="US Drought Monitor D2+ onset - an analysed product built from "
              "measurements, not a damage report",
@@ -227,6 +228,7 @@ EVIDENCE: tuple[Evidence, ...] = (
     ),
     Evidence(
         "wind", "storm_events_validation/scores.csv", LabelKind.PROXY,
+        paired_source="wind_validation/resolution.csv",
         hazard_col="hazard", hazard_value="wind",
         model_contains="hazard_index",
         note="High and Strong Wind damage reports. A PROXY: a report is "
@@ -234,11 +236,13 @@ EVIDENCE: tuple[Evidence, ...] = (
     ),
     Evidence(
         "snow", "storm_events_validation/scores.csv", LabelKind.PROXY,
+        paired_source="snow_validation/resolution.csv",
         hazard_col="hazard", hazard_value="snow",
         model_contains="hazard_index",
     ),
     Evidence(
         "soil", "storm_events_validation/scores.csv", LabelKind.PROXY,
+        paired_source="soil_validation/resolution.csv",
         hazard_col="hazard", hazard_value="soil",
         model_contains="hazard_index",
         note="Flood reports stand in for soil saturation - a loose proxy "
@@ -246,6 +250,7 @@ EVIDENCE: tuple[Evidence, ...] = (
     ),
     Evidence(
         "thermal", "storm_events_validation/scores.csv", LabelKind.PROXY,
+        paired_source="thermal_validation/resolution.csv",
         hazard_col="hazard", hazard_value="thermal_cold",
         model_contains="hazard_index",
         note="Scored on the WORSE of heat and cold, because one index "
@@ -268,6 +273,47 @@ EVIDENCE: tuple[Evidence, ...] = (
              "pattern the others should follow",
     ),
 )
+
+
+def _paired(
+    evidence: Evidence, root: Path | None, rival: str,
+) -> pd.Series | None:
+    """The paired-bootstrap row for THIS comparison, or None.
+
+    MATCHED ON THE RIVAL BY NAME, which is the whole contract. The tier
+    picks whichever rival scores highest in the scores artefact; the
+    paired artefact bootstraps whichever rivals someone chose to measure,
+    and the two need not agree. Drought is the live example: its tier
+    compares against ``drought_anomaly`` while its resolution file
+    bootstrapped ``antecedent_precip_90d``. Gating one comparison with
+    the other's interval would be reporting a different question's
+    answer, so an unmatched rival returns None and the caller says so.
+
+    Also filtered by the hazard's own label, since thermal writes one row
+    per arm into a shared file.
+    """
+    if not evidence.paired_source:
+        return None
+    path = (root or _demo_outputs()) / evidence.paired_source
+    if not path.exists():
+        return None
+    frame = pd.read_csv(path)
+    if evidence.hazard_value and "label" in frame.columns:
+        match = frame[
+            frame["label"].astype(str).str.contains(
+                evidence.hazard_value, regex=False,
+            )
+        ]
+        if not match.empty:
+            frame = match
+    if "rival" not in frame.columns:
+        return None
+    frame = frame[frame["rival"].astype(str) == rival]
+    if frame.empty:
+        return None
+    # The WORST matching comparison, so a model that clears one bar and
+    # fails another is reported on the one it failed.
+    return frame.loc[frame["delta"].idxmin()]
 
 
 def _demo_outputs() -> Path:
@@ -443,6 +489,34 @@ def compute_tier(
             source=evidence.source,
         )
 
+    # THE BAR IS A DECLARED BASELINE, NOT ANY OTHER COLUMN. Where the
+    # artefact carries ``is_baseline`` this restricts the rivals to the
+    # rows that claim to be one. Without it, the "best rival" was simply
+    # the highest-scoring non-model row - which for drought is
+    # ``drought_anomaly``, one of the model's OWN gold columns, so the
+    # ladder was comparing drought against a part of itself and calling
+    # that a bar. Whether a composite beats its own best component is a
+    # real and important question - it is what rejected five composites
+    # in this repository - but it is a DIFFERENT question from whether
+    # the hazard has been validated against an outcome, which is what
+    # this ladder reports.
+    declared = (
+        rivals[rivals["is_baseline"].astype(bool)]
+        if "is_baseline" in rivals.columns else rivals
+    )
+    bar_note = ""
+    if "is_baseline" in rivals.columns and declared.empty:
+        return TierResult(
+            evidence.hazard, Tier.T0_UNVALIDATED,
+            "scored, but every rival in the artefact is flagged "
+            "is_baseline=False - there is no declared bar to clear, and a "
+            "model's own components are not one",
+            evidence.label, float(model_row[evidence.score_col]),
+            source=evidence.source,
+        )
+    if "is_baseline" not in rivals.columns:
+        bar_note = " (artefact declares no baselines; best rival used)"
+    rivals = declared
     best = rivals.loc[rivals[evidence.score_col].idxmax()]
     model_score = float(model_row[evidence.score_col])
     rival_score = float(best[evidence.score_col])
@@ -455,6 +529,32 @@ def compute_tier(
     )
     rival_name = str(best[evidence.predictor_col])
 
+    # The paired cluster bootstrap, where one has been computed. It is the
+    # statistic that answers "can this sample tell them apart", and it
+    # OVERRIDES the fold spread, which includes the variation the two
+    # predictors share and is therefore too conservative: drought's
+    # +0.0586 sits inside a 0.0815 by-state spread while the paired
+    # interval resolves it at [+0.0080, +0.1329].
+    paired = _paired(evidence, root, rival_name)
+    ci_low = ci_high = None
+    clusters = needed = None
+    if paired is not None:
+        ci_low = float(paired["ci_low"])
+        ci_high = float(paired["ci_high"])
+        clusters = int(paired["clusters"]) if pd.notna(paired.get("clusters")) else None
+        needed = (
+            int(paired["clusters_needed"])
+            if pd.notna(paired.get("clusters_needed")) else None
+        )
+
+    def result(tier: Tier, reason: str) -> TierResult:
+        return TierResult(
+            evidence.hazard, tier, reason, evidence.label, model_score,
+            rival_name, rival_score, margin, spread, evidence.source,
+            ci_low=ci_low, ci_high=ci_high, clusters=clusters,
+            clusters_needed=needed,
+        )
+
     robust = (
         "" if spread is None
         else (" - gap exceeds the fold spread" if abs(margin) > spread
@@ -462,12 +562,28 @@ def compute_tier(
                    "so it is one fold from reversing")
     )
     if margin <= 0.0:
-        return TierResult(
-            evidence.hazard, Tier.T0_UNVALIDATED,
+        return result(
+            Tier.T0_UNVALIDATED,
             f"scored and beaten: {rival_name} reaches {rival_score:.4f} "
             f"against {model_score:.4f} ({margin:+.4f}){robust}",
-            evidence.label, model_score, rival_name, rival_score, margin,
-            spread, evidence.source,
+        )
+
+    # AHEAD IS NOT THE SAME AS RESOLVED. This used to promote on the SIGN
+    # of the margin alone, which put wind at T2 on +0.0013 against a
+    # 0.0379 fold spread while the reason string beside it said the gap
+    # was "one fold from reversing". ``_tier_from_json`` already refused
+    # an unresolved pass for tropical cyclone; this is the same rule
+    # applied to the nine hazards scored from CSV.
+    if ci_low is not None and ci_high is not None and ci_low <= 0.0 <= ci_high:
+        shortfall = (
+            "" if needed is None
+            else f"; ~{needed:,} clusters would be needed to resolve it"
+        )
+        return result(
+            Tier.T0_UNVALIDATED,
+            f"ahead of {rival_name} by {margin:+.4f} but UNRESOLVED: the "
+            f"paired 95% interval [{ci_low:+.4f}, {ci_high:+.4f}] spans "
+            f"zero on {clusters} clusters{shortfall}",
         )
 
     reached = (
@@ -475,12 +591,21 @@ def compute_tier(
         else Tier.T2_CORRELATED
     )
     cap = "" if evidence.label is LabelKind.MEASURED else " (proxy label caps at T2)"
-    return TierResult(
-        evidence.hazard, reached,
+    resolution = (
+        "" if ci_low is None
+        else f", paired interval [{ci_low:+.4f}, {ci_high:+.4f}] excludes zero"
+    )
+    # No paired evidence means the fold spread is all there is, so say
+    # which bar was actually cleared rather than letting the two read alike.
+    if ci_low is None:
+        resolution = (
+            f" - on the fold spread alone; no paired interval was measured "
+            f"against {rival_name}"
+        )
+    return result(
+        reached,
         f"beats {rival_name} by {margin:+.4f} on a blocked "
-        f"statistic{cap}{robust}",
-        evidence.label, model_score, rival_name, rival_score, margin,
-        spread, evidence.source,
+        f"statistic{cap}{bar_note}{robust}{resolution}",
     )
 
 

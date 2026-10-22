@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from hazard_platform.validation import metrics as _metrics
 from hazard_platform.validation.metrics import roc_auc
 
 logger = logging.getLogger(__name__)
@@ -126,11 +127,12 @@ def paired_auc_difference(
     clusters: np.ndarray,
     *,
     statistic: str = "pooled",
+    metric: str = "auc",
     draws: int = 2000,
     seed: int = 20261021,
     alpha: float = 0.05,
 ) -> DifferenceResult:
-    """Cluster-bootstrapped confidence interval on ``AUC(model) - AUC(rival)``.
+    """Cluster-bootstrapped confidence interval on a paired score difference.
 
     ``statistic`` selects WHICH AUC, and it is not a detail:
 
@@ -152,9 +154,21 @@ def paired_auc_difference(
     is what makes the comparison paired and the interval tight enough to be
     informative.
 
+    ``metric`` selects WHAT is differenced, and at a rare base rate it
+    matters as much as ``statistic``. ``"auc"`` is the default and is
+    insensitive to the base rate, so it can look healthy while the
+    top-ranked predictions are mostly wrong. ``"average_precision"`` is
+    dominated by the top of the ranking, which is the part a 0.2 % event
+    rate makes decision-relevant - and it is the metric on which several
+    of this platform's composites differ from their baselines while their
+    AUCs sit in a dead heat. ``"average_precision"`` is only defined
+    pooled; a per-cluster mean of it is not requested anywhere and is
+    rejected rather than quietly computed.
+
     Args:
         statistic: ``"pooled"`` or ``"per_cluster"`` - see above. Not a
             presentational choice: the two can disagree in sign.
+        metric: ``"auc"`` or ``"average_precision"``.
         y_true: Binary outcome.
         model: The predictor under test.
         rival: The predictor it has to beat.
@@ -198,13 +212,26 @@ def paired_auc_difference(
             f"statistic must be 'pooled' or 'per_cluster', got "
             f"{statistic!r}"
         )
+    if metric not in ("auc", "average_precision"):
+        raise ValueError(
+            f"metric must be 'auc' or 'average_precision', got {metric!r}"
+        )
+    if metric == "average_precision" and statistic != "pooled":
+        raise ValueError(
+            "average_precision is only defined pooled here; a per-cluster "
+            "mean of it is not requested anywhere, and computing one "
+            "quietly would invent a statistic nobody has reasoned about"
+        )
+    pooled_metric = (
+        roc_auc if metric == "auc" else _metrics.average_precision
+    )
 
     def score_pair(
         labels: np.ndarray, first: np.ndarray, second: np.ndarray,
         groups: np.ndarray,
     ) -> tuple[float, float]:
         if statistic == "pooled":
-            return roc_auc(labels, first), roc_auc(labels, second)
+            return pooled_metric(labels, first), pooled_metric(labels, second)
         return (
             per_cluster_mean_auc(labels, first, groups),
             per_cluster_mean_auc(labels, second, groups),
@@ -220,8 +247,8 @@ def paired_auc_difference(
         index = np.concatenate([positions[key] for key in picked])
         y_boot = y[index]
         if y_boot.sum() == 0 or y_boot.sum() == len(y_boot):
-            # A draw that happens to contain one class cannot produce an
-            # AUC. Skipped and counted, never silently treated as zero.
+            # A draw that happens to contain one class cannot produce a
+            # score. Skipped and counted, never silently treated as zero.
             degenerate += 1
             continue
         # A cluster drawn twice must be two distinct clusters for the

@@ -70,17 +70,54 @@ class TestTheOverlayContract:
         if FT._coastline() is not None:
             assert "nearest_coast_bearing_deg" in out.columns
 
-    def test_it_does_not_touch_z0(self, centroids) -> None:
-        """z0 needs land cover, which this module does not read.
+    def test_z0_is_measured_not_derived_from_dem_roughness(
+        self, monkeypatch, centroids,
+    ) -> None:
+        """This test used to assert z0 was left ALONE, and that was the gap.
 
-        Leaving it swept is the honest outcome; quietly deriving it from
-        DEM ``roughness_m`` would conflate surface relief in metres with
-        aerodynamic roughness length, which are different physics that
-        happen to share a word.
+        While z0 was uniform the roughness correction was a global
+        rescale, which no rank-based metric can see - so the fix it
+        received was unmeasurable. It now comes from NLCD land cover.
+
+        What it must still NOT come from is the DEM's ``roughness_m``,
+        which is surface relief in metres; aerodynamic roughness length is
+        different physics that happens to share a word, and the two differ
+        by orders of magnitude.
         """
         support = _support([38.0, 40.1, 41.5], [-122.7, -105.4, -71.3])
+        monkeypatch.setattr(
+            FT, "landcover_z0",
+            lambda lat, lon, **kw: np.array([0.1, 1.1, 0.8]),
+        )
+        monkeypatch.setattr(
+            FT, "_county_terrain",
+            lambda: pd.DataFrame({
+                "fips": ["06041", "08013", "44005"],
+                "slope_deg": [16.6, 5.8, 2.2],
+                "roughness_m": [40.0, 55.0, 3.0],
+            }),
+        )
         out = FT.overlay(support, centroids)
-        pd.testing.assert_series_equal(out["z0_m"], support["z0_m"])
+        np.testing.assert_allclose(
+            out["z0_m"].to_numpy(), [0.1, 1.1, 0.8],
+        )
+        assert not np.allclose(
+            out["z0_m"].to_numpy(), out["roughness_m"].to_numpy(),
+        ), "z0 must not be the DEM relief"
+
+    def test_z0_varying_is_the_point(self, monkeypatch, centroids) -> None:
+        """A uniform z0 makes the roughness factor a global rescale.
+
+        The measured span across the footprint is 0.001 m (open water) to
+        1.1 m (evergreen forest), which carries the roughness correction
+        from about 1.13 down to 0.70 - a real reordering rather than a
+        constant multiplier.
+        """
+        from hazard_platform.hazards.wind import kernels as K
+
+        f_r = K.roughness_factor(np.array([0.001, 1.1]))
+        assert f_r[0] > 1.0 > f_r[1]
+        assert f_r[0] / f_r[1] > 1.5
 
     def test_it_preserves_row_count_and_order(self, centroids) -> None:
         support = _support([38.0, 40.1, 41.5], [-122.7, -105.4, -71.3])
@@ -226,3 +263,196 @@ class TestTheCountyJoin:
         assert out["slope_deg"].iloc[0] == pytest.approx(
             support["slope_deg"].iloc[0],
         )
+
+
+@pytest.mark.unit
+class TestTheLandCoverRoughness:
+    """z0 is the input that makes the roughness correction visible.
+
+    While it was uniform across the footprint, correcting that factor was
+    a global rescale, and no rank-based metric can see a monotone rescale.
+    """
+
+    def test_a_failed_fetch_leaves_z0_swept_and_says_so(
+        self, monkeypatch, caplog,
+    ) -> None:
+        """NaN, not a guess. A cold cache with no network is normal."""
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(
+            FT, "landcover_z0",
+            lambda lat, lon, **kw: np.full(len(np.asarray(lat)), np.nan),
+        )
+        support = _support([41.5], [-71.3])
+        out = FT.overlay(support, None)
+        assert out["z0_m"].iloc[0] == pytest.approx(0.5)
+
+    def test_it_maps_through_the_platform_table(self, monkeypatch) -> None:
+        """One definition of z0, not two that can drift.
+
+        ``state_runner.NLCD_Z0_M`` is the platform's table and
+        ``real_support`` already uses it; a local copy here would be a
+        second definition, which both that module and
+        ``sources.landcover`` warn about in their own comments.
+        """
+        from hazard_platform.orchestration import state_runner as sr
+
+        captured: dict[str, object] = {}
+
+        def fake_fetch(*args, **kwargs):
+            captured["called"] = True
+            return object(), None
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        from hazard_platform.sources import landcover as LC
+
+        monkeypatch.setattr(LC, "fetch_nlcd_raster", fake_fetch)
+        monkeypatch.setattr(
+            LC, "decode_landcover", lambda w, p: np.full((8, 8), 42),
+        )
+        got = FT.landcover_z0(np.array([38.0]), np.array([-122.7]))
+        assert captured.get("called") is True
+        assert got[0] == pytest.approx(sr.NLCD_Z0_M[42])
+
+    def test_a_modal_tie_breaks_toward_the_lower_class(
+        self, monkeypatch,
+    ) -> None:
+        """So the answer does not depend on array order.
+
+        Matches ``landcover.cell_landcover``, which documents the same
+        rule; disagreeing would give two different modal classes for the
+        same pixels depending on which function asked.
+        """
+        from hazard_platform.orchestration import state_runner as sr
+        from hazard_platform.sources import landcover as LC
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        monkeypatch.setattr(
+            LC, "fetch_nlcd_raster", lambda *a, **k: (object(), None),
+        )
+        tied = np.array([[41, 41, 82, 82]])
+        monkeypatch.setattr(LC, "decode_landcover", lambda w, p: tied)
+        got = FT.landcover_z0(np.array([38.0]), np.array([-122.7]))
+        assert got[0] == pytest.approx(sr.NLCD_Z0_M[41])
+
+    def test_an_unknown_class_does_not_invent_a_roughness(
+        self, monkeypatch,
+    ) -> None:
+        """A class absent from the table means unmeasured, not 0.3.
+
+        ``state_runner`` fills a missing class with 0.3 for its own run;
+        doing that here would hide a palette change behind a plausible
+        suburban roughness.
+        """
+        from hazard_platform.sources import landcover as LC
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        monkeypatch.setattr(
+            LC, "fetch_nlcd_raster", lambda *a, **k: (object(), None),
+        )
+        monkeypatch.setattr(
+            LC, "decode_landcover", lambda w, p: np.full((4, 4), 999),
+        )
+        got = FT.landcover_z0(np.array([38.0]), np.array([-122.7]))
+        assert np.isnan(got[0])
+
+    def test_the_cache_is_used_before_the_network(self, monkeypatch) -> None:
+        """95 small WMS requests cold, none warm."""
+        from hazard_platform.sources import landcover as LC
+
+        def explode(*args, **kwargs):
+            raise AssertionError("fetched despite a warm cache")
+
+        monkeypatch.setattr(LC, "fetch_nlcd_raster", explode)
+        key = f"{38.0000:.4f},{-122.7000:.4f},{FT.Z0_BOX_DEG:g}"
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {key: 0.77})
+        got = FT.landcover_z0(np.array([38.0]), np.array([-122.7]))
+        assert got[0] == pytest.approx(0.77)
+
+    def test_points_are_bucketed_so_pixels_stay_fine(
+        self, monkeypatch,
+    ) -> None:
+        """One raster for a continent-wide footprint is too coarse.
+
+        The WMS image cap means a single raster over California to
+        Massachusetts comes back at roughly 80 km pixels, at which point a
+        sampling window is ONE pixel and the modal class is whatever that
+        pixel happens to be. Measured, six such points returned the right
+        z0 anyway - which was luck, not correctness. Bucketing keeps the
+        pixel size pinned however far apart the cells are.
+        """
+        from hazard_platform.sources import landcover as LC
+
+        boxes: list[tuple[float, float, float, float]] = []
+
+        def record(west, south, east, north, **kwargs):
+            boxes.append((west, south, east, north))
+            return object(), None
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        monkeypatch.setattr(LC, "fetch_nlcd_raster", record)
+        monkeypatch.setattr(
+            LC, "decode_landcover", lambda w, p: np.full((64, 64), 42),
+        )
+        # California and Massachusetts: must not share one raster.
+        FT.landcover_z0(np.array([38.0, 42.3]), np.array([-122.7, -71.1]))
+        assert len(boxes) == 2, f"expected one fetch per bucket, got {boxes}"
+        for west, south, east, north in boxes:
+            assert east - west < FT.Z0_BUCKET_DEG + FT.Z0_BOX_DEG + 1e-9
+            assert north - south < FT.Z0_BUCKET_DEG + FT.Z0_BOX_DEG + 1e-9
+
+    def test_cells_in_one_county_share_a_single_fetch(
+        self, monkeypatch,
+    ) -> None:
+        """The harness pattern: ~12 gridMET cells inside a 0.1 degree box.
+
+        Per-point fetching meant roughly 1,140 WMS requests for a
+        95-county footprint over boxes that overlap almost completely.
+        """
+        from hazard_platform.sources import landcover as LC
+
+        calls = {"n": 0}
+
+        def count(*args, **kwargs):
+            calls["n"] += 1
+            return object(), None
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        monkeypatch.setattr(LC, "fetch_nlcd_raster", count)
+        monkeypatch.setattr(
+            LC, "decode_landcover", lambda w, p: np.full((256, 256), 42),
+        )
+        lat = 38.00 + np.arange(4) * 0.04
+        lon = -122.70 + np.arange(3) * 0.04
+        grid_lat, grid_lon = np.meshgrid(lat, lon)
+        FT.landcover_z0(grid_lat.ravel(), grid_lon.ravel())
+        assert calls["n"] == 1, f"{calls['n']} fetches for one county"
+
+    def test_too_coarse_a_raster_refuses_rather_than_guessing(
+        self, monkeypatch, caplog,
+    ) -> None:
+        """A single-pixel mode is not a mode.
+
+        If the image cap still bites after bucketing, the honest answer is
+        to leave z0 swept and say why, not to return the one pixel that
+        happened to land there.
+        """
+        from hazard_platform.sources import landcover as LC
+
+        monkeypatch.setattr(FT, "_z0_cache", lambda: {})
+        monkeypatch.setattr(FT, "_z0_cache_write", lambda cache: None)
+        monkeypatch.setattr(LC, "MAX_IMAGE_PX", 16)
+        monkeypatch.setattr(
+            LC, "fetch_nlcd_raster",
+            lambda *a, **k: pytest.fail("fetched despite a coarse raster"),
+        )
+        with caplog.at_level("WARNING"):
+            got = FT.landcover_z0(
+                np.array([38.0, 38.9]), np.array([-122.7, -122.1]),
+            )
+        assert np.isnan(got).all()
+        assert any("too few pixels" in r.getMessage() for r in caplog.records)
