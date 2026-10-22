@@ -340,35 +340,35 @@ class NormalisationConfig(BaseModel):
     FRACTION OF DESIGN PRESSURE, which is a sentence an engineer can act
     on, where "0.73 of whatever was in this run" is not.
 
-    THE CAP DOES BIND, AND THAT IS AN OPEN DEFECT, NOT A SETTLED CHOICE.
-    An earlier version of this docstring said 1531 Pa "never binds". That
-    was wrong, and the guard in ``normalize_to_reference`` is what caught
-    it: across panels of the storm-events run the fraction of county-days
-    at or above the reference ranges from 0.478 % to 15.264 %, with a
-    maximum of 4468 Pa - a 85 m/s amplified gust. Ties across the upper
-    15 % of a distribution land exactly where the damage labels are.
+    THE CAP BINDS, AND THE REASON IS THE AMPLIFICATION, NOT THE STANDARD.
+    An earlier version of this docstring said 1531 Pa "never binds". That was
+    wrong, and the guard in ``normalize_to_reference`` is what caught it.
+    Measured on the 312,360-row storm-events sample, 773 county-days reach or
+    pass the reference - 0.247 %, with a maximum of 3460 Pa. (A first reading
+    of this quoted 15.264 %; that was the worst single PANEL of cells in the
+    run, not the run, and the distinction matters because panels are batched
+    by geography.)
 
-    Raising the reference to cover 4468 Pa is the WRONG fix, for two
-    reasons that both need resolving first.
+    The cause is visible in the same sample. ``q`` is computed from the
+    terrain- and coastal-AMPLIFIED gust (pipeline Section 5-6), and the
+    implied speed at the maximum is 75.2 m/s against a raw gridMET
+    ``gust_estimate`` whose maximum is 31.28 m/s. The ratio of amplified to
+    raw speed runs at a median of 1.62 and reaches **5.99**. A sixfold
+    exposure amplification is not a plausible terrain correction, so what
+    puts ordinary days past a 50 m/s design level is the amplification
+    chain - and raising the reference to cover it would hide that.
 
-    1. ``q`` is computed from the TERRAIN- AND COASTAL-AMPLIFIED gust
-       (pipeline Section 5-6), so it is not the open-exposure 3-second
-       gust ASCE 7 maps. Comparing the two is an apples-to-oranges
-       comparison and the amplification, not the standard, may be what
-       puts 15 % of ordinary days past a 50 m/s design level.
-    2. The ASOS gust series feeding it is not quality-controlled. In the
-       120,540-county-day sample the top gusts are 174, 150, 130, 127,
-       115 and 112 KNOTS exactly - round integers, nearly all from one
-       station serving FIPS 40047, each with sustained wind EQUAL to the
-       gust. Elsewhere a 99 kt gust pairs with a 7 m/s sustained wind,
-       which is where the impossible 7.3 gust factors come from. Sizing a
-       physical design reference to fit corrupt observations would bake
-       the contamination into the standard.
+    So the reference stays at the value the standard gives, the guard keeps
+    reporting the binding on every run, and the open work is upstream: bound
+    the exposure amplification, and settle whether the index should normalise
+    the amplified gust or the open-exposure gust ASCE 7 actually maps.
 
-    So the reference stays at the value the standard gives, the guard
-    keeps reporting the binding on every run, and the fix is upstream:
-    quality-control the gust series, then settle whether the index should
-    normalise the amplified gust or the open-exposure one.
+    Note this run is fed by gridMET, not ASOS. The ASOS gust series had a
+    separate defect - an un-quality-controlled archive whose isolated 174,
+    150 and 130 knot reports landed at the top of the distribution - and
+    ``sources.asos.quality_control`` now rejects those at read time. It was
+    never the cause of this binding, and an earlier draft of this docstring
+    implied otherwise.
 
     What IS measured and does hold: the fixed reference beats min-max on
     comparability even while binding. Pooled Spearman against observed
