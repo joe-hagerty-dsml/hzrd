@@ -55,6 +55,16 @@ Request traps
   RAISES, naming the fix - it is not retried automatically, and the
   docstring said otherwise until it was checked against the code.
   Swallowing it would hand back a partial archive that looks complete.
+- **The archive is NOT quality-controlled, and its errors land exactly where
+  a wind hazard reads - the top of the distribution.** Two stations emit
+  isolated sustained winds of 40-174 knots between 5-22 knot observations
+  twenty minutes either side; the round-integer knot values (174, 150, 130,
+  127) are the tell. :func:`quality_control` runs by default and BEFORE the
+  gust fallback, because 20 of the 33 corrupt values report no gust and
+  would otherwise be copied straight into the gust column. The hard part is
+  not finding them: a genuine microburst is isolated too, so the test that
+  removes them must not remove the convective gusts that ARE the signal.
+  What separates them is that every real event carries a reported gust.
 - **A missing gust is not a zero.** ASOS reports a gust only when it exceeds
   the sustained wind by enough to be notable, so a blank means "nothing
   gusty happened", and the sustained wind is the right fill. Filling with 0
@@ -89,6 +99,54 @@ NETWORK_URL = "https://mesonet.agron.iastate.edu/geojson/network/{network}.geojs
 USER_AGENT = "hazard-platform/validation"
 
 KNOTS_TO_MPS = 1852.0 / 3600.0
+
+#: QUALITY CONTROL. The archive is NOT quality-controlled, and the errors land
+#: exactly where a wind hazard reads: the top of the distribution. Measured over
+#: 2.65 M station-timestamps in the validation cache, two stations (WDG, Enid
+#: Woodring OK, and EHA, Elkhart KS) emit isolated SUSTAINED winds of 40-174
+#: knots flanked by 5-22 knot observations twenty minutes either side, and two
+#: more rows carry gusts of 99 and 200 knots against sustained winds of 10 and
+#: 15. The round-integer knot values - 174, 150, 130, 127, 115, 112 - are the
+#: tell that these are transmission or sensor faults, not weather.
+#:
+#: THE HARD PART IS NOT FINDING THEM, IT IS NOT DELETING REAL CONVECTIVE GUSTS.
+#: A genuine microburst appears in exactly ONE observation too, so an
+#: isolated-spike test on the GUST series removes 19 real outflow gusts to
+#: catch 2 bad ones - and those real ones are mostly SPECIALs, issued
+#: *because* the gust happened. A gust-factor ratio cannot separate them
+#: either: TQH reports 3 kt sustained with a 40 kt gust, a ratio of 13.3,
+#: identical to WDG's corrupt 15/200. So the spike test runs on the SUSTAINED
+#: series ONLY, where a value that rises and falls by 3x inside three hours is
+#: not meteorology, and the gust is judged by a different rule (below).
+
+#: Minimum sustained wind, knots, before the spike test will consider a value
+#: at all. Ordinary gusty weather must never be a candidate.
+QC_SPIKE_FLOOR_KT = 40.0
+
+#: How far a sustained wind must exceed its larger neighbour to be a spike.
+#: Measured, every flagged row sits at 4.4x or more and every retained real
+#: event at or below 1.4x, so the 3.0 boundary is not near anything.
+QC_SPIKE_RATIO = 3.0
+
+#: Observations in the rolling-median baseline, and the minimum needed before
+#: it will report a value at all. A median over 11 is unmoved by the two
+#: adjacent corrupt values that defeat a pairwise neighbour comparison.
+QC_BASELINE_WINDOW = 11
+QC_BASELINE_MIN_PERIODS = 5
+
+#: A gust above this is extraordinary enough to require a supporting sustained
+#: wind; below it, a high gust factor is ordinary convective outflow and is
+#: kept. 60 kt sits above the strongest retained real gust (70 kt occurs with a
+#: 56 kt mean, which passes) and below the corrupt 99.
+QC_GUST_EXTREME_KT = 60.0
+
+#: An extraordinary gust must come with a mean at least this fraction of it.
+#: A 2-minute mean of 10 kt cannot contain a 99 kt peak - the burst would have
+#: to be momentary AND the rest of the window dead calm. Literature gust
+#: factors over land run 1.3-1.8 with extremes near 3, so 4.0 only removes the
+#: physically impossible; a 2020-derecho-class 106 kt gust on a 60 kt mean
+#: (ratio 1.8) is kept.
+QC_MAX_GUST_FACTOR = 4.0
 
 #: Report types to request. 3 is the routine hourly METAR; 4 is the SPECIAL,
 #: issued when conditions change abruptly - which is exactly the convective
@@ -412,6 +470,7 @@ def fetch_observations(
     allow_empty: bool = False,
     cache_dir: Path | None = None,
     timeout_s: float = 300.0,
+    quality_control_reports: bool = True,
 ) -> pd.DataFrame:
     """Wind observations for a set of stations over a window.
 
@@ -424,6 +483,12 @@ def fetch_observations(
     Returns ``station``, ``timestamp``, ``wind_mps``, ``gust_mps`` and
     ``direction_deg``, with ``gust_mps`` filled from the sustained wind
     where no gust was reported.
+
+    ``quality_control_reports`` defaults to True and runs
+    :func:`quality_control` BEFORE that fallback - the archive is not
+    quality-controlled and its errors sit at the top of the distribution,
+    which is where a wind hazard reads. Pass False only to inspect the raw
+    feed; what it rejects is logged at WARNING on every run.
 
     ``direction_deg`` is the METAR convention the hazard pipelines already
     use - degrees the wind blows FROM. It is left as reported, including
@@ -503,17 +568,176 @@ def fetch_observations(
         "station": obs["station"].astype(str),
         "timestamp": obs["timestamp"],
         "wind_mps": sustained * KNOTS_TO_MPS,
-        # A blank gust means no gust was notable, not that the air was
-        # still, so it falls back to the sustained wind.
-        "gust_mps": gust.fillna(sustained) * KNOTS_TO_MPS,
+        # RAW here - still NaN where no gust was reported. The fallback to the
+        # sustained wind happens AFTER quality control, because a corrupt
+        # sustained value would otherwise be copied into the gust and become
+        # the day's peak.
+        "gust_mps": gust * KNOTS_TO_MPS,
         "direction_deg": direction,
     })
+    if quality_control_reports:
+        out, _ = quality_control(out)
+    # A blank gust means no gust was notable, not that the air was still, so
+    # it falls back to the sustained wind.
+    out["gust_mps"] = out["gust_mps"].fillna(out["wind_mps"])
     logger.info(
         "ASOS: %d observations over %d stations, %s to %s",
         len(out), out["station"].nunique(),
         out["timestamp"].min().date(), out["timestamp"].max().date(),
     )
     return out
+
+
+def quality_control(
+    observations: pd.DataFrame,
+    *,
+    spike_floor_kt: float = QC_SPIKE_FLOOR_KT,
+    spike_ratio: float = QC_SPIKE_RATIO,
+    baseline_window: int = QC_BASELINE_WINDOW,
+    baseline_min_periods: int = QC_BASELINE_MIN_PERIODS,
+    gust_extreme_kt: float = QC_GUST_EXTREME_KT,
+    max_gust_factor: float = QC_MAX_GUST_FACTOR,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Reject physically impossible wind reports, in place of the archive's.
+
+    Takes a frame with ``station``, ``timestamp``, ``wind_mps`` and the RAW
+    ``gust_mps`` - NaN where no gust was reported, NOT yet filled from the
+    sustained wind. Returns the frame with rejected values set to NaN, and a
+    count per rule.
+
+    MUST RUN BEFORE THE GUST FALLBACK. ``gust_mps`` is filled from
+    ``wind_mps`` where no gust was reported, so a corrupt sustained wind is
+    copied into the gust and becomes the day's peak. 20 of the 33 corrupt
+    sustained values measured report no gust - so running this after the
+    fallback would clean the field nobody reads and leave the one the hazard
+    does.
+
+    THE PARTITION THAT MAKES THIS SAFE. A genuine strong wind comes with a
+    reported gust: at 30-40 kt sustained, 2055 of 2164 observations have one.
+    Above 60 kt that inverts - 20 blank against 6 reported - because the
+    corrupt values are sustained winds with no gust beside them. So:
+
+    1. **A gust cannot be weaker than the mean it is the peak of.** Purely
+       definitional, no threshold; 13 violations in 500,033 pairs. Which of
+       the pair is wrong is decided by the local baseline below - at WDG a
+       161 kt mean sits beside a 24 kt gust and the mean is the liar, while a
+       21 kt mean beside a 2 kt gust means the gust is.
+    2. **A high sustained wind with NO gust reported, isolated from its own
+       local baseline.** Every real event in the validation archive carries a
+       gust, so requiring the gust to be ABSENT protects all of them by
+       construction - including the convective outflows a magnitude test
+       cannot distinguish.
+    3. **An extraordinary gust needs a supporting mean.** Above
+       ``gust_extreme_kt``, a gust more than ``max_gust_factor`` times the
+       sustained wind cannot be real.
+
+    THE BASELINE IS A ROLLING MEDIAN, NOT THE NEIGHBOURS. Comparing against
+    the adjacent observations fails when two corrupt values are adjacent:
+    WDG reports 67 kt at 12:50 and 127 kt at 13:50 on 2016-12-18, each
+    shielding the other at a ratio of 1.9 and 0.53, and a pairwise test
+    clears both. A median over ``baseline_window`` observations is unmoved by
+    two contaminated ones and reads the true 7-8 kt.
+
+    Rejected values become NaN, never 0.0 and never a row deletion: a value
+    shown to be wrong is unknown, and a zero would claim the air was still.
+    """
+    required = {"station", "timestamp", "wind_mps", "gust_mps"}
+    missing = required - set(observations.columns)
+    if missing:
+        raise ValueError(
+            f"quality_control needs {sorted(required)}; missing {sorted(missing)}"
+        )
+    if observations.empty:
+        return observations.copy(), {
+            "sustained_no_gust": 0, "gust_below_sustained": 0,
+            "gust_unsupported": 0, "rows": 0, "values_rejected": 0,
+            "by_station": {},
+        }
+
+    floor = spike_floor_kt * KNOTS_TO_MPS
+    extreme = gust_extreme_kt * KNOTS_TO_MPS
+
+    # The baseline and the verdicts are computed on ONE row per
+    # station-timestamp, then joined back. Overlapping cache windows duplicate
+    # rows, and a duplicate is its own neighbour - which is how an earlier
+    # version left the maximum at exactly the 174 kt it was meant to remove.
+    # Note a NaN gust never equals itself, so de-duplicating on the whole row
+    # does not remove these; the key has to be the station and the timestamp.
+    frame = observations.sort_values(["station", "timestamp"], kind="mergesort")
+    one = frame.drop_duplicates(subset=["station", "timestamp"], keep="first")
+
+    wind = one["wind_mps"].astype(float)
+    gust = one["gust_mps"].astype(float)
+    base = wind.groupby(one["station"].to_numpy(), sort=False).transform(
+        lambda x: x.rolling(
+            baseline_window, center=True, min_periods=baseline_min_periods,
+        ).median()
+    )
+    isolated = base.notna() & (wind >= spike_ratio * np.maximum(base, 1e-9))
+
+    # Rule 2: high, no gust reported, and isolated from its own baseline.
+    sustained_bad = wind.notna() & (wind >= floor) & gust.isna() & isolated
+
+    # Rule 1: the pair contradicts itself. The baseline says which one lies.
+    contradiction = wind.notna() & gust.notna() & (gust < wind)
+    sustained_bad = sustained_bad | (contradiction & isolated)
+    gust_bad = contradiction & ~isolated
+
+    # Rule 3: an extraordinary gust with no mean to support it.
+    gust_bad = gust_bad | (
+        gust.notna()
+        & (gust > extreme)
+        & (wind.isna() | (gust > max_gust_factor * wind.fillna(0.0)))
+    )
+
+    verdict = pd.DataFrame({
+        "station": one["station"].to_numpy(),
+        "timestamp": one["timestamp"].to_numpy(),
+        "_wind_bad": sustained_bad.to_numpy(),
+        "_gust_bad": gust_bad.to_numpy(),
+    })
+    out = observations.merge(verdict, on=["station", "timestamp"], how="left")
+    out.index = observations.index
+    reject_wind = out["_wind_bad"].fillna(False).to_numpy(dtype=bool)
+    reject_gust = out["_gust_bad"].fillna(False).to_numpy(dtype=bool)
+    out = out.drop(columns=["_wind_bad", "_gust_bad"])
+    out.loc[reject_wind, "wind_mps"] = np.nan
+    out.loc[reject_gust, "gust_mps"] = np.nan
+
+    report = {
+        # distinct station-timestamps, not rows: duplicates share a verdict
+        "sustained_no_gust": int((sustained_bad & gust.isna()).sum()),
+        "gust_below_sustained": int(contradiction.sum()),
+        "gust_unsupported": int(
+            gust_bad.sum() - (contradiction & ~isolated).sum()
+        ),
+        "rows": len(out),
+        "values_rejected": int(reject_wind.sum() + reject_gust.sum()),
+    }
+    # Per-station counts, because the faults are not spread evenly: in the
+    # validation archive two stations account for all but two of the
+    # rejections. A station appearing here run after run has a sensor or a
+    # feed problem worth looking at, which a single total would hide.
+    culprits = (
+        pd.Series(one["station"].to_numpy()[(sustained_bad | gust_bad).to_numpy()])
+        .value_counts()
+    )
+    report["by_station"] = {str(k): int(v) for k, v in culprits.items()}
+    if report["values_rejected"]:
+        logger.warning(
+            "ASOS quality control rejected %d value(s) across %d observations "
+            "(%d distinct station-timestamps): %d sustained wind(s) >= %.0f kt "
+            "with no gust reported and isolated from their own baseline, %d "
+            "gust(s) below their own sustained wind, %d gust(s) too extreme "
+            "for their mean. Rejected values are NaN, not zero. Worst "
+            "station(s): %s.",
+            report["values_rejected"], report["rows"],
+            int(sustained_bad.sum() + gust_bad.sum()),
+            report["sustained_no_gust"], spike_floor_kt,
+            report["gust_below_sustained"], report["gust_unsupported"],
+            ", ".join(f"{s} ({n})" for s, n in list(culprits.items())[:5]),
+        )
+    return out, report
 
 
 def daily_wind(
