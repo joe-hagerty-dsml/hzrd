@@ -43,6 +43,7 @@ import numpy as np
 import pandas as pd
 from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.terrain import kernels as _terrain_kernels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
 from hazard_platform.hazards.wind.config import WindHazardModelConfig
@@ -338,6 +339,21 @@ class WindHazardPipeline:
                 "slope_deg": float(row.get("slope_deg", 0.0) or 0.0),
                 "distance_to_coast_km": float(row.get("distance_to_coast_km", 50.0) or 50.0),
                 "marine_exposure": m_exposure,
+                # NaN, not a default bearing. A default would silently
+                # place the coast in a fixed direction and gate every
+                # cell against it; NaN means "unknown" and is handled
+                # explicitly and loudly in _process_panel.
+                "coast_bearing_deg": self._coast_bearing(row),
+                # NaN when absent, never 0.0: a zero TPI is a real and
+                # specific statement ("uniform slope, no speed-up"), so
+                # defaulting to it would silently cancel the slope term
+                # everywhere instead of admitting the input is missing.
+                "tpi_m": float(
+                    row[self.config.terrain.tpi_column]
+                ) if (
+                    self.config.terrain.tpi_column in row.index
+                    and pd.notna(row.get(self.config.terrain.tpi_column))
+                ) else float("nan"),
                 "gust_factor": float(row.get("gust_factor", 1.5) or 1.5),
                 "grid_cell_id": row.get("grid_cell_id", ""),
                 "h3_res7": row.get("h3_res7", ""),
@@ -346,6 +362,22 @@ class WindHazardPipeline:
                 "centroid_lon": float(row.get("centroid_lon", 0.0) or 0.0),
             }
         return lookup
+
+    @staticmethod
+    def _coast_bearing(row: pd.Series) -> float:
+        """Bearing from the cell TO the nearest coast, or NaN if unknown.
+
+        Accepts either the canonical ``nearest_coast_bearing_deg`` or the
+        shorter ``coast_bearing_deg`` the sensitivity harnesses use. A
+        missing value is NaN rather than a number: a default bearing would
+        put the coast in a fixed direction for every cell and gate the
+        wind against it, which is a wrong answer wearing the clothes of a
+        right one.
+        """
+        for name in ("nearest_coast_bearing_deg", "coast_bearing_deg"):
+            if name in row.index and pd.notna(row.get(name)):
+                return float(row[name])
+        return float("nan")
 
     def _process_panel(
         self,
@@ -419,8 +451,33 @@ class WindHazardPipeline:
             cfg.terrain.blending_height_m,
             cfg.terrain.z0_min, cfg.terrain.z0_max,
         )
+        # Speed-up belongs at crests, not on any steep ground. Where the
+        # topographic position is unknown the weight falls back to 1.0 -
+        # every slope treated as a crest, the conservative reading - and
+        # that fallback WARNS.
+        tpi = per_cell("tpi_m", float("nan"))
+        no_position = np.isnan(tpi)
+        sloped = no_position & (slope_rad[:, 0] > 1e-6) if slope_rad.ndim > 1 \
+            else no_position & (slope_rad > 1e-6)
+        if sloped.any():
+            logger.warning(
+                "wind topographic speed-up: %d of %d sloped cell(s) have no "
+                "%s, so every slope is treated as a CREST. Measured on real "
+                "terrain about half of all cells sit in a hollow, where the "
+                "flow is sheltered rather than accelerated. Supply %s in the "
+                "support frame to gate it on position.",
+                int(sloped.sum()), n_cells, cfg.terrain.tpi_column,
+                cfg.terrain.tpi_column,
+            )
+        position = np.where(
+            no_position, 1.0,
+            kernels.topographic_position_weight(
+                np.nan_to_num(tpi, nan=0.0), cfg.terrain.tpi_reference_m,
+            ),
+        )
         f_s = kernels.slope_factor(
             slope_rad, cfg.terrain.gamma, cfg.terrain.f_s_max,
+            position, cfg.terrain.f_s_min,
         )
         f_e = kernels.exposure_factor(
             f_r, f_s, cfg.terrain.f_e_min, cfg.terrain.f_e_max,
@@ -428,11 +485,39 @@ class WindHazardPipeline:
         v1 = kernels.terrain_adjusted_speed(v_clipped, f_e[:, None])
 
         # --- Section 4: Coastal amplification ---
-        f_c = kernels.coastal_amplification(
-            per_cell("marine_exposure"), cfg.coastal.alpha,
-            cfg.coastal.f_c_min, cfg.coastal.f_c_max,
+        # The marine fetch bonus belongs only to air that arrived off the
+        # water. Where the coast bearing is unknown the alignment falls
+        # back to 1.0 - every wind treated as onshore, the conservative
+        # reading - and that fallback WARNS, because assuming the worst
+        # case silently is still assuming.
+        m_exposure = per_cell("marine_exposure")
+        coast_bearing = per_cell("coast_bearing_deg", float("nan"))
+        unknown = np.isnan(coast_bearing)
+        acting = unknown & (cfg.coastal.alpha * m_exposure > 1e-9)
+        if acting.any():
+            logger.warning(
+                "wind coastal amplification: %d of %d cell(s) have no "
+                "coast bearing but a marine exposure that amplifies (max "
+                "%.3f). Every wind on those cells is treated as ONSHORE, "
+                "which overstates the amplification for roughly half the "
+                "wind rose. Supply nearest_coast_bearing_deg in the "
+                "support frame to gate it on direction.",
+                int(acting.sum()), n_cells, float(m_exposure[acting].max()),
+            )
+        alignment = _terrain_kernels.onshore_alignment(
+            theta_clean, coast_bearing[:, None],
+            exponent=cfg.coastal.onshore_exponent,
         )
-        v2 = kernels.coastal_adjusted_speed(v1, f_c[:, None])
+        # Unknown bearing, or a direction we never observed, means we
+        # cannot say the wind was offshore - so do not reduce it.
+        alignment = np.where(
+            unknown[:, None] | np.isnan(theta_clean), 1.0, alignment,
+        )
+        f_c = kernels.coastal_amplification(
+            m_exposure[:, None], cfg.coastal.alpha,
+            cfg.coastal.f_c_min, cfg.coastal.f_c_max, alignment,
+        )
+        v2 = kernels.coastal_adjusted_speed(v1, f_c)
 
         # --- Section 5: Gust ---
         # The synthesized path multiplies the sustained wind by a per-cell
@@ -457,7 +542,10 @@ class WindHazardPipeline:
             gust_terrain = kernels.terrain_adjusted_speed(
                 gust_clipped, f_e[:, None],
             )
-            v_g = kernels.coastal_adjusted_speed(gust_terrain, f_c[:, None])
+            # f_c is per cell AND per timestep now that it is gated on
+            # wind direction, so it needs no broadcast axis here. Adding
+            # one silently produced a 3-D array.
+            v_g = kernels.coastal_adjusted_speed(gust_terrain, f_c)
             with np.errstate(divide="ignore", invalid="ignore"):
                 g_out = np.where(v2 > 0.0, v_g / v2, np.nan)
 

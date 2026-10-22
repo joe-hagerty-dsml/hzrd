@@ -812,3 +812,162 @@ class TestTheClipDoesNotLookAhead:
         out = WindHazardPipeline(config).run(frame, _support().head(1))
         raw_peak = frame["wind_speed_mps"].max()
         assert out["wind_speed_gust_mps"].max() > raw_peak
+
+
+@pytest.mark.unit
+class TestTheCoastalGateInThePipeline:
+    """End to end, because the wiring is where this can go wrong.
+
+    The kernel can be correct while the pipeline hands it the wrong
+    column, a default bearing, or the alignment of the wrong axis.
+    """
+
+    @staticmethod
+    def _shore_support(bearing: float | None) -> pd.DataFrame:
+        support = _support().head(1).copy()
+        support["marine_exposure"] = 1.0
+        support["distance_to_coast_km"] = 0.0
+        if bearing is not None:
+            support["nearest_coast_bearing_deg"] = bearing
+        return support
+
+    @staticmethod
+    def _met(support: pd.DataFrame, direction: float) -> pd.DataFrame:
+        return pd.DataFrame({
+            "h3_index_res9": support["h3_index_res9"].iloc[0],
+            "timestamp": pd.date_range("2023-01-01", periods=8, freq="D"),
+            "wind_speed_mps": 20.0,
+            "wind_direction_deg": direction,
+        })
+
+    def test_an_offshore_gale_loses_the_bonus_and_keeps_its_wind(self) -> None:
+        support = self._shore_support(180.0)
+        onshore = WindHazardPipeline().run(self._met(support, 180.0), support)
+        offshore = WindHazardPipeline().run(self._met(support, 0.0), support)
+        assert onshore["coastal_factor"].iloc[0] == pytest.approx(1.3)
+        assert offshore["coastal_factor"].iloc[0] == pytest.approx(1.0)
+        # The wind itself survives: still the terrain-adjusted speed, not 0.
+        assert offshore["wind_speed_coastal_adj_mps"].iloc[0] > 15.0
+        assert (
+            offshore["wind_speed_coastal_adj_mps"].iloc[0]
+            == pytest.approx(offshore["wind_speed_terrain_adj_mps"].iloc[0])
+        )
+
+    def test_a_missing_bearing_assumes_onshore_and_says_so(
+        self, caplog,
+    ) -> None:
+        """The conservative fallback, but never a silent one.
+
+        A default bearing would put the coast in a fixed direction for
+        every cell and gate the wind against it - a wrong answer wearing
+        the clothes of a right one. So an absent bearing means "unknown",
+        the alignment falls back to 1.0, and the run warns.
+        """
+        support = self._shore_support(None)
+        with caplog.at_level("WARNING"):
+            out = WindHazardPipeline().run(self._met(support, 0.0), support)
+        assert out["coastal_factor"].iloc[0] == pytest.approx(1.3)
+        assert any(
+            "treated as ONSHORE" in r.getMessage() for r in caplog.records
+        ), "the fallback must announce itself"
+
+    def test_an_inland_cell_does_not_warn(self) -> None:
+        """No bearing is needed where the amplification cannot act."""
+        support = _support().head(1).copy()
+        support["marine_exposure"] = 0.0
+        support["distance_to_coast_km"] = 400.0
+        out = WindHazardPipeline().run(self._met(support, 0.0), support)
+        assert out["coastal_factor"].iloc[0] == pytest.approx(1.0)
+
+    def test_the_canonical_column_name_is_accepted(self) -> None:
+        """``nearest_coast_bearing_deg`` is what the gold schema carries;
+        ``coast_bearing_deg`` is what the sensitivity harnesses use. Both
+        must work, or one of them silently takes the unknown-bearing path.
+        """
+        canonical = self._shore_support(180.0)
+        short = _support().head(1).copy()
+        short["marine_exposure"] = 1.0
+        short["distance_to_coast_km"] = 0.0
+        short["coast_bearing_deg"] = 180.0
+        a = WindHazardPipeline().run(self._met(canonical, 0.0), canonical)
+        b = WindHazardPipeline().run(self._met(short, 0.0), short)
+        assert a["coastal_factor"].iloc[0] == pytest.approx(1.0)
+        assert b["coastal_factor"].iloc[0] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+class TestTheTopographicGateInThePipeline:
+    """End to end, because the wiring is where this can go wrong."""
+
+    @staticmethod
+    def _support_at(tpi: float | None, slope_deg: float = 25.0) -> pd.DataFrame:
+        support = _support().head(1).copy()
+        support["slope_deg"] = slope_deg
+        if tpi is not None:
+            support["tpi_500m"] = tpi
+        return support
+
+    @staticmethod
+    def _met(support: pd.DataFrame) -> pd.DataFrame:
+        return pd.DataFrame({
+            "h3_index_res9": support["h3_index_res9"].iloc[0],
+            "timestamp": pd.date_range("2023-01-01", periods=6, freq="D"),
+            "wind_speed_mps": 20.0,
+            "wind_direction_deg": 200.0,
+        })
+
+    def _exposure(self, tpi: float | None, slope_deg: float = 25.0) -> float:
+        support = self._support_at(tpi, slope_deg)
+        out = WindHazardPipeline().run(self._met(support), support)
+        return float(out["exposure_factor"].iloc[0])
+
+    def test_a_crest_and_a_hollow_at_the_SAME_slope_differ(self) -> None:
+        """The discrimination the model could not previously see at all."""
+        crest = self._exposure(60.0)
+        uniform = self._exposure(0.0)
+        hollow = self._exposure(-60.0)
+        assert crest > uniform > hollow
+        assert crest / hollow > 1.4, (
+            "a 25 degree crest and a 25 degree hollow are not the same wind"
+        )
+
+    def test_a_missing_tpi_assumes_a_crest_and_says_so(self, caplog) -> None:
+        """Conservative, never silent.
+
+        NaN rather than 0.0 when the column is absent: a zero TPI is a
+        real and specific claim - uniform slope, no speed-up - so
+        defaulting to it would quietly cancel the slope term everywhere
+        instead of admitting the input is missing.
+        """
+        with caplog.at_level("WARNING"):
+            blind = self._exposure(None)
+        assert blind > self._exposure(0.0), "falls back to treating it as a crest"
+        assert any(
+            "treated as a CREST" in r.getMessage() for r in caplog.records
+        ), "the fallback must announce itself"
+
+    def test_flat_ground_does_not_warn(self) -> None:
+        """No position is needed where there is no slope to accelerate over."""
+        support = self._support_at(None, slope_deg=0.0)
+        out = WindHazardPipeline().run(self._met(support), support)
+        assert float(out["exposure_factor"].iloc[0]) == pytest.approx(
+            self._exposure(0.0, slope_deg=0.0),
+        )
+
+    def test_the_configured_tpi_column_is_the_one_read(self) -> None:
+        """A pipeline can be correct while reading the wrong radius.
+
+        ``tpi_30m`` finds the ditch beside a road; ``tpi_2000m`` the range
+        the hill belongs to. If the config says 500 m and the pipeline
+        reads something else, every number here is still plausible.
+        """
+        config = WindHazardModelConfig()
+        config.terrain.tpi_column = "tpi_2000m"
+        support = _support().head(1).copy()
+        support["slope_deg"] = 25.0
+        support["tpi_500m"] = 60.0      # a crest at 500 m
+        support["tpi_2000m"] = -60.0    # a hollow at 2 km
+        out = WindHazardPipeline(config).run(self._met(support), support)
+        assert float(out["exposure_factor"].iloc[0]) < 1.0, (
+            "it must read tpi_2000m, which says hollow"
+        )
