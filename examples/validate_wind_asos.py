@@ -274,6 +274,8 @@ def asos_observations(
     networks: tuple[str, ...],
     start: datetime.date,
     end: datetime.date,
+    *,
+    quality_control: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Observations, the usable station table, and each county's station.
 
@@ -323,6 +325,7 @@ def asos_observations(
         more = asos.fetch_observations(
             needed, pd.Timestamp(start), pd.Timestamp(end),
             station_batch=4, allow_empty=True, cache_dir=ASOS_CACHE,
+            quality_control_reports=quality_control,
         )
         fetched |= set(needed)
         if not more.empty:
@@ -474,6 +477,15 @@ def main(argv: list[str] | None = None) -> int:
     """Run all three arms and write the comparison."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--counties-per-state", type=int, default=12)
+    parser.add_argument(
+        "--raw-asos", action="store_true",
+        help="skip asos.quality_control, to measure what it is worth. The "
+             "county and station footprint is chosen from the same cached "
+             "data either way, so a run with and a run without this flag "
+             "are scored on IDENTICAL rows - which is the only way to "
+             "attribute a difference to the quality control rather than to "
+             "the footprint moving underneath it.",
+    )
     parser.add_argument("--first-year", type=int, default=2015)
     parser.add_argument("--last-year", type=int, default=2017,
                         help="Scored years are first..last inclusive")
@@ -501,7 +513,10 @@ def main(argv: list[str] | None = None) -> int:
     print("ASOS observations...")
     observations, stations, assignment = asos_observations(
         counties, networks, start, end,
+        quality_control=not args.raw_asos,
     )
+    if args.raw_asos:
+        print("  --raw-asos: quality control SKIPPED")
     print(f"  {len(observations):,} reports, "
           f"{observations['station'].nunique()} stations")
 
