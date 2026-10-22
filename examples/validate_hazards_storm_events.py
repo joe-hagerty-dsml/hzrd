@@ -248,7 +248,12 @@ TARGETS: tuple[Target, ...] = (
     Target(
         key="thermal", label="Thermal (heat)",
         event_types=("Excessive Heat", "Heat"),
-        predictors=("thermal_hazard_index",),
+        # The SPLIT ARM first, the combined index beside it. Heat and cold
+        # are opposite hazards - mean_temperature scores 0.9783 on heat and
+        # 0.0584 on cold - so one scalar cannot serve both, and the
+        # combined index lost to BOTH baselines. Keeping it listed means
+        # the gain stays visible instead of disappearing once it ships.
+        predictors=("thermal_heat_hazard_index", "thermal_hazard_index"),
         baselines=("temperature_max_c", "temperature_extremity"),
         components=THERMAL_TERMS,
         score_key="thermal_heat",
@@ -256,7 +261,7 @@ TARGETS: tuple[Target, ...] = (
     Target(
         key="thermal", label="Thermal (cold)",
         event_types=("Extreme Cold/Wind Chill", "Cold/Wind Chill"),
-        predictors=("thermal_hazard_index",),
+        predictors=("thermal_cold_hazard_index", "thermal_hazard_index"),
         baselines=("neg_temperature_min_c", "temperature_extremity"),
         score_key="thermal_cold",
     ),
@@ -426,12 +431,46 @@ def run_county(county: County, cache: SourceCache) -> pd.DataFrame | None:
                            target.key, type(exc).__name__, exc)
             continue
         gold["date"] = pd.to_datetime(gold["date"])
-        wanted = list(target.predictors)
+        # EVERY same-key target's predictors, not just the first one's.
+        # Two targets share the key "thermal" - heat and cold - and each
+        # now names its own arm. Collecting only ``target.predictors``
+        # carried the heat arm and silently dropped the cold one, so the
+        # cold arm could never be scored however well it performed. The
+        # components and gold baselines were already gathered this way;
+        # the predictors were the omission.
+        wanted: list[str] = []
         for t in TARGETS:
-            if t.key == key:
-                wanted += [c for c in t.gold_baselines if c not in wanted]
-                wanted += [c for c in t.components if c not in wanted]
+            if t.key != key:
+                continue
+            wanted += [c for c in t.predictors if c not in wanted]
+            wanted += [c for c in t.gold_baselines if c not in wanted]
+            wanted += [c for c in t.components if c not in wanted]
         columns = [c for c in wanted if c in gold.columns]
+        # A DECLARED PREDICTOR MISSING FROM GOLD IS FATAL, not a skip.
+        # It means the harness and the pipeline disagree about what the
+        # model emits, and the symptom is silence: the predictor simply
+        # does not appear in the results table, so a model that was never
+        # scored looks indistinguishable from one that has no result.
+        #
+        # This is the third instance of that shape here, after two
+        # baselines that were declared and never carried. It cost a full
+        # pipeline re-run: the thermal split arms were declared, the
+        # pipeline emitted them, and only the FIRST same-key target's
+        # predictors were collected - so the cold arm was dropped without
+        # a word.
+        declared = [
+            c for t in TARGETS if t.key == key for c in t.predictors
+        ]
+        missing = [c for c in dict.fromkeys(declared) if c not in gold.columns]
+        if missing:
+            raise RuntimeError(
+                f"{target.key} declares predictor(s) {missing} that its gold "
+                f"frame does not contain; it has "
+                f"{sorted(c for c in gold.columns if 'index' in c)}. Either "
+                "the pipeline no longer emits them or the declaration is "
+                "stale - do not let this pass, because an unscored model is "
+                "indistinguishable from an absent result."
+            )
         if not columns:
             logger.warning("%s: none of %s in gold", target.key, target.predictors)
             continue

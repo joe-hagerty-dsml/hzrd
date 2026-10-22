@@ -349,6 +349,18 @@ class ThermalHazardPipeline:
                 col, result[col].values.astype(np.float64),
             )
             result[alias] = kernels.min_max_normalize(values)
+
+        # SIGNED temperature, for the split heat and cold arms.
+        #
+        # ``_tmean_n`` above is a two-sided MAGNITUDE about the balance
+        # point, which is what a single index needs and is why that index
+        # cannot beat either specialised baseline: it ranks "most extreme"
+        # rather than "hottest" or "coldest". The arms need opposite signs,
+        # so they get their own normalisations - heat rising with
+        # temperature, cold rising as it falls.
+        temperature = result["mean_temperature"].values.astype(np.float64)
+        result["_tmean_heat_n"] = kernels.min_max_normalize(temperature)
+        result["_tmean_cold_n"] = kernels.min_max_normalize(-temperature)
         return result
 
     def _compute_hazard_index(self, result: pd.DataFrame) -> pd.DataFrame:
@@ -367,9 +379,35 @@ class ThermalHazardPipeline:
             c7=hi.c7_chronic, c8=hi.c8_anomaly,
             scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
+
+        # SPLIT ARMS. Heat and cold are opposite hazards and a single scalar
+        # must compromise; see kernels.thermal_heat_index_score. The
+        # combined index above is retained unchanged for the dashboards and
+        # for continuity, but the arms are what should be scored.
+        hc = self.config.hazard_index
+        result["thermal_heat_hazard_index"] = np.round(
+            kernels.thermal_heat_index_score(
+                result["_tmean_heat_n"].values,
+                result["_solar_n"].values,
+                result["_hot_n"].values,
+                result["_cum_n"].values,
+                h1=hc.h1_heat_magnitude, h2=hc.h2_solar,
+                h3=hc.h3_hot_days, h4=hc.h4_cumulative,
+                scale=hi.sigmoid_scale, center=hi.sigmoid_center,
+            ), 6,
+        )
+        result["thermal_cold_hazard_index"] = np.round(
+            kernels.thermal_cold_index_score(
+                result["_tmean_cold_n"].values,
+                result["_freeze_n"].values,
+                c1=hc.k1_cold_magnitude, c2=hc.k2_freeze_days,
+                scale=hi.sigmoid_scale, center=hi.sigmoid_center,
+            ), 6,
+        )
         result = result.drop(columns=[
             "_tmean_n", "_diurnal_n", "_solar_n", "_hot_n",
             "_freeze_n", "_cum_n", "_chronic_n", "_anom_n",
+            "_tmean_heat_n", "_tmean_cold_n",
         ])
         result["thermal_hazard_index"] = np.round(result["thermal_hazard_index"], 6)
         return result
