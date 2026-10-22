@@ -197,10 +197,44 @@ class ExecutionConfig(BaseModel):
     max_cells_per_panel: int = Field(default=1024, ge=1)
 
 
+class NormalisationConfig(BaseModel):
+    """Fixed reference for the index (replaces per-run min-max).
+
+    THE REFERENCE IS A SATURATION ANOMALY OF 0.10 m3/m3 of volumetric water
+    content. That is a large departure for a mineral soil - comparable to
+    the difference between field capacity and saturation in a loam - and it
+    is stated as a physical scale rather than taken from a design standard,
+    because none covers soil-moisture anomaly.
+
+    Unlike the others this term is SIGNED: a negative anomaly is a dry
+    soil, which is not a saturation hazard, so the low end is zero and dry
+    anomalies normalise to 0.0.
+
+    Comparable between places and runs, which min-max is not. See
+    :func:`foundation.numerics.kernels.normalize_to_reference`.
+    """
+
+    #: 1.0, which is the CONSTRUCTION BOUND rather than a chosen scale.
+    #: ``anomaly_theta`` is an anomaly of a saturation RATIO, and a ratio
+    #: lies in [0, 1], so its anomaly lies in [-1, +1]. A reference of 1.0
+    #: therefore cannot bind, whatever the weather.
+    #:
+    #: The first attempt used 0.10 on the mistaken reading that this was a
+    #: volumetric water content in m3/m3. It is not - the sample reaches
+    #: 0.765, which exceeds the porosity of any mineral soil and should
+    #: have been the clue. At 0.10 the cap bound on 17.8 % of rows and cost
+    #: 0.026 of average precision.
+    anomaly_reference: float = Field(
+        default=1.0, gt=0,
+        description="saturation-ratio anomaly bound, dimensionless",
+    )
+
+
 class SoilHazardModelConfig(BaseModel):
     """Complete soil saturation hazard model configuration."""
 
     model_version: str = "1.0.0"
+    normalisation: NormalisationConfig = Field(default_factory=NormalisationConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     et: ETConfig = Field(default_factory=ETConfig)
     water_balance: WaterBalanceConfig = Field(default_factory=WaterBalanceConfig)

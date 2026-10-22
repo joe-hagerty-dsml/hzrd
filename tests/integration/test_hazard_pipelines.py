@@ -65,7 +65,12 @@ class TestWindPipelineIntegration:
         result = WindHazardPipeline().run(met, support)
         assert len(result) == 90  # 3 cells * 30 days
         assert "hazard_index" in result.columns
-        assert (result["hazard_index"] > 0).all()
+        # ZERO IS LEGITIMATE as of 2026-10-22: the index is the
+        # fraction of a fixed physical reference, so a day with no
+        # forcing reads as exactly 0.0 rather than the sigmoid's
+        # 0.047, which asserted "slightly hazardous" about nothing
+        # happening at all.
+        assert (result["hazard_index"] >= 0).all()
         assert (result["hazard_index"] < 1).all()
 
 
@@ -77,7 +82,12 @@ class TestIcePipelineIntegration:
         result = IceHazardPipeline().run(met, grid)
         assert len(result) == 90
         assert "ice_hazard_index" in result.columns
-        assert (result["ice_hazard_index"] > 0).all()
+        # ZERO IS LEGITIMATE as of 2026-10-22: the index is the
+        # fraction of a fixed physical reference, so a day with no
+        # forcing reads as exactly 0.0 rather than the sigmoid's
+        # 0.047, which asserted "slightly hazardous" about nothing
+        # happening at all.
+        assert (result["ice_hazard_index"] >= 0).all()
         assert (result["ice_hazard_index"] < 1).all()
 
 
@@ -89,7 +99,12 @@ class TestSnowPipelineIntegration:
         result = SnowHazardPipeline().run(met, grid)
         assert len(result) == 90
         assert "snow_hazard_index" in result.columns
-        assert (result["snow_hazard_index"] > 0).all()
+        # ZERO IS LEGITIMATE as of 2026-10-22: the index is the
+        # fraction of a fixed physical reference, so a day with no
+        # forcing reads as exactly 0.0 rather than the sigmoid's
+        # 0.047, which asserted "slightly hazardous" about nothing
+        # happening at all.
+        assert (result["snow_hazard_index"] >= 0).all()
         assert (result["snow_hazard_index"] < 1).all()
 
 
@@ -126,7 +141,12 @@ class TestSoilPipelineIntegration:
         result = SoilHazardPipeline().run(met, support)
         assert len(result) == 90
         assert "hazard_index" in result.columns
-        assert (result["hazard_index"] > 0).all()
+        # ZERO IS LEGITIMATE as of 2026-10-22: the index is the
+        # fraction of a fixed physical reference, so a day with no
+        # forcing reads as exactly 0.0 rather than the sigmoid's
+        # 0.047, which asserted "slightly hazardous" about nothing
+        # happening at all.
+        assert (result["hazard_index"] >= 0).all()
         assert (result["hazard_index"] < 1).all()
 
 

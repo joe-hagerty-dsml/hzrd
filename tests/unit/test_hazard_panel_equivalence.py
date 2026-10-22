@@ -11,11 +11,18 @@ restated per hazard:
 3. A cell's physics never depends on its panel neighbours - running it
    alone reproduces it exactly.
 
-The single documented exception is the hazard index, which is min-max
-normalized across the whole result frame by design and is therefore a
-function of the cell set. Each hazard declares that column below, and
-``test_only_declared_columns_depend_on_the_cell_set`` fails if the real
-set ever drifts from the declaration.
+The documented exception is a hazard index that is min-max normalized
+across the whole result frame, which makes it a function of the cell set.
+Each hazard declares such columns below, and
+``test_only_declared_columns_depend_on_the_cell_set`` fails if the real set
+ever drifts from the declaration.
+
+WIND DECLARES NONE, as of 2026-10-22: it normalises against a fixed
+reference - the dynamic pressure at a design-level gust - so a cell's index
+is identical whether run alone or beside a thousand others. That is the
+property a hazard map needs and min-max cannot give, and an empty
+declaration is how this module asserts it. The remaining hazards are
+expected to follow.
 """
 
 from __future__ import annotations
@@ -309,9 +316,30 @@ class HazardCase:
 
     name: str
     pipeline: type
+    #: Columns that DEPEND ON THE CELL SET - min-max normalised across the
+    #: whole result frame. Empty once a hazard normalises against a fixed
+    #: reference instead, which wind does as of 2026-10-22.
     domain_normalized: tuple[str, ...]
     support: object = field(default=_grid)
     runner: object = None
+    #: The hazard's composite index column. SEPARATE from
+    #: ``domain_normalized``, which it used to be read out of - that worked
+    #: only while every index happened to be min-max normalised, and broke
+    #: the moment one stopped being. One field serving two purposes is the
+    #: coupling this repository keeps finding; these are now two.
+    index_column: str = ""
+
+    @property
+    def index(self) -> str:
+        """Index column name, falling back to the declared one."""
+        if self.index_column:
+            return self.index_column
+        if self.domain_normalized:
+            return self.domain_normalized[0]
+        raise RuntimeError(
+            f"{self.name} declares neither index_column nor a "
+            "domain_normalized column, so its index cannot be named"
+        )
 
     def run(self, met, support, block_size=None):
         config = self.pipeline().config.__class__()
@@ -337,8 +365,8 @@ CASES = [
         "thermal_heat_hazard_index",
         "thermal_cold_hazard_index",
     )),
-    HazardCase("ice", IceHazardPipeline, ("ice_hazard_index",)),
-    HazardCase("snow", SnowHazardPipeline, ("snow_hazard_index",)),
+    HazardCase("ice", IceHazardPipeline, (), index_column="ice_hazard_index"),
+    HazardCase("snow", SnowHazardPipeline, (), index_column="snow_hazard_index"),
     HazardCase(
         "drought", DroughtHazardPipeline,
         # The component_* terms are the normalized inputs the composite is a
@@ -361,12 +389,20 @@ CASES = [
         ),
         support=_drought_support,
     ),
-    HazardCase("soil", SoilHazardPipeline, ("hazard_index",), support=_soil_support),
+    HazardCase("soil", SoilHazardPipeline, (), index_column="hazard_index", support=_soil_support),
     HazardCase(
         "corrosion", CorrosionHazardPipeline, ("corrosion_hazard_index",),
         support=_corrosion_support, runner=_run_corrosion,
     ),
-    HazardCase("wind", WindHazardPipeline, ("hazard_index",), support=_wind_support),
+    # WIND DECLARES NOTHING, as of 2026-10-22. Its index used to be min-max
+    # normalised across the whole result frame, which made it a function of
+    # the cell set - the exception this module documents. It now normalises
+    # against a FIXED reference (dynamic pressure at a design-level gust),
+    # so a cell's index is identical whether it is run alone or beside a
+    # thousand others. That is the comparability property a hazard map
+    # needs, and an empty declaration is the assertion that wind has it.
+    HazardCase("wind", WindHazardPipeline, (), support=_wind_support,
+               index_column="hazard_index"),
     HazardCase(
         "frost_heave", FrostHeaveHazardPipeline, ("frost_heave_hazard_index",),
         support=_frost_heave_support,
@@ -541,6 +577,45 @@ class TestPanelCellIndependence:
             "declared in HazardCase.domain_normalized"
         )
 
+    def test_an_empty_declaration_means_genuine_independence(
+        self, case: HazardCase,
+    ) -> None:
+        """An EMPTY declaration must be verified, not merely skipped.
+
+        Four hazards - wind, ice, snow and soil - normalise their index
+        against a fixed physical reference rather than the run's own
+        extremes, so nothing in their output depends on the cell set and
+        their declarations are empty. The companion test above then SKIPS
+        them, which would leave "independent" and "never checked" looking
+        identical in the output. That is the defect shape this repository
+        keeps finding, so the empty case is asserted positively here.
+
+        The property is what makes an index comparable between places and
+        between runs, which is what a hazard map needs and min-max cannot
+        give.
+        """
+        if case.domain_normalized:
+            pytest.skip("this hazard declares domain-normalized columns")
+        met, support = _met(4, 120), case.support(4)
+        cell = _cell(0)
+        panel = case.run(met, support)
+        alone = case.run(
+            met[met["h3_index_res9"] == cell],
+            support[support["h3_index_res9"] == cell],
+        )
+        mine = panel[panel["h3_index_res9"] == cell].reset_index(drop=True)
+        differing = _differing_columns(mine, alone)
+        assert not differing, (
+            f"{case.name} declares NO cell-set dependence but {sorted(differing)} "
+            "changed when the cell was run alone"
+        )
+        # And the index specifically, named, so the failure is readable.
+        np.testing.assert_allclose(
+            mine[case.index].to_numpy(), alone[case.index].to_numpy(),
+            equal_nan=True,
+            err_msg=f"{case.name}'s {case.index} depends on the cell set",
+        )
+
     def test_the_declared_columns_are_not_a_vacuous_declaration(
         self, case: HazardCase,
     ) -> None:
@@ -553,7 +628,11 @@ class TestPanelCellIndependence:
         dependence is a property of the fixture rather than of the model.
         """
         if not case.domain_normalized:
-            pytest.skip("this hazard declares no domain-normalized column")
+            pytest.skip(
+                "no domain-normalized column declared; independence is "
+                "asserted positively by "
+                "test_an_empty_declaration_means_genuine_independence"
+            )
         n_cells = 4
         met, support = _met(n_cells, 120), case.support(n_cells)
         panel = case.run(met, support)

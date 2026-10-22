@@ -324,10 +324,69 @@ class ExecutionConfig(BaseModel):
     max_cells_per_panel: int = Field(default=1024, ge=1)
 
 
+class NormalisationConfig(BaseModel):
+    """Fixed reference the index normalises against (Section 14).
+
+    Replaces min-max against the run's own extremes, which made the index a
+    statement about that run rather than about the world - not comparable
+    between places, and depressing every pooled validation number. See
+    :func:`foundation.numerics.kernels.normalize_to_reference`.
+
+    THE REFERENCE IS THE DYNAMIC PRESSURE AT A DESIGN-LEVEL GUST.
+    ``q = 0.5 * rho * V^2`` at V = 50 m/s and rho = 1.225 gives 1531 Pa.
+    50 m/s is a round design-level 3-second gust: ASCE 7 basic wind speeds
+    for Risk Category II reach roughly 40-50 m/s over most of CONUS and
+    higher on the Gulf and Atlantic coasts. The index therefore reads as a
+    FRACTION OF DESIGN PRESSURE, which is a sentence an engineer can act
+    on, where "0.73 of whatever was in this run" is not.
+
+    THE CAP DOES BIND, AND THAT IS AN OPEN DEFECT, NOT A SETTLED CHOICE.
+    An earlier version of this docstring said 1531 Pa "never binds". That
+    was wrong, and the guard in ``normalize_to_reference`` is what caught
+    it: across panels of the storm-events run the fraction of county-days
+    at or above the reference ranges from 0.478 % to 15.264 %, with a
+    maximum of 4468 Pa - a 85 m/s amplified gust. Ties across the upper
+    15 % of a distribution land exactly where the damage labels are.
+
+    Raising the reference to cover 4468 Pa is the WRONG fix, for two
+    reasons that both need resolving first.
+
+    1. ``q`` is computed from the TERRAIN- AND COASTAL-AMPLIFIED gust
+       (pipeline Section 5-6), so it is not the open-exposure 3-second
+       gust ASCE 7 maps. Comparing the two is an apples-to-oranges
+       comparison and the amplification, not the standard, may be what
+       puts 15 % of ordinary days past a 50 m/s design level.
+    2. The ASOS gust series feeding it is not quality-controlled. In the
+       120,540-county-day sample the top gusts are 174, 150, 130, 127,
+       115 and 112 KNOTS exactly - round integers, nearly all from one
+       station serving FIPS 40047, each with sustained wind EQUAL to the
+       gust. Elsewhere a 99 kt gust pairs with a 7 m/s sustained wind,
+       which is where the impossible 7.3 gust factors come from. Sizing a
+       physical design reference to fit corrupt observations would bake
+       the contamination into the standard.
+
+    So the reference stays at the value the standard gives, the guard
+    keeps reporting the binding on every run, and the fix is upstream:
+    quality-control the gust series, then settle whether the index should
+    normalise the amplified gust or the open-exposure one.
+
+    What IS measured and does hold: the fixed reference beats min-max on
+    comparability even while binding. Pooled Spearman against observed
+    wind speed rises from 0.9226 to 0.9857 and pooled AUC from 0.9130 to
+    0.9180, with per-county AUC unchanged at 0.8987 as the control.
+    """
+
+    pressure_reference_pa: float = Field(
+        default=1531.25, gt=0,
+        description="q at V=50 m/s, rho=1.225 - ASCE 7 design-gust scale",
+    )
+
+
 class WindHazardModelConfig(BaseModel):
     """Complete wind loading hazard model configuration."""
 
     model_version: str = "1.0.0"
+    normalisation: NormalisationConfig = Field(default_factory=NormalisationConfig)
     terrain: TerrainAdjustmentConfig = Field(default_factory=TerrainAdjustmentConfig)
     coastal: CoastalAmplificationConfig = Field(default_factory=CoastalAmplificationConfig)
     gust: GustConfig = Field(default_factory=GustConfig)

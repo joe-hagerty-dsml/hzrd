@@ -164,10 +164,44 @@ class ExecutionConfig(BaseModel):
     max_cells_per_panel: int = Field(default=1024, ge=1)
 
 
+class NormalisationConfig(BaseModel):
+    """Fixed reference for the index (replaces per-run min-max).
+
+    THE REFERENCE IS A DESIGN RADIAL ICE THICKNESS. ASCE 7 and ASCE 74 map
+    design ice loads for transmission structures at roughly 0.25 to 1.5
+    inches of radial glaze for a 500-year mean recurrence interval, the
+    scale ``foundation.accretion`` already cites ASCE 74 for. The reference
+    sits at the SEVERE end of that band and above it - see the field below
+    for why the first choice of 25 mm was wrong.
+
+    The index then reads as a fraction of design ice, comparable between
+    places and between runs - which min-max against the run's extremes is
+    not. See :func:`foundation.numerics.kernels.normalize_to_reference`.
+    """
+
+    #: 50 mm, not the 25 mm first chosen. ASCE 7's mapped 500-year glaze
+    #: reaches about 38 mm (1.5 in) in its upper bands and severe storms
+    #: exceed that - the 1998 Quebec event produced 75-100 mm. 50 mm is
+    #: therefore a defensible severe-design level AND, measured, it sits
+    #: above the 48.18 mm maximum in the validation sample.
+    #:
+    #: That second property is why the number moved. At 25 mm the cap bound
+    #: on the 13 most extreme icing days of 54,480, tying exactly the days
+    #: the label is about, and average precision fell from 0.0181 to 0.0138
+    #: while AUC did not move at all. 13 rows is 0.02 % of the sample, far
+    #: under any fractional warning threshold - which is why the cap guard
+    #: now triggers on ANY binding rather than on a fraction.
+    radial_ice_reference_mm: float = Field(
+        default=50.0, gt=0,
+        description="severe-design radial glaze, mm (ASCE 7 upper band +)",
+    )
+
+
 class IceHazardModelConfig(BaseModel):
     """Complete ice accretion hazard model configuration."""
 
     model_version: str = "1.0.0"
+    normalisation: NormalisationConfig = Field(default_factory=NormalisationConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     freezing: FreezingOpportunityConfig = Field(default_factory=FreezingOpportunityConfig)
     phase: PhasePartitionConfig = Field(default_factory=PhasePartitionConfig)

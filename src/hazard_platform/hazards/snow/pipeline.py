@@ -6,6 +6,9 @@ import logging
 import uuid
 
 import numpy as np
+from hazard_platform.foundation.numerics import (
+    kernels as _numerics,
+)
 import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
@@ -316,9 +319,20 @@ class SnowHazardPipeline:
             ("cumulative_snow_exposure_7d", "_cum_n"),
             ("chronic_snow_functional", "_chronic_n"),
             ("snow_anomaly", "_anom_n"),
-            ("snow_water_equivalent_mm", "_swe_n"),
         ]:
             result[alias] = kernels.min_max_normalize(result[col].values.astype(np.float64))
+
+
+        # FIXED REFERENCE for the index term, not this run's
+        # extremes. min-max made the index a statement about the
+        # call rather than the world: not comparable between places
+        # or runs, and depressing every pooled validation number.
+        # See foundation.numerics.kernels.normalize_to_reference.
+        result["_swe_n"] = _numerics.normalize_to_reference(
+            result["snow_water_equivalent_mm"].values.astype(np.float64),
+            self.config.normalisation.swe_reference_mm,
+            label="snow SWE",
+        )
         return result
 
     def _compute_hazard_index(self, result: pd.DataFrame) -> pd.DataFrame:
