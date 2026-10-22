@@ -186,6 +186,14 @@ class ThermalHazardModelConfig(BaseModel):
     climatology: ClimatologyConfig = Field(default_factory=ClimatologyConfig)
     chronic: ChronicConfig = Field(default_factory=ChronicConfig)
     hazard_index: HazardIndexConfig = Field(default_factory=HazardIndexConfig)
+    #: DEAD KNOBS, kept only so removing them is a separate decision from
+    #: this change. Nothing in this hazard's pipeline reads them - verified
+    #: by grep across src/, tests/ and examples/ - so setting them has no
+    #: effect whatsoever. Only the wind hazard ever applied a percentile
+    #: clip, and it is now off by default there because it made the hazard
+    #: time-window dependent; see ``hazards.wind.config``. Do not wire
+    #: these up: a percentile clip on a hazard's primary signal ties the
+    #: top of the ranking, which is where the label lives.
     outlier_percentile_low: float = Field(default=1.0, ge=0, le=50)
     outlier_percentile_high: float = Field(default=99.0, ge=50, le=100)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
