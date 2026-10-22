@@ -41,6 +41,7 @@ import uuid
 
 import numpy as np
 import pandas as pd
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 
@@ -628,8 +629,15 @@ class WindHazardPipeline:
             DataFrame with normalization columns added internally.
         """
         # These columns will be used for hazard index calculation
-        result["_q_norm"] = kernels.min_max_normalize(
-            result["dynamic_pressure_pa"].values.astype(np.float64)
+        # FIXED REFERENCE, not this run's extremes. See
+        # foundation.numerics.kernels.normalize_to_reference: min-max made
+        # the index a statement about the run rather than the world, so a
+        # sheltered county's modest winds normalised to the same value as
+        # an exposed county's severe ones.
+        result["_q_norm"] = _numerics.normalize_to_reference(
+            result["dynamic_pressure_pa"].values.astype(np.float64),
+            self.config.normalisation.pressure_reference_pa,
+            label="wind dynamic_pressure_pa",
         )
         result["_e_norm"] = kernels.min_max_normalize(
             result["exceedance_count_7d"].values.astype(np.float64)

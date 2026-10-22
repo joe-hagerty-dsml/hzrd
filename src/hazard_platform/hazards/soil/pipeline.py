@@ -12,6 +12,9 @@ import logging
 import uuid
 
 import numpy as np
+from hazard_platform.foundation.numerics import (
+    kernels as _numerics,
+)
 import pandas as pd
 
 from hazard_platform.foundation.hydrology import kernels as _hydro_kernels
@@ -379,8 +382,18 @@ class SoilHazardPipeline:
         result["_e_norm"] = kernels.min_max_normalize(
             result["exceedance_count_7d"].values.astype(np.float64),
         )
-        result["_delta_norm"] = kernels.min_max_normalize(
+        # FIXED REFERENCE, not this run's extremes. min-max made the index
+        # a statement about the call rather than the world: not comparable
+        # between places or runs, and depressing every pooled validation
+        # number. See foundation.numerics.kernels.normalize_to_reference.
+        #
+        # The anomaly is SIGNED and a negative one is a dry soil, which is
+        # not a saturation hazard, so the low end stays at zero and dry
+        # anomalies normalise to 0.0.
+        result["_delta_norm"] = _numerics.normalize_to_reference(
             result["anomaly_theta"].values.astype(np.float64),
+            self.config.normalisation.anomaly_reference,
+            label="soil anomaly_theta",
         )
         result["_l_norm"] = kernels.min_max_normalize(
             result["cumulative_surplus_fc"].values.astype(np.float64),

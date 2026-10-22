@@ -6,6 +6,9 @@ import logging
 import uuid
 
 import numpy as np
+from hazard_platform.foundation.numerics import (
+    kernels as _numerics,
+)
 import pandas as pd
 
 from hazard_platform.foundation.accretion import kernels as _accretion_kernels
@@ -302,9 +305,20 @@ class IceHazardPipeline:
             ("cumulative_icing_exposure_7d", "_cum_n"),
             ("chronic_icing_functional", "_chronic_n"),
             ("icing_anomaly", "_anom_n"),
-            ("radial_ice_mm", "_radial_n"),
         ]:
             result[alias] = kernels.min_max_normalize(result[col].values.astype(np.float64))
+
+
+        # FIXED REFERENCE for the index term, not this run's
+        # extremes. min-max made the index a statement about the
+        # call rather than the world: not comparable between places
+        # or runs, and depressing every pooled validation number.
+        # See foundation.numerics.kernels.normalize_to_reference.
+        result["_radial_n"] = _numerics.normalize_to_reference(
+            result["radial_ice_mm"].values.astype(np.float64),
+            self.config.normalisation.radial_ice_reference_mm,
+            label="ice radial_ice_mm",
+        )
         return result
 
     def _compute_hazard_index(self, result: pd.DataFrame) -> pd.DataFrame:

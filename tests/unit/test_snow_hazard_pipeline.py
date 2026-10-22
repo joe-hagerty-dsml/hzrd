@@ -50,7 +50,12 @@ class TestSnowHazardPipeline:
 
     def test_hazard_bounded(self, config, met_df, support_df):
         result = SnowHazardPipeline(config).run(met_df, support_df)
-        assert (result["snow_hazard_index"] > 0).all()
+        # ZERO IS A LEGITIMATE VALUE as of 2026-10-22. The index is now
+        # the fraction of a fixed physical reference, so a day with no
+        # snowfall reads as exactly 0.0 rather than the
+        # sigmoid's 0.047, which said "a bit hazardous" about nothing
+        # happening at all.
+        assert (result["snow_hazard_index"] >= 0).all()
         assert (result["snow_hazard_index"] < 1).all()
 
     def test_wet_band_bounded(self, config, met_df, support_df):
