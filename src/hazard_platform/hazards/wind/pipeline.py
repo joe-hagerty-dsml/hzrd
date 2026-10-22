@@ -510,9 +510,24 @@ class WindHazardPipeline:
         )
         # Unknown bearing, or a direction we never observed, means we
         # cannot say the wind was offshore - so do not reduce it.
-        alignment = np.where(
-            unknown[:, None] | np.isnan(theta_clean), 1.0, alignment,
+        blind = unknown[:, None] | np.isnan(theta_clean)
+        alignment = np.where(blind, 1.0, alignment)
+        # A NaN direction disables the gate just as completely as a missing
+        # bearing does, and it would otherwise do so without saying
+        # anything - the quiet half of the same fallback.
+        acts = (cfg.coastal.alpha * m_exposure > 1e-9)[:, None]
+        direction_blind = int(
+            (np.isnan(theta_clean) & ~unknown[:, None] & acts).sum()
         )
+        if direction_blind:
+            logger.warning(
+                "wind coastal amplification: %d row(s) have a coast bearing "
+                "and a marine exposure but NO wind direction, so the "
+                "onshore gate cannot act on them and they are amplified as "
+                "if onshore. A gate that is silently inert looks exactly "
+                "like a gate that passed.",
+                direction_blind,
+            )
         f_c = kernels.coastal_amplification(
             m_exposure[:, None], cfg.coastal.alpha,
             cfg.coastal.f_c_min, cfg.coastal.f_c_max, alignment,
