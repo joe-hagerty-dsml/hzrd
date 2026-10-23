@@ -296,29 +296,24 @@ EVIDENCE: tuple[Evidence, ...] = (
         note="Den Hartog: asymmetric ice to destabilise the section AND a "
              "crosswind to drive it",
     ),
-    # The two hazards that cannot be driven by a weather scenario at all,
-    # registered so the gap is COMPUTED rather than absent from the table.
-    # Both runners take their forcing from a feature-support builder keyed
-    # on grid and dates - ``SheddingSupportPipeline`` and
-    # ``DynamicReleaseSupportPipeline`` - and NEITHER reads the met frame,
-    # so no meteorological regime can be imposed on them through the
-    # normal path. Snow shedding's builder even accepts a
-    # ``wet_snow_hazard`` argument, which its runner leaves as None, so it
-    # is not connected to the snow hazard either. Fixing that wiring is
-    # what would make these two testable.
+    # WIRED TO THE MET FRAME on 2026-10-22, so both are now held to the
+    # same conformance evidence as every other hazard here. They were
+    # previously NOT TESTABLE AS WIRED: their runners never read
+    # ``ctx.met`` and took their forcing from a mock generator.
     Evidence(
         "snow_shedding", "snow_shedding_validation/conformance.csv",
-        LabelKind.NONE, kind="conformance",
-        note="NOT TESTABLE AS WIRED: the runner never reads the met frame, "
-             "so a weather regime cannot be imposed; its forcing comes from "
-             "a feature builder that synthesizes its own conditions",
+        LabelKind.STANDARD, kind="conformance",
+        note="Shedding needs an accumulated load AND a release trigger. "
+             "The trigger half holds; the load requirement does NOT - and "
+             "it fails on the physical probability too, so this is the "
+             "physics rather than the blend",
     ),
     Evidence(
         "line_slap", "line_slap_validation/conformance.csv",
-        LabelKind.NONE, kind="conformance",
-        note="NOT TESTABLE AS WIRED: same as snow shedding - the forcing "
-             "comes from DynamicReleaseSupportPipeline, which takes only "
-             "the grid and a date range",
+        LabelKind.STANDARD, kind="conformance",
+        note="A clash needs an asymmetric release to throw a subconductor. "
+             "Measured, the physical probability separates a release from "
+             "bare wind by 1.01x - it cannot tell them apart",
     ),
     Evidence(
         "tropical_cyclone", "tropical_cyclone_validation/scores.json",

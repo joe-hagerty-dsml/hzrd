@@ -383,6 +383,59 @@ SUITES: tuple[Suite, ...] = (
         ),
     ),
     Suite(
+        hazard="snow_shedding",
+        index_col="snow_shedding_support_index",
+        physical_col="shedding_probability",
+        note=(
+            "Shedding needs an accumulated load AND a release trigger, and "
+            "the trigger arrives AFTER the snow. Testable at all only "
+            "since the runner was wired to the met frame; before that its "
+            "forcing came from a mock generator and no weather scenario "
+            "could reach it. PARTIAL: the asset attributes are swept."
+        ),
+        regimes=(
+            Regime("load_then_thaw", shape=_snow_then_warm),
+            Regime("load_stays_cold", shape=_snow_then_cold),
+            Regime("no_load_thaw",
+                   met={"precipitation_mm": 0.0, "temperature_mean_c": 6.0,
+                        "temperature_min_c": 2.0, "temperature_max_c": 11.0}),
+        ),
+        claims=(
+            Claim("load_then_thaw", "load_stays_cold",
+                  "snow that never approaches melting stays on the "
+                  "conductor; the warming is what releases it"),
+            Claim("load_then_thaw", "no_load_thaw",
+                  "there is nothing to shed without an accumulation, so a "
+                  "warm snow-free spell must not outrank a thaw after a "
+                  "loading storm", ratio=3.0),
+        ),
+    ),
+    Suite(
+        hazard="line_slap",
+        index_col="line_slap_support_index",
+        physical_col="line_slap_probability",
+        note=(
+            "A clash needs an asymmetric release between subconductors and "
+            "the wind to swing them. Testable only since the runner was "
+            "wired through the shedding precursors. PARTIAL: the asset "
+            "attributes are swept."
+        ),
+        regimes=(
+            Regime("load_then_release", shape=_snow_then_warm,
+                   met={**_steady(11.0)}),
+            Regime("no_load_wind",
+                   met={"precipitation_mm": 0.0, "temperature_mean_c": 10.0,
+                        "temperature_min_c": 6.0, "temperature_max_c": 15.0,
+                        **_steady(11.0)}),
+        ),
+        claims=(
+            Claim("load_then_release", "no_load_wind",
+                  "wind alone does not make subconductors clash; it is the "
+                  "uneven shedding of a load that throws one of them into "
+                  "its neighbour", ratio=2.0),
+        ),
+    ),
+    Suite(
         hazard="thermal_sag",
         index_col="thermal_sag_hazard_index",
         physical_col="sag_increase_m",
@@ -492,7 +545,7 @@ def _run_regime(suite: Suite, regime: Regime) -> dict[str, float]:
     # drift from the one the dashboards use. Patching the builder keeps the
     # real runner, and therefore the real wiring.
     builder_name = f"_{suite.hazard}_support"
-    original = getattr(G, builder_name)
+    original = getattr(G, builder_name, None)
 
     def patched(
         grid_in: pd.DataFrame, _original: Callable = original,
@@ -507,25 +560,23 @@ def _run_regime(suite: Suite, regime: Regime) -> dict[str, float]:
         grid=grid, met=met, domain=G.load_domain_config(G.DOMAIN_CONFIG),
         start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
     )
-    setattr(G, builder_name, patched)
+    if original is not None:
+        setattr(G, builder_name, patched)
     try:
         gold = runner(ctx)
     finally:
-        setattr(G, builder_name, original)
+        if original is not None:
+            setattr(G, builder_name, original)
+
     wanted = [suite.index_col]
     if suite.physical_col:
         wanted.append(suite.physical_col)
-    missing = [c for c in wanted if c not in gold.columns]
-    if missing:
+    absent = [c for c in wanted if c not in gold.columns]
+    if absent:
         raise KeyError(
-            f"{suite.hazard}: gold has no {missing}; it has "
+            f"{suite.hazard}: gold has no {absent}; it has "
             f"{sorted(c for c in gold.columns if 'index' in c)}"
         )
-    # EVERY numeric column, not only the two declared ones. Knowing that a
-    # composite inverts its physics does not say WHICH of its terms does
-    # the inverting, and guessing from the weights is how a wrong term gets
-    # dropped. Sweeping them all turns "the blend is wrong" into a named
-    # list, the same way the wind term-subset measurement did.
     numeric = gold.select_dtypes(include="number").columns
     return {
         c: float(pd.to_numeric(gold[c], errors="coerce").mean())
@@ -571,8 +622,42 @@ def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
         pieces.append(part)
     met = pd.concat(pieces, ignore_index=True)
 
+    runner = {s.key: s.runner for s in G.HAZARDS}[suite.hazard]
+    ctx = G.RunContext(
+        grid=grid, met=met, domain=G.load_domain_config(G.DOMAIN_CONFIG),
+        start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
+    )
+
+    def read(gold: pd.DataFrame) -> dict[str, dict[str, float]]:
+        wanted = [suite.index_col]
+        if suite.physical_col:
+            wanted.append(suite.physical_col)
+        absent = [c for c in wanted if c not in gold.columns]
+        if absent:
+            raise KeyError(f"{suite.hazard}: gold has no {absent}")
+        return {
+            r.name: {
+                c: float(pd.to_numeric(
+                    gold[gold["h3_index_res9"] == cell_of[r.name]][c],
+                    errors="coerce",
+                ).mean())
+                for c in wanted
+            }
+            for r in suite.regimes
+        }
+
     builder_name = f"_{suite.hazard}_support"
-    original = getattr(G, builder_name)
+    original = getattr(G, builder_name, None)
+    if original is None:
+        # Snow shedding and line slap take NO support frame at all - their
+        # runners hand the grid straight to the hazard pipeline - so there
+        # is nothing to patch, and their regimes may only vary weather.
+        if any(r.support for r in suite.regimes):
+            raise ValueError(
+                f"{suite.hazard} has no _{suite.hazard}_support builder, so "
+                "a regime cannot override support columns"
+            )
+        return read(runner(ctx))
 
     def patched(
         grid_in: pd.DataFrame, _original: Callable = original,
@@ -601,28 +686,12 @@ def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
                 flat.loc[mask, column] = value
         return flat
 
-    runner = {s.key: s.runner for s in G.HAZARDS}[suite.hazard]
-    ctx = G.RunContext(
-        grid=grid, met=met, domain=G.load_domain_config(G.DOMAIN_CONFIG),
-        start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
-    )
     setattr(G, builder_name, patched)
     try:
         gold = runner(ctx)
     finally:
         setattr(G, builder_name, original)
-
-    wanted = [suite.index_col]
-    if suite.physical_col:
-        wanted.append(suite.physical_col)
-    out: dict[str, dict[str, float]] = {}
-    for regime in suite.regimes:
-        part = gold[gold["h3_index_res9"] == cell_of[regime.name]]
-        out[regime.name] = {
-            c: float(pd.to_numeric(part[c], errors="coerce").mean())
-            for c in wanted
-        }
-    return out
+    return read(gold)
 
 
 def evaluate(
@@ -685,44 +754,30 @@ def evaluate(
     return pd.DataFrame(rows)
 
 
-#: The two hazards no weather regime can reach. Their runners take their
-#: forcing from a feature-support builder keyed on grid and dates and never
-#: read the met frame at all, so there is nothing to vary. Recorded as an
-#: artefact rather than left undeclared, because an absent file reads as
-#: "nobody got round to it" where this is a specific, fixable wiring gap.
-STRUCTURALLY_BLOCKED: tuple[tuple[str, str], ...] = (
-    ("snow_shedding",
-     "run_snow_shedding never reads ctx.met: SheddingSupportPipeline takes "
-     "only (grid, start, end). It also accepts a wet_snow_hazard argument "
-     "that the runner leaves as None, so the hazard is not connected to the "
-     "snow hazard either. Wiring either input is what would make it "
-     "testable."),
-    ("line_slap",
-     "run_line_slap never reads ctx.met: DynamicReleaseSupportPipeline takes "
-     "only (grid, start, end), so no meteorological regime can be imposed."),
-)
+#: Nothing is structurally blocked any more. Snow shedding and line slap
+#: were listed here because their runners never read ``ctx.met`` - their
+#: forcing came from ``shedding_mock_generator`` and no weather scenario
+#: could reach them. Both are now wired, so both are tested above like
+#: every other hazard, and the artefacts they produce are real conformance
+#: results rather than a record of a wiring gap.
+STRUCTURALLY_BLOCKED: tuple[tuple[str, str], ...] = ()
 
 
 def write_blocked() -> None:
-    """Record the two wiring gaps as conformance artefacts."""
+    """Record any remaining wiring gaps. There are none."""
     for hazard, reason in STRUCTURALLY_BLOCKED:
         target = DEMO / f"{hazard}_validation"
         target.mkdir(parents=True, exist_ok=True)
         pd.DataFrame([{
-            "hazard": hazard,
-            "quantity": "structural",
-            "column": "",
-            "stronger": "",
-            "weaker": "",
-            "stronger_value": float("nan"),
-            "weaker_value": float("nan"),
-            "required_ratio": float("nan"),
-            "observed_ratio": float("nan"),
-            "because": reason,
-            "agrees": False,
-            "blocked": True,
+            "hazard": hazard, "quantity": "structural", "column": "",
+            "stronger": "", "weaker": "",
+            "stronger_value": float("nan"), "weaker_value": float("nan"),
+            "required_ratio": float("nan"), "observed_ratio": float("nan"),
+            "because": reason, "agrees": False, "blocked": True,
         }]).to_csv(target / "conformance.csv", index=False)
         print(f"  {hazard}: BLOCKED - {reason[:60]}...")
+    if not STRUCTURALLY_BLOCKED:
+        print("  none - every hazard here is reachable by a weather scenario")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -495,8 +495,17 @@ def run_snow_shedding(ctx: RunContext) -> pd.DataFrame:
         SnowSheddingSupportPipeline,
     )
 
+    # WIRED TO THE MET FRAME AND TO THE SNOW HAZARD. This runner used to
+    # pass only a grid and a date range, so every forcing came from
+    # ``shedding_mock_generator`` and no weather scenario could reach the
+    # model - which is why ``validation.tiers`` recorded this hazard as
+    # NOT TESTABLE AS WIRED. The ``wet_snow_hazard`` argument had been
+    # there all along and was left as None, so the hazard was not even
+    # connected to the snow load it sheds.
+    snow_gold = SnowHazardPipeline().run(ctx.met, ctx.grid)
     precursors = SheddingSupportPipeline(ctx.domain, SheddingSupportConfig()).run(
         ctx.grid, ctx.start, ctx.end,
+        wet_snow_hazard=snow_gold, met=ctx.met,
     )
     return SnowSheddingSupportPipeline(SnowSheddingModelConfig()).run(
         precursors, ctx.grid, source_forcing="historical",
@@ -547,13 +556,36 @@ def run_line_slap(ctx: RunContext) -> pd.DataFrame:
     from hazard_platform.features.dynamic_release_support.dynamic_release_support_builder import (
         DynamicReleaseSupportPipeline,
     )
+
+    # WIRED THROUGH THE SHEDDING PRECURSORS. Every forcing this builder
+    # uses - the temperature transitions, the release triggers, wind,
+    # gust factor, humidity - it reads back out of the shedding
+    # precursors, and it was previously left to build those itself from
+    # the mock generator. Handing it precursors driven by ``ctx.met``
+    # wires line slap to the weather in one step, and the ``ice_hazard``
+    # and ``snow_hazard`` arguments it already accepted supply the
+    # antecedent load a clash needs to be thrown by.
+    from hazard_platform.features.snow_shedding_support.config import (
+        SheddingSupportConfig,
+    )
+    from hazard_platform.features.snow_shedding_support.shedding_support_builder import (
+        SheddingSupportPipeline,
+    )
     from hazard_platform.hazards.line_slap_support.config import LineSlapModelConfig
     from hazard_platform.hazards.line_slap_support.line_slap_pipeline import (
         LineSlapSupportPipeline,
     )
 
+    snow_gold = SnowHazardPipeline().run(ctx.met, ctx.grid)
+    ice_gold = IceHazardPipeline().run(ctx.met, ctx.grid)
+    shedding = SheddingSupportPipeline(ctx.domain, SheddingSupportConfig()).run(
+        ctx.grid, ctx.start, ctx.end,
+        wet_snow_hazard=snow_gold, met=ctx.met,
+    )
     precursors = DynamicReleaseSupportPipeline(ctx.domain, DynamicReleaseSupportConfig()).run(
         ctx.grid, ctx.start, ctx.end,
+        ice_hazard=ice_gold, snow_hazard=snow_gold,
+        shedding_precursors=shedding,
     )
     return LineSlapSupportPipeline(LineSlapModelConfig()).run(
         precursors, ctx.grid, source_forcing="historical",

@@ -1,2 +1,5 @@
-hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees,blocked
-snow_shedding,structural,,,,,,,,"run_snow_shedding never reads ctx.met: SheddingSupportPipeline takes only (grid, start, end). It also accepts a wet_snow_hazard argument that the runner leaves as None, so the hazard is not connected to the snow hazard either. Wiring either input is what would make it testable.",False,True
+hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees
+snow_shedding,index,snow_shedding_support_index,load_then_thaw,load_stays_cold,0.138827525,0.09317485416666667,1.0,1.4899677197419816,snow that never approaches melting stays on the conductor; the warming is what releases it,True
+snow_shedding,index,snow_shedding_support_index,load_then_thaw,no_load_thaw,0.138827525,0.21876942916666664,3.0,0.6345837511613017,"there is nothing to shed without an accumulation, so a warm snow-free spell must not outrank a thaw after a loading storm",False
+snow_shedding,physical,shedding_probability,load_then_thaw,load_stays_cold,0.14892041666666664,0.11204375000000001,1.0,1.329127386995407,snow that never approaches melting stays on the conductor; the warming is what releases it,True
+snow_shedding,physical,shedding_probability,load_then_thaw,no_load_thaw,0.14892041666666664,0.19038458333333336,3.0,0.7822083808431615,"there is nothing to shed without an accumulation, so a warm snow-free spell must not outrank a thaw after a loading storm",False

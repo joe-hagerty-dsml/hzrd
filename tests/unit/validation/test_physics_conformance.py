@@ -135,13 +135,29 @@ class TestTheRatioArithmetic:
 class TestTheBlockedArtefacts:
     """Two hazards no weather regime can reach, recorded as a fact."""
 
-    def test_both_blocked_hazards_name_the_wiring_gap(self) -> None:
-        """An absent file reads as "nobody got round to it"; these two are
-        a specific, fixable gap - the runners never read ctx.met."""
-        assert len(P.STRUCTURALLY_BLOCKED) == 2
-        for hazard, reason in P.STRUCTURALLY_BLOCKED:
-            assert "never reads ctx.met" in reason, hazard
-            assert hazard in {"snow_shedding", "line_slap"}
+    def test_nothing_is_structurally_blocked_any_more(self) -> None:
+        """Snow shedding and line slap stood here until they were wired.
+
+        This test asserted there were exactly TWO blocked hazards, naming
+        the gap - their runners never read ``ctx.met``, so their forcing
+        came from a mock generator and no weather scenario could reach
+        them. Both are wired now and tested like every other hazard, so
+        the list is empty and that is the assertion worth keeping: a new
+        entry here means a hazard has become unreachable again.
+        """
+        assert P.STRUCTURALLY_BLOCKED == ()
+
+    def test_both_wired_hazards_are_now_tested(self) -> None:
+        """And they are tested, not merely runnable.
+
+        Being reachable is not the same as being held to anything: the
+        point of the wiring was to put them under the same ordering claims
+        as everything else, which is where both turned out to FAIL the
+        load requirement - on the physical probability as well as the
+        index, so in the physics rather than the blend.
+        """
+        tested = {s.hazard for s in P.SUITES}
+        assert {"snow_shedding", "line_slap"} <= tested
 
     def test_a_blocked_artefact_is_not_read_as_a_failed_test(
         self, tmp_path,
