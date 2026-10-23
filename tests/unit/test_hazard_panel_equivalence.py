@@ -403,13 +403,22 @@ CASES = [
     # needs, and an empty declaration is the assertion that wind has it.
     HazardCase("wind", WindHazardPipeline, (), support=_wind_support,
                index_column="hazard_index"),
+    # EMPTIED on 2026-10-22, and these three tests failing is the proof.
+    # frost heave, wet-dry and galloping now normalise their index terms
+    # against FIXED physical references - the heave state's own 150 mm
+    # ceiling, Miner's damage of 1.0, the amplitude kernel's 8 m - and
+    # their indices no longer pass through a logistic squash, so a cell's
+    # index is identical whether it is run alone or beside a thousand
+    # others. Three declarations went stale the moment that landed, which
+    # is how this test is designed to report the change.
     HazardCase(
-        "frost_heave", FrostHeaveHazardPipeline, ("frost_heave_hazard_index",),
+        "frost_heave", FrostHeaveHazardPipeline, (),
         support=_frost_heave_support,
+        index_column="frost_heave_hazard_index",
     ),
     HazardCase(
-        "wet_dry", WetDryHazardPipeline, ("wet_dry_hazard_index",),
-        support=_wet_dry_support,
+        "wet_dry", WetDryHazardPipeline, (),
+        support=_wet_dry_support, index_column="wet_dry_hazard_index",
     ),
     HazardCase(
         "salt_spray", SaltSprayHazardPipeline, ("salt_spray_hazard_index",),
@@ -426,9 +435,9 @@ CASES = [
         support=_thermal_sag_support, runner=_run_thermal_sag,
     ),
     HazardCase(
-        "galloping", GallopingHazardPipeline,
-        ("galloping_hazard_index",),
+        "galloping", GallopingHazardPipeline, (),
         support=_galloping_support, runner=_run_galloping,
+        index_column="galloping_hazard_index",
     ),
 ]
 IDS = [c.name for c in CASES]

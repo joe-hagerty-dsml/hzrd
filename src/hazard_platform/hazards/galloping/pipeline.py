@@ -50,12 +50,13 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
-from hazard_platform.hazards.gold_cadence import assert_daily_gold
 from hazard_platform.hazards.galloping import kernels
 from hazard_platform.hazards.galloping.config import GallopingHazardModelConfig
 from hazard_platform.hazards.galloping.schemas import HAZARD_DAILY_GALLOPING
+from hazard_platform.hazards.gold_cadence import assert_daily_gold
 
 logger = logging.getLogger(__name__)
 
@@ -488,17 +489,32 @@ class GallopingHazardPipeline:
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
         """Min-max across the whole result frame (deliberately domain-wide)."""
-        result["_amp_n"] = kernels.min_max_normalize(
+        # FIXED REFERENCES, replacing min-max against the run's own
+        # extremes, which made this index a statement about whichever
+        # cells and days were in the call rather than about the world.
+        # See ``examples/validate_physics_conformance.py``: the same
+        # severity ordering failed when regimes were scored in separate
+        # runs and held when they shared one normalisation.
+        # The amplitude kernel's OWN declared ceiling, so this reference
+        # cannot bind by construction.
+        result["_amp_n"] = _numerics.normalize_to_reference(
             result["galloping_amplitude_m"].to_numpy(dtype=np.float64),
+            self.config.amplitude.max_amplitude_m,
+            label="galloping galloping_amplitude_m",
         )
-        result["_epi_n"] = kernels.min_max_normalize(
+        # Episode days inside a 30-day window cannot exceed the window.
+        result["_epi_n"] = _numerics.normalize_to_reference(
             result["galloping_episode_days_30d"].to_numpy(dtype=np.float64),
+            float(self.config.amplitude.episode_window_days),
+            label="galloping galloping_episode_days_30d",
         )
-        result["_chronic_n"] = kernels.min_max_normalize(
-            result["chronic_galloping_functional"].to_numpy(dtype=np.float64),
+        # Both carry weight 0.0; see the config for why neither can be
+        # given a fixed reference.
+        result["_chronic_n"] = result["chronic_galloping_functional"].to_numpy(
+            dtype=np.float64,
         )
-        result["_anom_n"] = kernels.min_max_normalize(
-            result["galloping_anomaly"].to_numpy(dtype=np.float64),
+        result["_anom_n"] = result["galloping_anomaly"].to_numpy(
+            dtype=np.float64,
         )
         return result
 

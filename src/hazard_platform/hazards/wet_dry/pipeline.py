@@ -44,9 +44,10 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.temporal import panels as _panels
-from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.hazards.wet_dry import kernels
 from hazard_platform.hazards.wet_dry.config import WetDryHazardModelConfig
 from hazard_platform.hazards.wet_dry.schemas import HAZARD_DAILY_WET_DRY
@@ -594,17 +595,55 @@ class WetDryHazardPipeline:
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
         """Min-max across the whole result frame (deliberately domain-wide)."""
-        result["_damage_n"] = kernels.min_max_normalize(
+        # FIXED REFERENCES, replacing min-max against the run's own
+        # extremes, which made this index a statement about whichever
+        # cells and days were in the call rather than about the world.
+        # See ``examples/validate_physics_conformance.py``: the same
+        # severity ordering failed when regimes were scored in separate
+        # runs and held when they shared one normalisation.
+        # MINER'S RULE GIVES THE REFERENCE. Cumulative damage of 1.0 is
+        # failure by definition, so the index reads as the fraction of
+        # fatigue life consumed - a sentence an engineer can act on. The
+        # sum is unbounded and values past 1.0 saturate, which is
+        # defensible in principle: beyond design life there is nothing
+        # further to rank.
+        #
+        # THE CAP BINDS HARD ON THE CONFORMANCE FIXTURE AND THAT IS NOT
+        # YET RESOLVED. Measured there, 220 of 960 rows (22.9 %) exceed
+        # 1.0, reaching 9.74 - nearly ten times the fatigue life. 22.9 %
+        # is far past anything that can be called an edge case, and a
+        # saturated fifth of the data has no ordering left in it.
+        #
+        # Two readings, and this does not settle between them. The
+        # fixture is deliberately severe - a 240-day run of 10-day wet-dry
+        # cycles in a strongly expansive clay, chosen to make the ordering
+        # unmistakable, not to be climatologically typical - so the
+        # binding may be the fixture rather than the model. Or the damage
+        # increments are calibrated too large, in which case the model
+        # reports a decade of life consumed in eight months.
+        #
+        # Deciding needs the binding measured on real forcing, which this
+        # commit does not do. Until then the guard reports it on every
+        # run, which is the right failure mode: loud rather than hidden.
+        result["_damage_n"] = _numerics.normalize_to_reference(
             result["cumulative_cycle_damage"].to_numpy(dtype=np.float64),
+            1.0, label="wet_dry cumulative_cycle_damage",
         )
-        result["_amp_n"] = kernels.min_max_normalize(
+        # A saturation-RATIO amplitude is bounded [0, 1] by construction,
+        # so 1.0 is the quantity's own ceiling rather than a choice. This
+        # is the same misreading that put soil's reference at 0.10: the
+        # quantity is a ratio, not a water content.
+        result["_amp_n"] = _numerics.normalize_to_reference(
             result["moisture_cycle_amplitude"].to_numpy(dtype=np.float64),
+            1.0, label="wet_dry moisture_cycle_amplitude",
         )
-        result["_chronic_n"] = kernels.min_max_normalize(
-            result["chronic_wet_dry_functional"].to_numpy(dtype=np.float64),
+        # Both carry weight 0.0; see the config for why neither can be
+        # given a fixed reference.
+        result["_chronic_n"] = result["chronic_wet_dry_functional"].to_numpy(
+            dtype=np.float64,
         )
-        result["_anom_n"] = kernels.min_max_normalize(
-            result["wet_dry_anomaly"].to_numpy(dtype=np.float64),
+        result["_anom_n"] = result["wet_dry_anomaly"].to_numpy(
+            dtype=np.float64,
         )
         return result
 
