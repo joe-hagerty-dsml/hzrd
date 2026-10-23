@@ -1,0 +1,7 @@
+hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees
+wet_dry,index,wet_dry_hazard_index,clay_cycling,sand_cycling,0.3790833315476191,0.4361625553571429,1.0,0.8691331405952865,"sand does not shrink or swell, so the same cycling does no work on it",False
+wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_wet,0.3790833315476191,0.4084276988095238,1.0,0.9281528472543928,"permanently wet clay stays swollen: it is the CYCLE that damages, not the moisture",False
+wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_dry,0.3790833315476191,0.44346144285714284,1.0,0.8548281652295472,"permanently dry clay stays shrunk, for the same reason - and a model that scored dryness highly here would be a drought index wearing another name",False
+wet_dry,physical,swell_strain,clay_cycling,sand_cycling,0.0012188440476190478,0.0,1.0,inf,"sand does not shrink or swell, so the same cycling does no work on it",True
+wet_dry,physical,swell_strain,clay_cycling,clay_wet,0.0012188440476190478,0.0,1.0,inf,"permanently wet clay stays swollen: it is the CYCLE that damages, not the moisture",True
+wet_dry,physical,swell_strain,clay_cycling,clay_dry,0.0012188440476190478,0.0,1.0,inf,"permanently dry clay stays shrunk, for the same reason - and a model that scored dryness highly here would be a drought index wearing another name",True
