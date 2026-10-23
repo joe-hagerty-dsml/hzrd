@@ -205,12 +205,30 @@ class HazardIndexConfig(BaseModel):
     generally the more destructive.
     """
 
-    c1_heave: float = Field(default=0.28, ge=0)
+    c1_heave: float = Field(default=0.36, ge=0)
     c2_favorability: float = Field(default=0.18, ge=0)
     c3_thaw_weakening: float = Field(default=0.24, ge=0)
     c4_cycles: float = Field(default=0.12, ge=0)
     c5_chronic: float = Field(default=0.10, ge=0)
-    c6_anomaly: float = Field(default=0.08, ge=0)
+    #: ZEROED on 2026-10-22, measured. ``examples/validate_physics_conformance.py``
+    #: tested every numeric gold column of this hazard against the ordering
+    #: claims its published physics requires, and ``frost_heave_anomaly`` INVERTED
+    #: EVERY ONE of them - as it also did for the other two hazards tested
+    #: the same way. The reason is structural rather than particular to
+    #: any of them: an anomaly is a value minus its OWN climatology, so a
+    #: cell that is permanently severe has an anomaly of zero while a mild
+    #: cell having a slightly-less-mild day has a positive one. Blending
+    #: that into an index meant to read as absolute severity works
+    #: directly against it.
+    #:
+    #: Its weight moves to c1_heave rather than vanishing, so the weights
+    #: still sum to 1.0 and the sigmoid centre keeps its meaning.
+    #:
+    #: The same change was already made for ice and snow by the
+    #: fixed-reference work, and wind dropped the term entirely. Eight
+    #: hazards still carried it when this was written; three have now been
+    #: measured and corrected.
+    c6_anomaly: float = Field(default=0.0, ge=0)
     sigmoid_scale: float = Field(default=0.18, gt=0)
     sigmoid_center: float = Field(default=0.42)
 
