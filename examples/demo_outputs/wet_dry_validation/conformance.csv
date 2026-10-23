@@ -1,7 +1,7 @@
 hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees
-wet_dry,index,wet_dry_hazard_index,clay_cycling,sand_cycling,0.5031698083333334,0.17610767083333334,1.0,2.8571714449027525,"sand does not shrink or swell, so the same cycling does no work on it",True
-wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_wet,0.5031698083333334,0.12973950833333334,1.0,3.8783082716836255,"permanently wet clay stays swollen: it is the CYCLE that damages, not the moisture",True
-wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_dry,0.5031698083333334,0.23320054166666668,1.0,2.1576699811124653,"permanently dry clay stays shrunk, for the same reason - and a model that scored dryness highly here would be a drought index wearing another name",True
+wet_dry,index,wet_dry_hazard_index,clay_cycling,sand_cycling,0.5817991833333334,0.06697314166666667,1.0,8.687052284765398,"sand does not shrink or swell, so the same cycling does no work on it",True
+wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_wet,0.5817991833333334,0.030110304166666668,1.0,19.322261911170223,"permanently wet clay stays swollen: it is the CYCLE that damages, not the moisture",True
+wet_dry,index,wet_dry_hazard_index,clay_cycling,clay_dry,0.5817991833333334,0.09689887083333333,1.0,6.0041895053042635,"permanently dry clay stays shrunk, for the same reason - and a model that scored dryness highly here would be a drought index wearing another name",True
 wet_dry,physical,swell_strain,clay_cycling,sand_cycling,0.0017855625,0.0,1.0,inf,"sand does not shrink or swell, so the same cycling does no work on it",True
 wet_dry,physical,swell_strain,clay_cycling,clay_wet,0.0017855625,0.0,1.0,inf,"permanently wet clay stays swollen: it is the CYCLE that damages, not the moisture",True
 wet_dry,physical,swell_strain,clay_cycling,clay_dry,0.0017855625,0.0,1.0,inf,"permanently dry clay stays shrunk, for the same reason - and a model that scored dryness highly here would be a drought index wearing another name",True

@@ -53,9 +53,10 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.temporal import panels as _panels
-from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.hazards.frost_heave import kernels
 from hazard_platform.hazards.frost_heave.config import FrostHeaveHazardModelConfig
 from hazard_platform.hazards.frost_heave.schemas import HAZARD_DAILY_FROST_HEAVE
@@ -716,17 +717,39 @@ class FrostHeaveHazardPipeline:
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
         """Min-max across the whole result frame (deliberately domain-wide)."""
-        result["_heave_n"] = kernels.min_max_normalize(
+        # FIXED REFERENCES, replacing min-max against the run's own
+        # extremes. Min-max made this index a statement about whichever
+        # cells and days happened to be in the call: measured, the same
+        # severity ordering failed six times when each regime was scored
+        # in its own run and held when they shared one normalisation.
+        # See ``examples/validate_physics_conformance.py``, and
+        # ``foundation.numerics.kernels.normalize_to_reference`` for the
+        # cap guard, which warns on ANY binding because the rows that
+        # bind are by definition the most severe ones.
+        # The heave state's OWN physical ceiling, already declared: the
+        # recursion is clip(h + rate - relax*TDD, 0, max_cumulative_heave_mm),
+        # so this reference cannot bind by construction.
+        result["_heave_n"] = _numerics.normalize_to_reference(
             result["cumulative_heave_mm"].to_numpy(dtype=np.float64),
+            self.config.segregation.max_cumulative_heave_mm,
+            label="frost_heave cumulative_heave_mm",
         )
-        result["_cycles_n"] = kernels.min_max_normalize(
+        # A count of freeze-thaw cycles in a 30-day window cannot exceed
+        # the window, so 30 is the count's own ceiling rather than a choice.
+        result["_cycles_n"] = _numerics.normalize_to_reference(
             result["freeze_thaw_cycles_30d"].to_numpy(dtype=np.float64),
+            float(self.config.cycling.cycle_window_days),
+            label="frost_heave freeze_thaw_cycles_30d",
         )
-        result["_chronic_n"] = kernels.min_max_normalize(
-            result["chronic_frost_heave_functional"].to_numpy(dtype=np.float64),
-        )
-        result["_anom_n"] = kernels.min_max_normalize(
-            result["frost_heave_anomaly"].to_numpy(dtype=np.float64),
+        # chronic and anomaly carry weight 0.0 and are left unnormalised:
+        # the chronic functional is an unbounded running cumsum, so it has
+        # no fixed reference to normalise AGAINST - its scale is set by how
+        # long the record is, not by any physical quantity.
+        result["_chronic_n"] = result[
+            "chronic_frost_heave_functional"
+        ].to_numpy(dtype=np.float64)
+        result["_anom_n"] = result["frost_heave_anomaly"].to_numpy(
+            dtype=np.float64,
         )
         return result
 

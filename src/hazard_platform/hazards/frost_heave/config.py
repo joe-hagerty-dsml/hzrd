@@ -205,11 +205,22 @@ class HazardIndexConfig(BaseModel):
     generally the more destructive.
     """
 
-    c1_heave: float = Field(default=0.36, ge=0)
+    c1_heave: float = Field(default=0.46, ge=0)
     c2_favorability: float = Field(default=0.18, ge=0)
     c3_thaw_weakening: float = Field(default=0.24, ge=0)
     c4_cycles: float = Field(default=0.12, ge=0)
-    c5_chronic: float = Field(default=0.10, ge=0)
+    #: ZEROED on 2026-10-22, structurally. The chronic functional is
+    #: ``rolling_cumulative_exposure`` - an UNBOUNDED running cumsum - so
+    #: it is monotone in the length of the record and has no fixed
+    #: reference to normalise against: its scale is set by how many days
+    #: were asked for, not by any physical quantity. Min-max hid that by
+    #: rescaling it per run; with fixed references there is nothing
+    #: defensible to divide it by. Wind's ``fatigue_damage`` was dropped
+    #: for exactly this, after it was measured to be "time since record
+    #: start" and scored 0.5663 alone.
+    #:
+    #: Its weight moves to c1_heave, keeping the sum at 1.0.
+    c5_chronic: float = Field(default=0.0, ge=0)
     #: ZEROED on 2026-10-22, measured. ``examples/validate_physics_conformance.py``
     #: tested every numeric gold column of this hazard against the ordering
     #: claims its published physics requires, and ``frost_heave_anomaly`` INVERTED
