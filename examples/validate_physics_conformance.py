@@ -1,0 +1,599 @@
+"""Conformance tests for the hazards that have no observed outcome label.
+
+Why this is the right evidence for these seven
+----------------------------------------------
+
+Seven hazards carried ``no-observed-proxy`` and were never scored. Checked
+against the enumerated 54 Storm Events codes, most of that status holds:
+there is no galloping code, conductor clearance is recorded nowhere, and
+aeolian fatigue accrues over years and is found by inspection. Scoring
+them against the nearest available label is done in
+``validate_hazards_storm_events.py`` and is worth doing, but for several
+of them the label is in the wrong REGIME or the wrong SEASON, so the
+number cannot carry much.
+
+"No outcome data" is not the same as "no evidence possible". The
+respected alternative is conformance: does the implementation reproduce
+the behaviour the published physics requires? That is already how
+corrosion is validated here, against ISO 9223's described environments,
+and it is what the T1 rung of ``validation.tiers`` exists for.
+
+What this measures, and what it deliberately does not
+-----------------------------------------------------
+
+Every row is an ORDERING claim between two regimes, run through the real
+pipeline, not a kernel. Orderings rather than magnitudes, for a reason
+worth stating: the physics fixes the ordering unambiguously - frost heave
+needs a frost-susceptible soil, so silt must out-heave clean sand at
+equal freezing and water - while any particular NUMBER would require
+quoting a constant from a standard, and a misremembered constant is a
+test that passes for the wrong reason. An ordering cannot be got right by
+accident and cannot be faked by a scale error.
+
+A pass here is NOT a claim that the hazard predicts damage. It says the
+model behaves as its own physics says it must, which is a lower bar than
+an outcome score and a higher one than nothing. Where a hazard also
+depends on asset attributes that remain swept - span, clearance,
+conductor diameter, current, damping, all still in
+``real_support.SWEPT_BY_DESIGN`` - the conformance covers the weather
+half only, and each affected row says so.
+
+The three-condition hazards are the interesting ones. Frost heave,
+galloping and wet-dry cycling each require SEVERAL things at once, and a
+model that collapsed into a single-driver proxy - a thermometer, a wind
+meter, a dryness index - would still score well against a loose outcome
+label while failing here. That is the failure these tests are for.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import logging
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+logger = logging.getLogger("physics_conformance")
+
+DEMO = Path(__file__).parent / "demo_outputs"
+N_CELLS = 7
+N_DAYS = 240
+START = datetime.date(2020, 1, 1)
+
+
+@dataclass
+class Regime:
+    """One named set of conditions, as overrides on the demo builders."""
+
+    name: str
+    #: Columns written over the synthesized met frame.
+    met: dict = field(default_factory=dict)
+    #: Columns written over the hazard's support frame.
+    support: dict = field(default_factory=dict)
+    #: Applied to the met frame after the overrides, for anything that
+    #: needs a time pattern rather than a constant.
+    shape: Callable[[pd.DataFrame], pd.DataFrame] | None = None
+
+
+@dataclass
+class Claim:
+    """A required ordering between two regimes, with its physical basis."""
+
+    stronger: str
+    weaker: str
+    because: str
+    #: Minimum ratio stronger/weaker. 1.0 asks only for an ordering; a
+    #: larger value asks the difference to be substantial, which is right
+    #: where the physics says a condition is NECESSARY rather than merely
+    #: contributing.
+    ratio: float = 1.0
+
+
+@dataclass
+class Suite:
+    """Every regime and claim for one hazard."""
+
+    hazard: str
+    index_col: str
+    regimes: tuple[Regime, ...]
+    claims: tuple[Claim, ...]
+    note: str = ""
+    #: The hazard's primary PHYSICAL quantity, tested alongside the index.
+    #: This is the diagnostic that separates two very different failures:
+    #: if the physical term obeys the ordering and the composite does not,
+    #: the physics is right and the blend is burying it - which is the
+    #: defect that cost four other hazards in this repository their score.
+    #: If the physical term fails too, the physics itself is wrong.
+    physical_col: str = ""
+
+
+# --------------------------------------------------------------------------
+# Time patterns
+# --------------------------------------------------------------------------
+def _freeze_then_thaw(met: pd.DataFrame) -> pd.DataFrame:
+    """A deep winter freeze followed by a spring thaw.
+
+    Heave needs the frost front to penetrate and THEN the ground to warm,
+    which is why a model scored against the Frost/Freeze event code - which
+    fires in the autumn and spring shoulder seasons - is being asked the
+    wrong question.
+    """
+    out = met.copy()
+    day = pd.to_datetime(out["timestamp"]).dt.dayofyear
+    season = -10.0 + 18.0 * np.sin((day - 30) / 365.0 * 2 * np.pi)
+    out["temperature_min_c"] = season - 4.0
+    out["temperature_max_c"] = season + 4.0
+    out["temperature_mean_c"] = season
+    return out
+
+
+def _wet_dry_cycles(met: pd.DataFrame) -> pd.DataFrame:
+    """Alternating 10-day wet and dry spells."""
+    out = met.copy()
+    phase = (np.arange(len(out)) // 10) % 2
+    out["precipitation_mm"] = np.where(phase == 0, 12.0, 0.0)
+    out["relative_humidity_mean_pct"] = np.where(phase == 0, 92.0, 35.0)
+    return out
+
+
+def _always_wet(met: pd.DataFrame) -> pd.DataFrame:
+    out = met.copy()
+    out["precipitation_mm"] = 6.0
+    out["relative_humidity_mean_pct"] = 92.0
+    return out
+
+
+def _always_dry(met: pd.DataFrame) -> pd.DataFrame:
+    out = met.copy()
+    out["precipitation_mm"] = 0.0
+    out["relative_humidity_mean_pct"] = 35.0
+    return out
+
+
+def _snow_then_warm(met: pd.DataFrame) -> pd.DataFrame:
+    """Snow accumulates cold, then the air crosses freezing."""
+    out = met.copy()
+    half = len(out) // 2
+    out.loc[: half - 1, "temperature_mean_c"] = -6.0
+    out.loc[: half - 1, "temperature_min_c"] = -10.0
+    out.loc[: half - 1, "temperature_max_c"] = -2.0
+    out.loc[: half - 1, "precipitation_mm"] = 8.0
+    out.loc[half:, "temperature_mean_c"] = 3.0
+    out.loc[half:, "temperature_min_c"] = 0.0
+    out.loc[half:, "temperature_max_c"] = 6.0
+    out.loc[half:, "precipitation_mm"] = 0.0
+    return out
+
+
+def _snow_then_cold(met: pd.DataFrame) -> pd.DataFrame:
+    """The same accumulation with no release trigger."""
+    out = met.copy()
+    out["temperature_mean_c"] = -8.0
+    out["temperature_min_c"] = -12.0
+    out["temperature_max_c"] = -4.0
+    out["precipitation_mm"] = 8.0
+    return out
+
+
+def _gusty(met: pd.DataFrame) -> pd.DataFrame:
+    """A 3 m/s MEAN that is anything but steady."""
+    out = met.copy()
+    swing = np.where(np.arange(len(out)) % 2 == 0, 0.6, 5.4)
+    out["wind_speed_mps"] = swing
+    out["gust_speed_mps"] = swing * 2.4
+    return out
+
+
+# --------------------------------------------------------------------------
+# The suites
+# --------------------------------------------------------------------------
+def _steady(speed: float) -> dict:
+    return {
+        "wind_speed_mps": speed,
+        "gust_speed_mps": speed * 1.15,
+        "wind_direction_deg": 270.0,
+    }
+
+
+SUITES: tuple[Suite, ...] = (
+    Suite(
+        hazard="wind_fatigue",
+        index_col="wind_fatigue_hazard_index",
+        physical_col="vibration_amplitude_ratio",
+        note=(
+            "Aeolian vibration needs a STEADY wind inside a narrow low-speed "
+            "band over smooth ground. Every claim below is a way the model "
+            "could have collapsed into a wind meter and did not."
+        ),
+        regimes=(
+            Regime("band", met=_steady(3.0), support={"z0_m": 0.03}),
+            Regime("calm", met=_steady(0.4), support={"z0_m": 0.03}),
+            Regime("gale", met=_steady(22.0), support={"z0_m": 0.03}),
+            Regime("gusty", met=_steady(3.0), support={"z0_m": 0.03},
+                   shape=_gusty),
+            Regime("band_rough", met=_steady(3.0), support={"z0_m": 1.1}),
+        ),
+        claims=(
+            Claim("band", "calm",
+                  "below the excitation band there is too little energy to "
+                  "drive a mode"),
+            Claim("band", "gale",
+                  "THE MODEL'S CENTRAL CLAIM: a gale destroys the coherent "
+                  "vortex shedding that causes aeolian vibration, so this "
+                  "hazard must rank a gale BELOW a breeze - the opposite of "
+                  "the wind loading hazard on the same day"),
+            Claim("band", "gusty",
+                  "steadiness is required; the same mean speed delivered as "
+                  "alternating lulls and gusts does not sustain a mode"),
+            Claim("band", "band_rough",
+                  "rough ground raises turbulence intensity, which suppresses "
+                  "the shedding - so roughness PROTECTS here, where it "
+                  "shelters in every other wind hazard"),
+        ),
+    ),
+    Suite(
+        hazard="frost_heave",
+        index_col="frost_heave_hazard_index",
+        physical_col="heave_rate_mm_day",
+        note=(
+            "Casagrande's three simultaneous requirements: a frost-"
+            "susceptible soil, a penetrating freezing front, and a water "
+            "supply to feed the lens. Remove any one and heave stops."
+        ),
+        regimes=(
+            Regime("silt_freeze_water",
+                   support={"silt_fraction": 0.65, "clay_fraction": 0.10,
+                            "awc_mm": 200.0, "drainage_limitation": 0.8},
+                   shape=_freeze_then_thaw),
+            Regime("sand_freeze_water",
+                   support={"silt_fraction": 0.03, "clay_fraction": 0.02,
+                            "awc_mm": 200.0, "drainage_limitation": 0.8},
+                   shape=_freeze_then_thaw),
+            Regime("silt_freeze_dry",
+                   support={"silt_fraction": 0.65, "clay_fraction": 0.10,
+                            "awc_mm": 30.0, "drainage_limitation": 0.05},
+                   shape=_freeze_then_thaw),
+            Regime("silt_nofreeze_water",
+                   met={"temperature_min_c": 8.0, "temperature_max_c": 18.0,
+                        "temperature_mean_c": 13.0},
+                   support={"silt_fraction": 0.65, "clay_fraction": 0.10,
+                            "awc_mm": 200.0, "drainage_limitation": 0.8}),
+        ),
+        claims=(
+            Claim("silt_freeze_water", "sand_freeze_water",
+                  "clean sand is not frost-susceptible: its pores are too "
+                  "large to hold the capillary water an ice lens grows from"),
+            Claim("silt_freeze_water", "silt_freeze_dry",
+                  "a lens grows by drawing water to the freezing front, so "
+                  "without a supply the heave is limited to the in-situ "
+                  "water expanding by 9 per cent"),
+            Claim("silt_freeze_water", "silt_nofreeze_water",
+                  "no freezing front, no segregation - this one is close to "
+                  "an on/off test, which is why it asks for a 5x gap rather "
+                  "than only an ordering", ratio=5.0),
+        ),
+    ),
+    Suite(
+        hazard="wet_dry",
+        index_col="wet_dry_hazard_index",
+        physical_col="swell_strain",
+        note=(
+            "Shrink-swell needs an expansive clay AND moisture CYCLING. A "
+            "model that measured dryness instead would fail the last two "
+            "claims while still correlating with drought."
+        ),
+        regimes=(
+            Regime("clay_cycling", support={"clay_fraction": 0.55},
+                   shape=_wet_dry_cycles),
+            Regime("sand_cycling", support={"clay_fraction": 0.03},
+                   shape=_wet_dry_cycles),
+            Regime("clay_wet", support={"clay_fraction": 0.55},
+                   shape=_always_wet),
+            Regime("clay_dry", support={"clay_fraction": 0.55},
+                   shape=_always_dry),
+        ),
+        claims=(
+            Claim("clay_cycling", "sand_cycling",
+                  "sand does not shrink or swell, so the same cycling does "
+                  "no work on it"),
+            Claim("clay_cycling", "clay_wet",
+                  "permanently wet clay stays swollen: it is the CYCLE that "
+                  "damages, not the moisture"),
+            Claim("clay_cycling", "clay_dry",
+                  "permanently dry clay stays shrunk, for the same reason - "
+                  "and a model that scored dryness highly here would be a "
+                  "drought index wearing another name"),
+        ),
+    ),
+    Suite(
+        hazard="thermal_sag",
+        index_col="thermal_sag_hazard_index",
+        physical_col="sag_increase_m",
+        note=(
+            "Conductor temperature is a heat balance: joule and solar gain "
+            "against convective and radiative loss. PARTIAL: current, span, "
+            "design clearance and conductor diameter are all swept, and the "
+            "sag depends on every one."
+        ),
+        regimes=(
+            Regime("hot_calm_sun",
+                   met={"temperature_max_c": 41.0, "temperature_mean_c": 34.0,
+                        "radiation_wm2": 1000.0, **_steady(0.3)}),
+            Regime("hot_windy",
+                   met={"temperature_max_c": 41.0, "temperature_mean_c": 34.0,
+                        "radiation_wm2": 1000.0, **_steady(12.0)}),
+            Regime("cool_calm_sun",
+                   met={"temperature_max_c": 12.0, "temperature_mean_c": 7.0,
+                        "radiation_wm2": 1000.0, **_steady(0.3)}),
+            Regime("hot_calm_dark",
+                   met={"temperature_max_c": 41.0, "temperature_mean_c": 34.0,
+                        "radiation_wm2": 40.0, **_steady(0.3)}),
+        ),
+        claims=(
+            Claim("hot_calm_sun", "hot_windy",
+                  "convective cooling is the largest loss term in the heat "
+                  "balance, so the same air temperature sags far less in a "
+                  "breeze - a sag model that ignored wind would be a "
+                  "thermometer"),
+            Claim("hot_calm_sun", "cool_calm_sun",
+                  "ambient temperature sets the floor the conductor heats "
+                  "from"),
+            Claim("hot_calm_sun", "hot_calm_dark",
+                  "solar gain is a real term; a hot night sags less than a "
+                  "hot afternoon"),
+        ),
+    ),
+    Suite(
+        hazard="galloping",
+        index_col="galloping_hazard_index",
+        physical_col="galloping_onset",
+        note=(
+            "Den Hartog: galloping needs an asymmetric ice profile to make "
+            "the section aerodynamically unstable AND a crosswind to drive "
+            "it. PARTIAL: span, sag fraction and phase spacing are swept."
+        ),
+        regimes=(
+            Regime("ice_crosswind",
+                   met={"temperature_mean_c": -2.0, "temperature_min_c": -4.0,
+                        "temperature_max_c": 0.5, "precipitation_mm": 6.0,
+                        **_steady(9.0)},
+                   support={"line_bearing_deg": 0.0}),
+            Regime("noice_crosswind",
+                   met={"temperature_mean_c": 9.0, "temperature_min_c": 6.0,
+                        "temperature_max_c": 13.0, "precipitation_mm": 6.0,
+                        **_steady(9.0)},
+                   support={"line_bearing_deg": 0.0}),
+            Regime("ice_alongwind",
+                   met={"temperature_mean_c": -2.0, "temperature_min_c": -4.0,
+                        "temperature_max_c": 0.5, "precipitation_mm": 6.0,
+                        **_steady(9.0)},
+                   support={"line_bearing_deg": 90.0}),
+            Regime("ice_calm",
+                   met={"temperature_mean_c": -2.0, "temperature_min_c": -4.0,
+                        "temperature_max_c": 0.5, "precipitation_mm": 6.0,
+                        **_steady(0.5)},
+                   support={"line_bearing_deg": 0.0}),
+        ),
+        claims=(
+            Claim("ice_crosswind", "noice_crosswind",
+                  "a bare round conductor is aerodynamically stable; the ice "
+                  "is what creates the lift slope Den Hartog's criterion "
+                  "needs, so this is close to an on/off test", ratio=3.0),
+            Claim("ice_crosswind", "ice_alongwind",
+                  "only the component across the line excites the section - "
+                  "a wind along the conductor does no work on it"),
+            Claim("ice_crosswind", "ice_calm",
+                  "the instability has to be driven; iced conductors in calm "
+                  "air hang still"),
+        ),
+    ),
+)
+
+
+# --------------------------------------------------------------------------
+# Execution
+# --------------------------------------------------------------------------
+def _run_regime(suite: Suite, regime: Regime) -> dict[str, float]:
+    """Mean index AND mean physical term over the panel for one regime."""
+    import generate_all_hazards as G
+
+    grid = G.build_h3_grid(N_CELLS)
+    met = G.synthesize_met(grid, N_DAYS)
+    for column, value in regime.met.items():
+        met[column] = value
+    if regime.shape is not None:
+        met = regime.shape(met)
+        for column, value in regime.met.items():
+            # Overrides win over the shape, so a regime can hold one driver
+            # flat while the shape varies another.
+            met[column] = value
+
+    # PATCH THE SUPPORT BUILDER rather than hand the runner a frame.
+    # Several of these runners wire their own dependencies - galloping
+    # needs both wind and ice gold, wind fatigue needs wind gold - and
+    # reimplementing that chain here would be a second copy of it, free to
+    # drift from the one the dashboards use. Patching the builder keeps the
+    # real runner, and therefore the real wiring.
+    builder_name = f"_{suite.hazard}_support"
+    original = getattr(G, builder_name)
+
+    def patched(
+        grid_in: pd.DataFrame, _original: Callable = original,
+    ) -> pd.DataFrame:
+        frame = _original(grid_in)
+        for column, value in regime.support.items():
+            frame[column] = value
+        return frame
+
+    runner = {s.key: s.runner for s in G.HAZARDS}[suite.hazard]
+    ctx = G.RunContext(
+        grid=grid, met=met, domain=G.load_domain_config(G.DOMAIN_CONFIG),
+        start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
+    )
+    setattr(G, builder_name, patched)
+    try:
+        gold = runner(ctx)
+    finally:
+        setattr(G, builder_name, original)
+    wanted = [suite.index_col]
+    if suite.physical_col:
+        wanted.append(suite.physical_col)
+    missing = [c for c in wanted if c not in gold.columns]
+    if missing:
+        raise KeyError(
+            f"{suite.hazard}: gold has no {missing}; it has "
+            f"{sorted(c for c in gold.columns if 'index' in c)}"
+        )
+    return {
+        c: float(pd.to_numeric(gold[c], errors="coerce").mean())
+        for c in wanted
+    }
+
+
+def evaluate(suite: Suite) -> pd.DataFrame:
+    """Run every regime and test every claim, on the index and the physics."""
+    scores: dict[str, dict[str, float]] = {}
+    for regime in suite.regimes:
+        scores[regime.name] = _run_regime(suite, regime)
+        detail = "  ".join(
+            f"{c}={v:.6f}" for c, v in scores[regime.name].items()
+        )
+        logger.info("  %-22s %s", regime.name, detail)
+
+    columns = [("index", suite.index_col)]
+    if suite.physical_col:
+        columns.append(("physical", suite.physical_col))
+
+    rows = []
+    for kind, column in columns:
+        for claim in suite.claims:
+            strong = scores[claim.stronger][column]
+            weak = scores[claim.weaker][column]
+            # A zero weaker side satisfies any ratio, which is the right
+            # answer for a necessary condition rather than a division by
+            # zero. A zero STRONGER side fails whatever the weaker is.
+            if weak <= 0.0:
+                agrees = strong > 0.0
+                observed = float("inf") if strong > 0.0 else 0.0
+            else:
+                observed = strong / weak
+                agrees = observed >= claim.ratio
+            rows.append({
+                "hazard": suite.hazard,
+                "quantity": kind,
+                "column": column,
+                "stronger": claim.stronger,
+                "weaker": claim.weaker,
+                "stronger_value": strong,
+                "weaker_value": weak,
+                "required_ratio": claim.ratio,
+                "observed_ratio": observed,
+                "because": claim.because,
+                "agrees": bool(agrees),
+            })
+    return pd.DataFrame(rows)
+
+
+#: The two hazards no weather regime can reach. Their runners take their
+#: forcing from a feature-support builder keyed on grid and dates and never
+#: read the met frame at all, so there is nothing to vary. Recorded as an
+#: artefact rather than left undeclared, because an absent file reads as
+#: "nobody got round to it" where this is a specific, fixable wiring gap.
+STRUCTURALLY_BLOCKED: tuple[tuple[str, str], ...] = (
+    ("snow_shedding",
+     "run_snow_shedding never reads ctx.met: SheddingSupportPipeline takes "
+     "only (grid, start, end). It also accepts a wet_snow_hazard argument "
+     "that the runner leaves as None, so the hazard is not connected to the "
+     "snow hazard either. Wiring either input is what would make it "
+     "testable."),
+    ("line_slap",
+     "run_line_slap never reads ctx.met: DynamicReleaseSupportPipeline takes "
+     "only (grid, start, end), so no meteorological regime can be imposed."),
+)
+
+
+def write_blocked() -> None:
+    """Record the two wiring gaps as conformance artefacts."""
+    for hazard, reason in STRUCTURALLY_BLOCKED:
+        target = DEMO / f"{hazard}_validation"
+        target.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([{
+            "hazard": hazard,
+            "quantity": "structural",
+            "column": "",
+            "stronger": "",
+            "weaker": "",
+            "stronger_value": float("nan"),
+            "weaker_value": float("nan"),
+            "required_ratio": float("nan"),
+            "observed_ratio": float("nan"),
+            "because": reason,
+            "agrees": False,
+            "blocked": True,
+        }]).to_csv(target / "conformance.csv", index=False)
+        print(f"  {hazard}: BLOCKED - {reason[:60]}...")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run every suite and write one conformance artefact per hazard."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hazard", action="append", default=None)
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(message)s",
+        stream=sys.stdout,
+    )
+    for noisy in ("hazard_platform", "real_support", "footprint_terrain"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    wanted = set(args.hazard or [s.hazard for s in SUITES])
+    failures = 0
+    for suite in SUITES:
+        if suite.hazard not in wanted:
+            continue
+        print(f"\n=== {suite.hazard} ===")
+        if suite.note:
+            print(f"  {suite.note}")
+        try:
+            table = evaluate(suite)
+        except Exception as error:
+            print(f"  FAILED: {type(error).__name__}: {error}")
+            failures += 1
+            continue
+        for kind in ("index", "physical"):
+            part = table[table["quantity"] == kind]
+            if part.empty:
+                continue
+            print(f"  -- {kind} ({part['column'].iloc[0]}) --")
+            for _, row in part.iterrows():
+                mark = "PASS" if row["agrees"] else "FAIL"
+                ratio = (
+                    "inf" if row["observed_ratio"] == float("inf")
+                    else f"{row['observed_ratio']:.2f}"
+                )
+                print(
+                    f"     {mark}  {row['stronger']} > {row['weaker']} "
+                    f"(x{ratio}, needs x{row['required_ratio']:.1f})"
+                )
+        target = DEMO / f"{suite.hazard}_validation"
+        target.mkdir(parents=True, exist_ok=True)
+        table.to_csv(target / "conformance.csv", index=False)
+        print(f"  wrote {target / 'conformance.csv'}")
+        failures += int((~table["agrees"]).sum())
+
+    print("\n=== structurally blocked ===")
+    write_blocked()
+    print(f"\n{failures} claim(s) failed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

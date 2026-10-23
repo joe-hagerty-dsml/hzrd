@@ -1,0 +1,2 @@
+hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees,blocked
+line_slap,structural,,,,,,,,"run_line_slap never reads ctx.met: DynamicReleaseSupportPipeline takes only (grid, start, end), so no meteorological regime can be imposed.",False,True

@@ -1,0 +1,7 @@
+hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees
+thermal_sag,index,thermal_sag_hazard_index,hot_calm_sun,hot_windy,0.6222833541666668,0.525813231547619,1.0,1.183468419642291,"convective cooling is the largest loss term in the heat balance, so the same air temperature sags far less in a breeze - a sag model that ignored wind would be a thermometer",True
+thermal_sag,index,thermal_sag_hazard_index,hot_calm_sun,cool_calm_sun,0.6222833541666668,0.6131058630952381,1.0,1.0149688522388232,ambient temperature sets the floor the conductor heats from,True
+thermal_sag,index,thermal_sag_hazard_index,hot_calm_sun,hot_calm_dark,0.6222833541666668,0.5521418410714286,1.0,1.1270353157064297,solar gain is a real term; a hot night sags less than a hot afternoon,True
+thermal_sag,physical,sag_increase_m,hot_calm_sun,hot_windy,3.1875857142857145,2.444171428571429,1.0,1.3041579968671824,"convective cooling is the largest loss term in the heat balance, so the same air temperature sags far less in a breeze - a sag model that ignored wind would be a thermometer",True
+thermal_sag,physical,sag_increase_m,hot_calm_sun,cool_calm_sun,3.1875857142857145,2.439014285714286,1.0,1.3069155572215942,ambient temperature sets the floor the conductor heats from,True
+thermal_sag,physical,sag_increase_m,hot_calm_sun,hot_calm_dark,3.1875857142857145,2.6437285714285714,1.0,1.2057159531181612,solar gain is a real term; a hot night sags less than a hot afternoon,True

@@ -216,7 +216,10 @@ class TestAbsenceOfEvidenceProducesTheLowestTier:
 
     def test_a_hazard_with_no_declaration_is_T0(self) -> None:
         """A hazard cannot be omitted into looking better."""
-        table = tier_table(hazards=("galloping",))
+        # ``galloping`` stood here until it was declared with physics
+        # conformance evidence. The test needs a name nothing declares, or
+        # it stops testing absence and starts testing galloping.
+        table = tier_table(hazards=("not_a_hazard",))
         assert int(table["tier"].iloc[0]) == 0
         assert "no evidence declared" in table["reason"].iloc[0]
 

@@ -1,0 +1,2 @@
+hazard,quantity,column,stronger,weaker,stronger_value,weaker_value,required_ratio,observed_ratio,because,agrees,blocked
+snow_shedding,structural,,,,,,,,"run_snow_shedding never reads ctx.met: SheddingSupportPipeline takes only (grid, start, end). It also accepts a wet_snow_hazard argument that the runner leaves as None, so the hazard is not connected to the snow hazard either. Wiring either input is what would make it testable.",False,True
