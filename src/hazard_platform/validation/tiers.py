@@ -261,6 +261,65 @@ EVIDENCE: tuple[Evidence, ...] = (
         "ice", "ice_validation/scores.csv", LabelKind.PROXY,
         model_contains="hazard_index",
     ),
+    # The five hazards that had no outcome label and were never scored.
+    # Their evidence is PHYSICS CONFORMANCE - does the implementation
+    # reproduce the orderings the published physics requires - which is
+    # the same kind of evidence corrosion is held to, and the reason the
+    # T1 rung exists. See ``examples/validate_physics_conformance.py``.
+    Evidence(
+        "wind_fatigue", "wind_fatigue_validation/conformance.csv",
+        LabelKind.STANDARD, kind="conformance",
+        note="Aeolian vibration: a steady wind in a narrow low-speed band "
+             "over smooth ground, and NOT a gale",
+    ),
+    Evidence(
+        "frost_heave", "frost_heave_validation/conformance.csv",
+        LabelKind.STANDARD, kind="conformance",
+        note="Casagrande's three simultaneous requirements - susceptible "
+             "soil, penetrating frost front, water supply",
+    ),
+    Evidence(
+        "wet_dry", "wet_dry_validation/conformance.csv",
+        LabelKind.STANDARD, kind="conformance",
+        note="Shrink-swell needs an expansive clay AND cycling; neither "
+             "permanently wet nor permanently dry does work",
+    ),
+    Evidence(
+        "thermal_sag", "thermal_sag_validation/conformance.csv",
+        LabelKind.STANDARD, kind="conformance",
+        note="IEEE-738-style heat balance: gain from sun and current "
+             "against convective and radiative loss",
+    ),
+    Evidence(
+        "galloping", "galloping_validation/conformance.csv",
+        LabelKind.STANDARD, kind="conformance",
+        note="Den Hartog: asymmetric ice to destabilise the section AND a "
+             "crosswind to drive it",
+    ),
+    # The two hazards that cannot be driven by a weather scenario at all,
+    # registered so the gap is COMPUTED rather than absent from the table.
+    # Both runners take their forcing from a feature-support builder keyed
+    # on grid and dates - ``SheddingSupportPipeline`` and
+    # ``DynamicReleaseSupportPipeline`` - and NEITHER reads the met frame,
+    # so no meteorological regime can be imposed on them through the
+    # normal path. Snow shedding's builder even accepts a
+    # ``wet_snow_hazard`` argument, which its runner leaves as None, so it
+    # is not connected to the snow hazard either. Fixing that wiring is
+    # what would make these two testable.
+    Evidence(
+        "snow_shedding", "snow_shedding_validation/conformance.csv",
+        LabelKind.NONE, kind="conformance",
+        note="NOT TESTABLE AS WIRED: the runner never reads the met frame, "
+             "so a weather regime cannot be imposed; its forcing comes from "
+             "a feature builder that synthesizes its own conditions",
+    ),
+    Evidence(
+        "line_slap", "line_slap_validation/conformance.csv",
+        LabelKind.NONE, kind="conformance",
+        note="NOT TESTABLE AS WIRED: same as snow shedding - the forcing "
+             "comes from DynamicReleaseSupportPipeline, which takes only "
+             "the grid and a date range",
+    ),
     Evidence(
         "tropical_cyclone", "tropical_cyclone_validation/scores.json",
         LabelKind.PROXY, kind="json",
@@ -440,16 +499,59 @@ def compute_tier(
                 evidence.label, source=evidence.source,
             )
         agrees = frame[evidence.agrees_col].astype(bool)
+        # A blocked artefact is not a failed test. It records that no
+        # regime could be imposed at all, which is a wiring gap with a
+        # named fix - distinct from physics that was tested and disagreed.
+        if "blocked" in frame.columns and frame["blocked"].astype(bool).all():
+            why = str(frame["because"].iloc[0]) if "because" in frame.columns else ""
+            return TierResult(
+                evidence.hazard, Tier.T0_UNVALIDATED,
+                f"NOT TESTABLE AS WIRED: {why}",
+                evidence.label, source=evidence.source,
+            )
+        # A physics-conformance artefact separates the INDEX from the
+        # PHYSICAL quantity behind it, and the distinction decides what
+        # kind of defect a failure is. If the physical term obeys every
+        # required ordering and the composite does not, the physics is
+        # right and the blend is burying it - which is a different problem,
+        # with a different fix, from physics that is simply wrong.
+        split = ""
+        if "quantity" in frame.columns:
+            parts = []
+            for kind in ("physical", "index"):
+                rows = frame[frame["quantity"] == kind]
+                if rows.empty:
+                    continue
+                ok = int(rows[evidence.agrees_col].astype(bool).sum())
+                parts.append(f"{kind} {ok}/{len(rows)}")
+            if parts:
+                split = f" ({', '.join(parts)})"
+            physical = frame[frame["quantity"] == "physical"]
+            index = frame[frame["quantity"] == "index"]
+            if (
+                not physical.empty and not index.empty
+                and physical[evidence.agrees_col].astype(bool).all()
+                and not index[evidence.agrees_col].astype(bool).all()
+            ):
+                return TierResult(
+                    evidence.hazard, Tier.T0_UNVALIDATED,
+                    f"PHYSICS CONFORMS, COMPOSITE DOES NOT{split}: every "
+                    "required ordering holds for the physical quantity and "
+                    f"{int((~index[evidence.agrees_col].astype(bool)).sum())} "
+                    "fail for the index built from it, so the blend is "
+                    "diluting or inverting its own physics",
+                    evidence.label, source=evidence.source,
+                )
         if agrees.all():
             return TierResult(
                 evidence.hazard, Tier.T1_CONFORMANCE,
                 f"all {len(agrees)} described regimes land in their own "
-                "category", evidence.label, source=evidence.source,
+                f"category{split}", evidence.label, source=evidence.source,
             )
         return TierResult(
             evidence.hazard, Tier.T0_UNVALIDATED,
             f"{int((~agrees).sum())} of {len(agrees)} regimes disagree with "
-            "the standard", evidence.label, source=evidence.source,
+            f"the standard{split}", evidence.label, source=evidence.source,
         )
 
     if evidence.kind == "magnitude":
