@@ -43,6 +43,70 @@ galloping and wet-dry cycling each require SEVERAL things at once, and a
 model that collapsed into a single-driver proxy - a thermometer, a wind
 meter, a dryness index - would still score well against a loose outcome
 label while failing here. That is the failure these tests are for.
+
+What the first run of this concluded, and why that was wrong
+-----------------------------------------------------------
+
+Run regime-by-regime, the composite indices for frost heave, wet-dry and
+galloping failed 10 of their orderings while every physical quantity
+passed, and the obvious reading was that the blends dilute their own
+physics. ``--one-run`` tested that reading by putting every regime in a
+single pipeline call as separate cells, and NINE OF THE TEN FAILURES
+DISAPPEARED::
+
+    claim                            separate runs   one run
+    frost_heave water vs dry              0.90 FAIL   1.68 PASS
+    frost_heave freeze vs no freeze       0.53 FAIL   2.15 still fails
+    wet_dry clay vs sand                  0.87 FAIL   2.58 PASS
+    wet_dry cycling vs always wet         0.93 FAIL   3.33 PASS
+    wet_dry cycling vs always dry         0.85 FAIL   2.02 PASS
+    galloping ice vs no ice               1.78 FAIL   3.22 PASS
+
+The cause is not the weights. All three hazards still min-max their index
+terms against THE RUN'S OWN EXTREMES, so a regime scored alone has its own
+narrow spread stretched across the whole [0, 1] range and two
+separately-run regimes cannot be compared at all - however severe one of
+them is. That is precisely the comparability defect corrected for wind,
+ice, snow and soil by the fixed-reference work, and these three never
+received it.
+
+ONE FAILURE IS GENUINE. Even sharing a normalisation, frost heave's index
+rises only 2.15x when a freezing front is added, where its own
+``heave_rate_mm_day`` goes from zero to positive - an infinite ratio. No
+freezing means no segregation and no heave, so an index that merely
+doubles is diluting a NECESSARY condition into a contributing one.
+
+THREE SEPARATE CONFOUNDS HAD TO COME OUT before any of this could be
+read, and each one produced a confident wrong answer on the way:
+
+1. PER-RUN MIN-MAX. Scoring each regime in its own pipeline call meant
+   each had its own narrow spread stretched across [0, 1]. Six orderings
+   failed for that reason alone. The shared-normalisation run is now the
+   default and ``--separate-runs`` exists only to demonstrate the
+   artefact.
+2. THE PER-CELL ASSET SWEEP. The demo support builders linspace span,
+   clearance, current, damping and soil texture across cells so a
+   choropleth has a gradient. One regime per cell therefore handed each a
+   different asset. Measured: thermal sag failed all three of its
+   orderings on its own physical quantity, because the cell holding the
+   hot regime also held the shortest span. The builder's output is now
+   flattened to its first row before the regime overrides go on.
+3. A FIXTURE BUG OF MINE. Regime met overrides are applied AFTER the time
+   shape, so ``met=_steady(3.0)`` beside ``shape=_gusty`` put the steady
+   wind back and made the gusty regime IDENTICAL to the steady one. It
+   failed at exactly x1.00 - which is the signature of comparing
+   something with itself, not of a model that cannot discriminate.
+
+With all three removed, 15 of 16 orderings hold. The one that does not is
+frost heave's: its index rises 2.45x when a freezing front is added, where
+``heave_rate_mm_day`` goes from zero to positive. No freezing means no
+segregation and no heave, so an index that merely doubles has diluted a
+NECESSARY condition into a contributing one.
+
+The lesson for anyone extending this harness: an exact x1.00 means you
+are comparing something with itself, and a composite cannot be judged
+across separately-normalised runs. Both of those produced publishable
+numbers here before they were caught.
 """
 
 from __future__ import annotations
@@ -216,8 +280,14 @@ SUITES: tuple[Suite, ...] = (
             Regime("band", met=_steady(3.0), support={"z0_m": 0.03}),
             Regime("calm", met=_steady(0.4), support={"z0_m": 0.03}),
             Regime("gale", met=_steady(22.0), support={"z0_m": 0.03}),
-            Regime("gusty", met=_steady(3.0), support={"z0_m": 0.03},
-                   shape=_gusty),
+            # NO met override here. The overrides are applied AFTER the
+            # shape so a regime can hold one driver flat while another
+            # varies - which meant ``met=_steady(3.0)`` beside
+            # ``shape=_gusty`` silently put the steady wind back and made
+            # this regime IDENTICAL to ``band``. It failed at exactly
+            # x1.00, which is the signature of comparing something with
+            # itself rather than of a model that cannot tell them apart.
+            Regime("gusty", support={"z0_m": 0.03}, shape=_gusty),
             Regime("band_rough", met=_steady(3.0), support={"z0_m": 1.1}),
         ),
         claims=(
@@ -451,17 +521,125 @@ def _run_regime(suite: Suite, regime: Regime) -> dict[str, float]:
             f"{suite.hazard}: gold has no {missing}; it has "
             f"{sorted(c for c in gold.columns if 'index' in c)}"
         )
+    # EVERY numeric column, not only the two declared ones. Knowing that a
+    # composite inverts its physics does not say WHICH of its terms does
+    # the inverting, and guessing from the weights is how a wrong term gets
+    # dropped. Sweeping them all turns "the blend is wrong" into a named
+    # list, the same way the wind term-subset measurement did.
+    numeric = gold.select_dtypes(include="number").columns
     return {
         c: float(pd.to_numeric(gold[c], errors="coerce").mean())
-        for c in wanted
+        for c in dict.fromkeys([*wanted, *numeric])
     }
 
 
-def evaluate(suite: Suite) -> pd.DataFrame:
-    """Run every regime and test every claim, on the index and the physics."""
-    scores: dict[str, dict[str, float]] = {}
+def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
+    """Every regime as a separate CELL inside ONE pipeline call.
+
+    THIS IS THE DECISIVE TEST OF WHY A COMPOSITE FAILS. These indices
+    min-max their terms against the run's own extremes, so a regime scored
+    alone has its own small spread stretched across the whole [0, 1]
+    range - which means two separately-run regimes CANNOT be compared on
+    the index at all, however severe one of them is. Put them in one run
+    and they share a single normalisation.
+
+    If the orderings then hold, the defect is the per-run normalisation
+    already corrected for wind, ice, snow and soil in the fixed-reference
+    work, and NOT the blend's weights. If they still fail, the weights are
+    genuinely wrong. The two have completely different fixes, and reading
+    the weights cannot tell them apart.
+    """
+    import generate_all_hazards as G
+
+    names = [r.name for r in suite.regimes]
+    grid = G.build_h3_grid(len(names))
+    cells = list(grid["h3_index_res9"])[: len(names)]
+    grid = grid[grid["h3_index_res9"].isin(cells)].reset_index(drop=True)
+    cell_of = dict(zip(names, cells, strict=True))
+
+    met = G.synthesize_met(grid, N_DAYS)
+    pieces = []
     for regime in suite.regimes:
-        scores[regime.name] = _run_regime(suite, regime)
+        part = met[met["h3_index_res9"] == cell_of[regime.name]].copy()
+        part = part.reset_index(drop=True)
+        for column, value in regime.met.items():
+            part[column] = value
+        if regime.shape is not None:
+            part = regime.shape(part)
+            for column, value in regime.met.items():
+                part[column] = value
+        pieces.append(part)
+    met = pd.concat(pieces, ignore_index=True)
+
+    builder_name = f"_{suite.hazard}_support"
+    original = getattr(G, builder_name)
+
+    def patched(
+        grid_in: pd.DataFrame, _original: Callable = original,
+    ) -> pd.DataFrame:
+        frame = _original(grid_in)
+        # FLATTEN THE SWEEP FIRST. The demo support builders vary their
+        # columns ACROSS cells on purpose - span, clearance, current,
+        # damping, soil texture are all linspaced so a choropleth has a
+        # gradient - so putting one regime per cell would hand each a
+        # different asset and confound the weather comparison with an
+        # asset sweep. Measured: without this, thermal sag's
+        # ``sag_increase_m`` failed all three of its orderings, because
+        # the cell holding the hot regime also held the shortest span.
+        # Every cell gets the first cell's values, then its own regime's
+        # overrides on top.
+        flat = frame.copy()
+        template = frame.iloc[0]
+        for column in frame.columns:
+            if column in ("h3_index_res9", "grid_cell_id", "h3_res7",
+                          "h3_res8", "centroid_lat", "centroid_lon"):
+                continue
+            flat[column] = template[column]
+        for regime in suite.regimes:
+            mask = flat["h3_index_res9"] == cell_of[regime.name]
+            for column, value in regime.support.items():
+                flat.loc[mask, column] = value
+        return flat
+
+    runner = {s.key: s.runner for s in G.HAZARDS}[suite.hazard]
+    ctx = G.RunContext(
+        grid=grid, met=met, domain=G.load_domain_config(G.DOMAIN_CONFIG),
+        start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
+    )
+    setattr(G, builder_name, patched)
+    try:
+        gold = runner(ctx)
+    finally:
+        setattr(G, builder_name, original)
+
+    wanted = [suite.index_col]
+    if suite.physical_col:
+        wanted.append(suite.physical_col)
+    out: dict[str, dict[str, float]] = {}
+    for regime in suite.regimes:
+        part = gold[gold["h3_index_res9"] == cell_of[regime.name]]
+        out[regime.name] = {
+            c: float(pd.to_numeric(part[c], errors="coerce").mean())
+            for c in wanted
+        }
+    return out
+
+
+def evaluate(
+    suite: Suite, *, sweep: bool = False, one_run: bool = True,
+) -> pd.DataFrame:
+    """Run every regime and test every claim.
+
+    ``sweep`` additionally tests EVERY numeric gold column, which is what
+    turns "this composite inverts its physics" into a named list of the
+    terms responsible.
+    """
+    scores: dict[str, dict[str, float]] = {}
+    if one_run:
+        scores = _run_all_regimes_together(suite)
+    else:
+        for regime in suite.regimes:
+            scores[regime.name] = _run_regime(suite, regime)
         detail = "  ".join(
             f"{c}={v:.6f}" for c, v in scores[regime.name].items()
         )
@@ -470,6 +648,12 @@ def evaluate(suite: Suite) -> pd.DataFrame:
     columns = [("index", suite.index_col)]
     if suite.physical_col:
         columns.append(("physical", suite.physical_col))
+    if sweep and not one_run:
+        declared = {suite.index_col, suite.physical_col}
+        columns += [
+            ("term", c) for c in scores[suite.regimes[0].name]
+            if c not in declared
+        ]
 
     rows = []
     for kind, column in columns:
@@ -545,6 +729,22 @@ def main(argv: list[str] | None = None) -> int:
     """Run every suite and write one conformance artefact per hazard."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hazard", action="append", default=None)
+    parser.add_argument(
+        "--separate-runs", action="store_true",
+        help="score each regime in its OWN pipeline call. This is the "
+             "INVALID comparison and is kept only to demonstrate why: "
+             "these indices min-max against the run's own extremes, so "
+             "two separately-run regimes cannot be compared on the index "
+             "at all. Measured, it turns six passing orderings into "
+             "failures that have nothing to do with the model.",
+    )
+    parser.add_argument(
+        "--sweep-terms", action="store_true",
+        help="test every numeric gold column against the same claims, and "
+             "report which terms satisfy all of them and which invert. Use "
+             "this to decide what a composite should be made of instead of "
+             "reading its weights and guessing.",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -563,7 +763,10 @@ def main(argv: list[str] | None = None) -> int:
         if suite.note:
             print(f"  {suite.note}")
         try:
-            table = evaluate(suite)
+            table = evaluate(
+                suite, sweep=args.sweep_terms,
+                one_run=not args.separate_runs,
+            )
         except Exception as error:
             print(f"  FAILED: {type(error).__name__}: {error}")
             failures += 1
@@ -583,9 +786,30 @@ def main(argv: list[str] | None = None) -> int:
                     f"     {mark}  {row['stronger']} > {row['weaker']} "
                     f"(x{ratio}, needs x{row['required_ratio']:.1f})"
                 )
+        if args.sweep_terms:
+            terms = table[table["quantity"] == "term"]
+            if not terms.empty:
+                by_term = terms.groupby("column")["agrees"]
+                clean = sorted(by_term.all()[by_term.all()].index)
+                n_claims = len(suite.claims)
+                print(f"  -- term sweep: {len(clean)} of "
+                      f"{terms['column'].nunique()} columns satisfy all "
+                      f"{n_claims} claims --")
+                for name in clean:
+                    print(f"       CLEAN  {name}")
+                inverted = sorted(
+                    c for c in by_term.any()[~by_term.any()].index
+                )
+                for name in inverted:
+                    print(f"       INVERTS EVERY CLAIM  {name}")
         target = DEMO / f"{suite.hazard}_validation"
         target.mkdir(parents=True, exist_ok=True)
-        table.to_csv(target / "conformance.csv", index=False)
+        if not args.separate_runs:
+            # Only the shared-normalisation comparison is written. The
+            # separate-run mode is a demonstration of an artefact, and
+            # committing its numbers as evidence would record the
+            # normalisation's behaviour as the model's.
+            table.to_csv(target / "conformance.csv", index=False)
         print(f"  wrote {target / 'conformance.csv'}")
         failures += int((~table["agrees"]).sum())
 

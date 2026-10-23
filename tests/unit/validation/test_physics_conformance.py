@@ -83,10 +83,17 @@ class TestTheRatioArithmetic:
         scores = {"a": {"idx": strong, "phys": strong},
                   "b": {"idx": weak, "phys": weak}}
         import unittest.mock as mock
+
+        # one_run=False on purpose: these tests exercise the RATIO
+        # arithmetic, and the separate-run path is the one that takes a
+        # per-regime score dict. The default flipped to one_run when the
+        # shared-normalisation comparison was shown to be the only valid
+        # one for a min-maxed index, which silently stopped these mocks
+        # being called at all.
         with mock.patch.object(
             P, "_run_regime", side_effect=lambda s, r: scores[r.name],
         ):
-            return P.evaluate(suite)
+            return P.evaluate(suite, one_run=False)
 
     def test_a_zero_weaker_side_satisfies_any_ratio(self) -> None:
         """Which is the right answer for a NECESSARY condition.
@@ -215,3 +222,69 @@ class TestTheTierReadsTheSplit:
         result = self._tier(tmp_path, physical_ok=False, index_ok=True)
         assert int(result.tier) == 0
         assert "PHYSICS CONFORMS" not in result.reason
+
+
+@pytest.mark.unit
+class TestTheConfoundsThatHadToComeOut:
+    """Three confounds each produced a confident wrong answer first.
+
+    They are pinned because every one of them is invisible in the output:
+    a confounded comparison returns a plausible number, not an error.
+    """
+
+    def test_the_shared_normalisation_run_is_the_default(self) -> None:
+        """A min-maxed index cannot be compared across separate runs.
+
+        Each run stretches its own narrow spread across [0, 1], so two
+        separately-run regimes are incomparable however severe one is.
+        Measured, that alone turned six holding orderings into failures -
+        and it is the reason an earlier commit wrongly concluded that
+        three composites were inverting their own physics.
+        """
+        import inspect
+
+        signature = inspect.signature(P.evaluate)
+        assert signature.parameters["one_run"].default is True
+
+    def test_the_support_sweep_is_flattened_in_one_run_mode(self) -> None:
+        """The demo builders linspace assets across cells on purpose.
+
+        So one regime per cell hands each a different span, clearance and
+        current. Measured: thermal sag failed all three orderings on its
+        own PHYSICAL quantity because the cell holding the hot regime also
+        held the shortest span - a weather conclusion drawn from an asset
+        gradient.
+        """
+        source = Path(P.__file__).read_text()
+        assert "FLATTEN THE SWEEP FIRST" in source
+        assert "template = frame.iloc[0]" in source
+
+    def test_no_regime_overrides_a_driver_its_own_shape_sets(self) -> None:
+        """An exact x1.00 means a regime was compared with itself.
+
+        Overrides are applied AFTER the time shape, so a regime carrying
+        both ``met=_steady(3.0)`` and ``shape=_gusty`` had the steady wind
+        put back and became identical to the steady regime. It failed at
+        exactly 1.00, which reads as "the model cannot discriminate" and
+        was really "there is nothing to discriminate".
+        """
+        shaped_drivers = {
+            "_gusty": {"wind_speed_mps", "gust_speed_mps"},
+            "_wet_dry_cycles": {"precipitation_mm",
+                                "relative_humidity_mean_pct"},
+            "_always_wet": {"precipitation_mm",
+                            "relative_humidity_mean_pct"},
+            "_always_dry": {"precipitation_mm",
+                            "relative_humidity_mean_pct"},
+        }
+        for suite in P.SUITES:
+            for regime in suite.regimes:
+                if regime.shape is None:
+                    continue
+                clobbered = shaped_drivers.get(regime.shape.__name__, set())
+                overlap = clobbered & set(regime.met)
+                assert not overlap, (
+                    f"{suite.hazard}/{regime.name} overrides {overlap}, "
+                    f"which {regime.shape.__name__} sets - the override "
+                    "wins and cancels the regime"
+                )

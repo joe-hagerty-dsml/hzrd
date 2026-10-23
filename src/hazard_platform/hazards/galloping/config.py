@@ -133,12 +133,30 @@ class HazardIndexConfig(BaseModel):
     on another phase, and that still shock-loads hardware and structures.
     """
 
-    c1_contact: float = Field(default=0.30, ge=0)
+    c1_contact: float = Field(default=0.38, ge=0)
     c2_onset: float = Field(default=0.22, ge=0)
     c3_amplitude: float = Field(default=0.18, ge=0)
     c4_episode: float = Field(default=0.12, ge=0)
     c5_chronic: float = Field(default=0.10, ge=0)
-    c6_anomaly: float = Field(default=0.08, ge=0)
+    #: ZEROED on 2026-10-22, measured. ``examples/validate_physics_conformance.py``
+    #: tested every numeric gold column of this hazard against the ordering
+    #: claims its published physics requires, and ``galloping_anomaly`` INVERTED
+    #: EVERY ONE of them - as it also did for the other two hazards tested
+    #: the same way. The reason is structural rather than particular to
+    #: any of them: an anomaly is a value minus its OWN climatology, so a
+    #: cell that is permanently severe has an anomaly of zero while a mild
+    #: cell having a slightly-less-mild day has a positive one. Blending
+    #: that into an index meant to read as absolute severity works
+    #: directly against it.
+    #:
+    #: Its weight moves to c1_contact rather than vanishing, so the weights
+    #: still sum to 1.0 and the sigmoid centre keeps its meaning.
+    #:
+    #: The same change was already made for ice and snow by the
+    #: fixed-reference work, and wind dropped the term entirely. Eight
+    #: hazards still carried it when this was written; three have now been
+    #: measured and corrected.
+    c6_anomaly: float = Field(default=0.0, ge=0)
     sigmoid_scale: float = Field(default=0.18, gt=0)
     sigmoid_center: float = Field(default=0.35)
 
