@@ -150,7 +150,9 @@ class TestSpatialMapper:
 
     def test_folium_map(self, sample_hazard_df):
         mapper = SpatialMapper("soil")
-        m = mapper.folium_hex_map(sample_hazard_df, "saturation_ratio")
+        # Deprecated in favor of the GPU path, but still supported.
+        with pytest.warns(DeprecationWarning, match="does not scale"):
+            m = mapper.folium_hex_map(sample_hazard_df, "saturation_ratio")
         assert m is not None  # folium.Map
 
 
@@ -236,3 +238,119 @@ class TestRasterExporter:
         assert "transform_params" in result
         assert result["values"].shape == (20, 20)
         assert result["transform_params"]["crs"] == "EPSG:4326"
+
+
+class TestPlatHexMaps:
+    """The GPU path. Rendering is asserted on the emitted document, not in a browser."""
+
+    def test_frame_is_built_from_the_gold_columns(self, sample_hazard_df):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import frame_from_hazard
+
+        frame = frame_from_hazard(sample_hazard_df, "saturation_ratio")
+        assert len(frame) > 0
+        assert frame.values.dtype == float
+
+    def test_missing_columns_are_named(self, sample_hazard_df):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import frame_from_hazard
+
+        with pytest.raises(KeyError, match="cell column"):
+            frame_from_hazard(sample_hazard_df, "saturation_ratio", cell_col="nope")
+        with pytest.raises(KeyError, match="value column"):
+            frame_from_hazard(sample_hazard_df, "not_a_column")
+
+    def test_map_renders_without_dom_nodes(self, sample_hazard_df):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import hex_map
+
+        html = hex_map(sample_hazard_df, "saturation_ratio", unit="ratio").to_html()
+        assert html.startswith("<!doctype html>")
+        assert html.count("<path") == 0 and html.count("L.polygon") == 0
+
+    def test_fixed_domain_is_respected(self, sample_hazard_df):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import hex_map
+
+        m = hex_map(sample_hazard_df, "saturation_ratio", domain=(0.0, 1.0))
+        assert m.layers[0].scale.domain == (0.0, 1.0)
+
+    def test_gpu_page_is_far_lighter_than_the_leaflet_page(self, sample_hazard_df):
+        pytest.importorskip("plat")
+        pytest.importorskip("folium")
+        from hazard_platform.viz.plat_maps import hex_map
+        from hazard_platform.viz.spatial_maps import SpatialMapper
+
+        gpu = hex_map(sample_hazard_df, "saturation_ratio").to_html()
+        with pytest.warns(DeprecationWarning, match="does not scale"):
+            leaflet = SpatialMapper("soil").folium_hex_map(
+                sample_hazard_df, "saturation_ratio"
+            )
+        assert len(leaflet.get_root().render()) > len(gpu)
+
+    def test_the_leaflet_path_warns_but_still_works(self, sample_hazard_df):
+        """Deprecated, not removed: a small notebook map has no reason to change."""
+        from hazard_platform.viz.spatial_maps import SpatialMapper
+
+        with pytest.warns(DeprecationWarning):
+            m = SpatialMapper("soil").folium_hex_map(sample_hazard_df, "saturation_ratio")
+        assert m is not None
+
+
+class TestPlatNetworkMap:
+    @staticmethod
+    def _network():
+        import numpy as np
+        import pandas as pd
+
+        rng = np.random.default_rng(0)
+        poles = pd.DataFrame({
+            "latitude": 41.8 + rng.normal(0, 0.02, 60),
+            "longitude": -71.4 + rng.normal(0, 0.02, 60),
+            "hazard_index": rng.random(60),
+        })
+        spans = pd.DataFrame({
+            "from_lat": poles.latitude[:-1].to_numpy(),
+            "from_lon": poles.longitude[:-1].to_numpy(),
+            "to_lat": poles.latitude[1:].to_numpy(),
+            "to_lon": poles.longitude[1:].to_numpy(),
+        })
+        subs = pd.DataFrame({"latitude": [41.80], "longitude": [-71.41]})
+        return poles, spans, subs
+
+    def test_layers_are_named_per_asset_class(self):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import network_map
+
+        poles, spans, subs = self._network()
+        m = network_map(poles, spans, subs, hazard_col="hazard_index")
+        names = [layer["name"] for layer in m.summary()["layers"]]
+        assert names == ["Conductors", "Hazard index", "Substations"]
+
+    def test_poles_fall_back_to_a_categorical_hue_without_a_hazard_column(self):
+        pytest.importorskip("plat")
+        from hazard_platform.viz.plat_maps import network_map
+
+        poles, spans, _ = self._network()
+        m = network_map(poles, spans)
+        assert [layer["name"] for layer in m.summary()["layers"]] == ["Conductors", "Poles"]
+
+    def test_geometry_column_is_accepted(self):
+        pytest.importorskip("plat")
+        import pandas as pd
+
+        from hazard_platform.viz.plat_maps import network_map
+
+        poles, _, _ = self._network()
+        geo = pd.DataFrame({"geometry": [[(-71.4, 41.8), (-71.39, 41.81)]]})
+        assert len(network_map(poles, geo).layers) == 2
+
+    def test_unusable_conductor_table_names_what_it_wanted(self):
+        pytest.importorskip("plat")
+        import pandas as pd
+
+        from hazard_platform.viz.plat_maps import network_map
+
+        poles, _, _ = self._network()
+        with pytest.raises(KeyError, match="from_lat"):
+            network_map(poles, pd.DataFrame({"x": [1]}))

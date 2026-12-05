@@ -1,15 +1,81 @@
-line-length = 99
+# Lint configuration matched to the code as it exists today.
+#
+# The `select` list is the standard this repo is moving toward. The `ignore`
+# block below it is *staged debt*: rules the existing code does not yet satisfy,
+# each with the violation count at the time CI was introduced. New code is
+# expected to satisfy them; they get removed from this list as modules are
+# touched, so the gate ratchets rather than blocking the first commit.
+#
+# The counts were measured with `ruff check src docs/figures --statistics`
+# against the tree at the time, so they are a snapshot, not a contract. The
+# last five entries are all `--fix`-able in one pass across 98 files; that
+# pass was deliberately not run here, because it would have landed a hundred
+# mechanical import edits in the middle of in-flight physics work. Run it on
+# a quiet tree and delete those five lines.
+
+line-length = 120
 target-version = "py311"
 
 [lint]
-select = ["E", "F", "W", "I", "UP", "ANN", "D", "RUF"]
-ignore = ["ANN101", "ANN102", "D100", "D104", "D107"]
+select = ["E", "F", "W", "I", "UP", "ANN", "D", "RUF", "B"]
+ignore = [
+    # --- deliberate, not debt ---
+    "D100",    # module docstrings not required
+    "D104",    # package docstrings not required
+    "D107",    # __init__ documented on the class
+    "RUF001",  # ambiguous unicode: physical symbols (micro, degree, <=) are intended
+    "RUF002",  #   "   in docstrings
+    "RUF003",  #   "   in comments
+
+    # --- staged debt, counts as of CI introduction ---
+    "E501",    # 49  lines over 120 chars, mostly tabulated coefficients
+    "E702",    # 39  compound statements in vectorised kernels
+    "ANN001",  # 164 unannotated function arguments
+    "ANN201",  # 15  missing return annotations (public)
+    "ANN202",  # 28  missing return annotations (private)
+    "ANN204",  # missing return annotation on special methods
+    "ANN206",  # missing return annotation on class methods
+    "D101",    # 9   undocumented public class
+    "D102",    # 43  undocumented public method
+    "D103",    # 30  undocumented public function
+    "D105",    # undocumented magic method
+    "D106",    # undocumented nested class
+    "D205",    # docstring summary-line spacing
+    "D401",    # imperative mood
+    "D417",    # 22  undocumented parameters
+    "F841",    # 10  unused local variables
+    "RUF005",  # 7   list concatenation vs unpacking
+    "RUF012",  # mutable class defaults
+    "RUF015",  # prefer next(iter(...)) over [0]
+    "B905",    # zip without explicit strict=
+    "ANN002",  # *args
+    "ANN003",  # **kwargs
+    "ANN401",  # Any in annotations
+    "D203",    # conflicts with D211 under the google convention
+    "D212",    #   "
+    "D415",    # first line punctuation
+    "RUF022",  # __all__ ordering is grouped by concern, not alphabetised
+    "E701",    # 5  colon-compound statements in guard clauses
+    "RUF046",  # 4  int() casts kept explicit for clarity on array dtypes
+    "UP007",   # Optional[...] still used in public signatures
+    "D301",    # backslashes in docstrings (LaTeX formulae)
+    "B024",    # abstract base with no abstract methods (registry pattern)
+    "W293",    # whitespace on blank lines inside long docstrings
+
+    # --- auto-fixable in one pass, see the note above ---
+    "I001",    # 76  unsorted import blocks
+    "F401",    # 31  unused imports
+    "UP035",   # 7   deprecated typing imports
+    "RUF100",  # 5   noqa directives that no longer suppress anything
+    "D209",    # 1   closing quotes on their own line
+]
 
 [lint.pydocstyle]
 convention = "google"
 
 [lint.per-file-ignores]
 "tests/**/*.py" = ["ANN", "D"]
+"examples/**/*.py" = ["ANN", "D", "E402"]
 
 [lint.isort]
 known-first-party = ["hazard_platform"]

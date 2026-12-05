@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: pip install ruff==0.17.6
+      - name: Lint
+        run: ruff check src docs/figures
+
+  figures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The figure script imports hazard kernels directly - numpy and
+      # matplotlib only, no geospatial stack - so it runs from the source
+      # tree without installing the package or its heavy dependencies.
+      - name: Install
+        run: pip install numpy matplotlib
+      # Regenerating proves the script still runs against the current
+      # kernels; the diff check proves the committed SVGs match it. Element
+      # ids are deterministic via a fixed hash salt, so a byte difference
+      # means a number changed.
+      - name: Figures are reproducible
+        env:
+          PYTHONPATH: src
+        run: |
+          python docs/figures/make_figures.py
+          git diff --exit-code --stat -- docs/figures \
+            || (echo "::error::committed figures are stale - rerun docs/figures/make_figures.py"; exit 1)
+
+# Tests are not wired into CI: the suite needs the geospatial and Databricks
+# stack (h3, rasterio, xarray, pyspark, pyproj, geopandas), which is a much
+# heavier image than these gates warrant. Run locally with `pytest tests/unit`.

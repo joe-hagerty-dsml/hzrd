@@ -2,6 +2,11 @@
 
 **Physics-first spatio-temporal hazard modeling for utility infrastructure.**
 
+[![ci](https://github.com/joe-hagerty-dsml/hzrd/actions/workflows/ci.yml/badge.svg)](https://github.com/joe-hagerty-dsml/hzrd/actions/workflows/ci.yml)
+[![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
+[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![code style](https://img.shields.io/badge/style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
+
 A modular Python platform that turns weather forcing + terrain + asset
 geometry into per-cell, per-day **hazard indices** for the conditions that
 actually damage overhead lines and poles — wind, ice, wet snow, drought,
@@ -33,8 +38,8 @@ computed **once**, in one place, and every hazard model consumes it.
   figures that work in notebooks, web apps, and standalone HTML.
 - **End-to-end demos** that run every hazard on a small H3 grid and render
   a self-contained HTML viz suite.
-- **1,681 tests** across foundation, hazards, schemas, and integration
-  suites.
+- **3,196 test functions** across foundation, hazards, schemas, sources,
+  validation and integration suites.
 
 ---
 
@@ -268,10 +273,18 @@ pytest tests/integration/ -q
 
 | Suite | Approximate count |
 |---|---|
-| `tests/unit/foundation/` | 428 (spatial, temporal, resolution, remote sensing, uncertainty, engines) |
-| `tests/unit/` hazards + schemas | ~1,100 |
-| `tests/integration/` | end-to-end pipelines per hazard |
-| **Platform total** | **1,555 tests collected** |
+| `tests/unit/` hazards + schemas | 1,497 |
+| `tests/unit/foundation/` | 574 (spatial, temporal, resolution, remote sensing, uncertainty, engines) |
+| `tests/unit/sources/` | 448 |
+| `tests/unit/validation/` | 244 |
+| `tests/unit/viz/` | 167 |
+| `tests/integration/` | 146, end-to-end pipelines per hazard |
+| `tests/unit/` other (sensitivity, cumulative, core, orchestration) | 120 |
+| **Platform total** | **3,196 test functions in 224 files** |
+
+Counted statically, so the figure does not move with how much of the
+geospatial stack happens to be installed. Collected test *cases* are higher,
+because many of these are parametrized.
 
 ---
 
@@ -313,3 +326,44 @@ The one-way dependency rule is **`foundation/` never imports from
 
 Internal raptorx-dev-1 project. See `pyproject.toml` for dependencies
 and the architecture docs above for design rationale before opening a PR.
+
+## Documentation
+
+| Document | Covers |
+|---|---|
+| [Getting started](docs/getting-started.md) | Install, run a state, inspect the gold layer |
+| [User guide](docs/user-guide.md) | Kernels, pipeline, configuration, validation |
+| [Physical reference](docs/theory.md) | Every hazard model, with citations |
+| [Acceptance tests](docs/uat.md) | Scenarios traced to automated tests |
+| [Development lifecycle](docs/sdlc.md) | Branching, verification, release policy |
+| [Contributing](CONTRIBUTING.md) | Development setup and the three gates |
+| [Changelog](CHANGELOG.md) | Version history |
+
+Runnable: [`01_hazard_kernels.ipynb`](examples/notebooks/01_hazard_kernels.ipynb)
+
+## The suite
+
+Four libraries that compose, plus two that feed them:
+
+```
+        filt ──────────────┬──────────────┐
+   (numerics, backends)    │              │
+                        nodal           firm
+                   (price scenarios) (generation scenarios)
+                           └──────┬───────┘
+                                  ▼
+                                 arb
+                        (storage dispatch)
+
+        hzrd ─────────────▶ rsk
+   (hazard indices)    (asset & portfolio risk)
+```
+
+| Repository | Role |
+|---|---|
+| [`filt`](https://github.com/joe-hagerty-dsml/filt) | state-space filtering, scoring rules, tail estimation, array backends |
+| [`nodal`](https://github.com/joe-hagerty-dsml/nodal) | multi-ISO price forecasting and benchmark harness |
+| [`firm`](https://github.com/joe-hagerty-dsml/firm) | coherent probabilistic renewable generation forecasting |
+| [`arb`](https://github.com/joe-hagerty-dsml/arb) | degradation-aware battery dispatch and capture-rate backtests |
+| [`hzrd`](https://github.com/joe-hagerty-dsml/hzrd) | physics-first spatio-temporal hazard modeling |
+| [`rsk`](https://github.com/joe-hagerty-dsml/rsk) | actuarial risk, capital and allocation for energy assets |

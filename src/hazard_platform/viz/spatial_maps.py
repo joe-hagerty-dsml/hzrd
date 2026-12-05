@@ -7,18 +7,16 @@ hex cell and gridMET grid rendering.
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 
+import branca.colormap as cm
 import folium
 import folium.plugins
-import branca.colormap as cm
 import h3
-import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
-import matplotlib.patches as mpatches
-import numpy as np
+import matplotlib.pyplot as plt
 import pandas as pd
-from shapely.geometry import Polygon
 
 from hazard_platform.viz.config import VizConfig, get_hazard_cmap, get_label
 
@@ -50,7 +48,18 @@ class SpatialMapper:
         title: str | None = None,
         save_path: Path | None = None,
     ) -> folium.Map:
-        """Create interactive folium map with H3 hex cell coloring.
+        """Create an interactive Leaflet map with H3 hex cell coloring.
+
+        .. deprecated::
+            Use :func:`hazard_platform.viz.plat_maps.hex_map`, which renders on
+            the GPU. Leaflet draws one SVG polygon per cell, so this path stops
+            being interactive at roughly ten thousand cells - a single state at
+            resolution 9 is far beyond that. Measured at ten thousand cells:
+            9.56 MB and ten thousand DOM nodes here, against 0.29 MB and none
+            through ``plat``.
+
+            This function is kept, not removed: a few hundred cells in a
+            notebook renders fine and needs no extra dependency.
 
         Args:
             df: DataFrame with h3_index_res9, value column.
@@ -62,6 +71,13 @@ class SpatialMapper:
         Returns:
             folium Map object.
         """
+        warnings.warn(
+            "folium_hex_map draws one SVG node per cell and does not scale past "
+            "roughly 10,000; prefer hazard_platform.viz.plat_maps.hex_map, which "
+            "renders on the GPU. This function is not going away.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         data = df.copy()
         if date and "date" in data.columns:
             data = data[data["date"].astype(str) == str(date)]
@@ -69,7 +85,8 @@ class SpatialMapper:
         m = folium.Map(
             location=[self.cfg.map_center_lat, self.cfg.map_center_lon],
             zoom_start=self.cfg.map_zoom,
-            tiles="cartodbpositron",
+            # CartoDB raster tiles now require an API key; OSM does not.
+            tiles="OpenStreetMap",
         )
 
         values = data[value_col].dropna()

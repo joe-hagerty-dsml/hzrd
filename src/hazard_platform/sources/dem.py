@@ -781,7 +781,10 @@ def cell_surface_form(
         flat_codes = cell_codes[sel].astype(np.int64)
         water_codes = cell_codes[~sel].astype(np.int64)
 
-        def take(arr: np.ndarray) -> np.ndarray:
+        def take(arr: np.ndarray, rs=rs, cs=cs, sel=sel) -> np.ndarray:
+            # Slices bound as defaults, not captured: correct today because
+            # every call happens inside this iteration, but this keeps it
+            # correct if the closure is ever deferred or collected per tile.
             return arr[rs, cs][sel].astype(np.float64)
 
         slope = take(deriv.slope_deg)

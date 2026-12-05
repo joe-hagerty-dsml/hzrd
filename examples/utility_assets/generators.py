@@ -426,17 +426,35 @@ def interactive_network_map(
     hazard_col: str | None = None, hazard_label: str = "Hazard Index",
     title: str = "Utility Network", zoom_start: int = 12,
 ) -> "folium.Map":
-    """Folium zoomable map with conductor/pole/sub/equipment layers."""
+    """Leaflet zoomable map with conductor/pole/sub/equipment layers.
+
+    .. deprecated::
+        Use :func:`hazard_platform.viz.plat_maps.network_map`, which renders the
+        same layers on the GPU. Leaflet materializes one SVG node per pole and
+        per span, so a feeder of any size becomes slow to pan; the GPU path
+        carries no per-feature DOM nodes at all.
+
+        Retained because it returns a ``folium.Map`` that existing notebooks
+        may still manipulate directly.
+    """
+    import warnings
+
+    warnings.warn(
+        "interactive_network_map draws one SVG node per asset; prefer "
+        "hazard_platform.viz.plat_maps.network_map, which renders on the GPU.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     try:
-        import folium
         import branca.colormap as bcm
+        import folium
     except ImportError as e:
         raise RuntimeError("folium required") from e
 
     center_lat = float(poles["latitude"].mean())
     center_lon = float(poles["longitude"].mean())
     m = folium.Map(location=[center_lat, center_lon], zoom_start=zoom_start,
-                   tiles="CartoDB positron")
+                   tiles="OpenStreetMap")  # CartoDB raster now needs an API key
 
     color_by_hazard = hazard_col and hazard_col in poles.columns
     if color_by_hazard:
