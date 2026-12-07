@@ -1,0 +1,39 @@
+{
+  "frost_heave": {
+    "awc_mm": 82.5999999046,
+    "clay_fraction": 0.012345679012,
+    "drainage_limitation": 0.8,
+    "flow_accumulation": 200.0,
+    "land_cover_modifier": 0.0,
+    "ra_mj_m2_day": 20.0,
+    "silt_fraction": 0.07524691358,
+    "slope_deg": 3.025737760136438,
+    "z0_m": 0.8
+  },
+  "galloping": {
+    "line_bearing_deg": 0.0,
+    "phase_spacing_m": 7.0,
+    "sag_fraction": 0.015,
+    "span_m": 120.0,
+    "wind_exposure": 0.8
+  },
+  "thermal_sag": {
+    "attachment_height_m": 14.6,
+    "conductor_diameter_m": 0.028,
+    "current_a": 600.0,
+    "design_clearance_m": 7.0,
+    "line_bearing_deg": 90.0,
+    "span_m": 120.0
+  },
+  "wet_dry": {
+    "awc_mm": 82.5999999046,
+    "canopy_fraction": 0.255,
+    "clay_fraction": 0.012345679012,
+    "ra_mj_m2_day": 22.0
+  },
+  "wind_fatigue": {
+    "conductor_diameter_m": 0.028,
+    "damping_index": 0.05,
+    "z0_m": 0.8
+  }
+}

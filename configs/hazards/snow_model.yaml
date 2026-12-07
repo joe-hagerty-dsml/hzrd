@@ -42,11 +42,15 @@ snow_model:
     kappa: 1.5
 
   hazard_index:
-    d1_precip: 0.25
-    d2_sticking: 0.15
-    d3_retention: 0.15
-    d4_cumulative: 0.20
-    d5_chronic: 0.10
-    d6_anomaly: 0.15
+    # The ONLY nonzero weight: the index is its snow-water-equivalent
+    # load term. Every d1..d6 below was zeroed by the rebuild that took
+    # this hazard from 0.707 to 0.948 against its baseline.
+    d0_swe: 1.0
+    d1_precip: 0.0
+    d2_sticking: 0.0
+    d3_retention: 0.0
+    d4_cumulative: 0.0
+    d5_chronic: 0.0
+    d6_anomaly: 0.0
     sigmoid_scale: 6.0
     sigmoid_center: 0.5

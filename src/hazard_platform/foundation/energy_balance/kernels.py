@@ -163,16 +163,67 @@ def melt_support(
     temp_scale_c: float,
     rad_weight: float,
 ) -> np.ndarray:
-    """Melt support in ``[0, 1]``.
+    """Melt support in ``[0, 1]``, zero below freezing.
 
-    Only positive surface temperatures contribute; radiation adds on top.
+    ``T_s >= 0 ? clip(T_s / scale + w_r*R, 0, 1) : 0``
+
+    Melting needs the snowpack at the melting point. Below it the pack is
+    cold-content limited: the energy radiation delivers raises its
+    temperature instead of melting it. At or above freezing the surplus
+    melts snow, and radiation is a large part of that surplus - radiative
+    melt dominates a spring snowpack - so it keeps its full additive
+    contribution there.
+
+    THE GATE WAS MISSING AND THE DOCSTRING CLAIMED IT. This read "only
+    positive surface temperatures contribute; radiation adds on top",
+    which describes the first clause and not the second: the form was
+    ``clip(temp_term + w_r*R, 0, 1)``, so at -5 C with half-strength
+    radiation it returned 0.15 and, against flood's 15 mm/day melt
+    ceiling, produced **2.25 mm/day of meltwater from a snowpack five
+    degrees below freezing**.
+
+    The gate is a STEP at 0 C, not the ramp used by :func:`thaw_support`,
+    and the difference is physical. Melt rate scales with the energy
+    surplus, and an isothermal pack at 0 C melts readily under sun, so
+    damping radiation to nothing as the temperature approaches freezing
+    would under-predict exactly the spring radiative melt that matters.
+    Thaw WEAKENING is different: it scales with how much meltwater the
+    profile has to shed, which does go to zero with the temperature, so a
+    multiplicative ramp is right there and a step would not be.
+
+    Chosen deliberately so that every day at or above freezing is
+    BITWISE UNCHANGED: the only days this moves are the sub-freezing ones
+    it should always have returned zero for.
+
+    MEASURED, because this feeds flood's snowpack and flood is scored
+    against USGS high-flow exceedance. Both forms run on the SAME 69,440
+    gauge-days over 191 gauges, in one process, differing only here::
+
+        lag   AUC/gauge additive   gated    vs best baseline
+        0          0.8606         0.8603    -0.0020 -> -0.0023
+        1          0.8664         0.8667    +0.0217 -> +0.0219
+        2          0.7367         0.7367    +0.0011 -> +0.0012
+        3          0.6633         0.6629    -0.0164 -> -0.0169
+
+    **A null: +-0.0004.** It is shipped on CORRECTNESS, not on skill, and
+    the null is the honest report. It is not a no-op, though - 93.9 % of
+    rows moved, mean |delta| 0.0028 and max 0.229, at Spearman 0.9988.
+
+    The direction split says what it actually did: 34,653 rows moved UP
+    and 30,523 DOWN. Because :func:`snowpack_balance` caps melt by the
+    available SWE, phantom sub-freezing melt was not merely added - it
+    DRAINED THE PACK EARLY, so gating it re-times meltwater into the real
+    thaw rather than only removing it. That it barely moves the score is
+    unsurprising for a label dominated by rain, but a snowpack that melts
+    at -5 C is wrong whatever the AUC says.
     """
     if temp_scale_c <= 0:
         raise ValueError("temp_scale_c must be positive")
     ts = np.asarray(t_surface_c, dtype=np.float64)
     rn = np.clip(np.asarray(radiation_norm, dtype=np.float64), 0.0, 1.0)
     temp_term = np.clip(ts / temp_scale_c, 0.0, 1.0)
-    return np.clip(temp_term + rad_weight * rn, 0.0, 1.0)
+    support = np.clip(temp_term + rad_weight * rn, 0.0, 1.0)
+    return np.where(ts >= 0.0, support, 0.0)
 
 
 def thaw_support(
@@ -186,20 +237,46 @@ def thaw_support(
 ) -> np.ndarray:
     """Thaw support in ``[0, 1]``.
 
-    Combines positive surface temperature, radiation, and the rising-edge
-    warming rate (``max(0, dT/dt)``).
+    ``clip(T_s / scale, 0, 1) * (0.5 + w_r*R + w_w*clip(dT/dt / scale, 0, 1))``
+
+    Surface temperature is a GATE, not a summand. Radiation and the
+    rising-edge warming rate modulate how fast a thaw proceeds once the
+    surface has reached melting temperature; below it they do nothing,
+    because the energy they deliver warms frozen soil rather than melting
+    the ice in it. Latent heat has to be supplied AT the melting point.
+
+    THIS WAS ADDITIVE AND IT COST A CONFORMANCE CLAIM. The form was
+    ``0.5*temp_term + w_r*R + w_w*warming``, in which the two modulators
+    stand on their own, so a sunny day at -9 C scored 0.27 thaw support on
+    ground frozen solid. Measured in frost heave: a regime held below
+    freezing for 240 days then OUTRANKED a regime that froze and actually
+    thawed, 0.73 to 1, on ``thaw_weakening_index`` itself - the ice gate
+    there is multiplicative, so perpetual freezing drove ice richness to
+    saturation while this floor supplied the thaw factor that should have
+    been zero. A soft gate where the physics wants a hard zero.
+
+    Gated, a frozen surface returns EXACTLY 0.0, and the ceiling is
+    unchanged: at or above ``temp_scale_c`` with full radiation and
+    warming the result is still 1.0 when ``0.5 + rad_weight +
+    warming_weight == 1.0``, which is how the weights are set.
+
+    NOTE for whoever reads this next: :func:`melt_support` has the SAME
+    additive defect - ``clip(temp_term + rad_weight*R, 0, 1)``, so it melts
+    snow at -5 C given sunshine - and its ``test_subzero_no_melt`` passes
+    only because it feeds ``radiation_norm=0.0``, which never exercises
+    the gate. It is NOT changed here: it feeds flood's snowmelt, and flood
+    is scored against the National Water Model, so that correction needs
+    its own measurement rather than riding along with this one.
     """
     if temp_scale_c <= 0:
         raise ValueError("temp_scale_c must be positive")
     ts = np.asarray(t_surface_c, dtype=np.float64)
     rn = np.clip(np.asarray(radiation_norm, dtype=np.float64), 0.0, 1.0)
     wr = np.maximum(np.asarray(warming_rate_c_per_day, dtype=np.float64), 0.0)
-    temp_term = np.clip(ts / temp_scale_c, 0.0, 1.0)
+    temp_gate = np.clip(ts / temp_scale_c, 0.0, 1.0)
     warming_norm = np.clip(wr / temp_scale_c, 0.0, 1.0)
-    return np.clip(
-        0.5 * temp_term + rad_weight * rn + warming_weight * warming_norm,
-        0.0, 1.0,
-    )
+    modulation = 0.5 + rad_weight * rn + warming_weight * warming_norm
+    return np.clip(temp_gate * modulation, 0.0, 1.0)
 
 
 def warming_rate(t_surface_c: np.ndarray) -> np.ndarray:

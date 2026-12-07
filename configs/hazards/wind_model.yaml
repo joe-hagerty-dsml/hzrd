@@ -48,11 +48,11 @@ wind_hazard_model:
     kappa: 2.0
 
   hazard_index:
-    a_pressure: 0.30
-    b_exceedance: 0.20
-    c_variability: 0.15
-    d_cumulative: 0.20
-    e_fatigue: 0.15
+    a_pressure: 1.0
+    b_exceedance: 0.0
+    c_variability: 0.0
+    d_cumulative: 0.0
+    e_fatigue: 0.0
 
   outlier_percentile_low: 1.0
   outlier_percentile_high: 99.0

@@ -19,6 +19,7 @@ The ladder
 =====  ==================  ====================================================
 Tier   Name                Requires
 =====  ==================  ====================================================
+TX     NO EVIDENCE         the artefact is absent - NOT a rung, see below
 T0     unvalidated         nothing - or scored and beaten, which is not a rung
 T1     conformance         reproduces a published standard's described regimes
 T2     correlated          beats its best rival on a PROXY label
@@ -26,7 +27,15 @@ T3     measured            beats its best rival on a MEASURED physical label
 T4     calibrated          T3, plus absolute magnitude inside a stated tolerance
 =====  ==================  ====================================================
 
-Two deliberate choices in that ladder.
+Three deliberate choices in that ladder.
+
+**An absent artefact is not the bottom rung, it is off the ladder.** TX and
+T0 were the same number until a history rewrite deleted this module's
+evidence files and ten of seventeen hazards quietly became "unvalidated" -
+a reading indistinguishable from having been scored and lost. Salt spray
+went from calibrated to unvalidated without a single number changing.
+``Tier.is_rung`` is false for TX; count it separately or a summary will
+report an evidence gap as a validation result.
 
 **Beaten is not a rung.** A hazard scored against a label and losing to one
 raw column sits at T0 with a reason naming the rival and the margin. It has
@@ -71,6 +80,26 @@ __all__ = [
 class Tier(IntEnum):
     """Achievement ladder. Ordered, so comparisons mean what they look like."""
 
+    #: NOT A RUNG. The declared artefact is absent, unreadable or empty, so
+    #: nothing was computed at all.
+    #:
+    #: This is deliberately distinct from - and ordered BELOW - T0, because
+    #: the two are different claims and used to be the same number. T0 says
+    #: "this was measured against its rival and did not achieve a rung",
+    #: which is a finding: something was run and something was learned.
+    #: This says "there is no evidence here", which is the absence of a
+    #: finding.
+    #:
+    #: THE COST OF CONFLATING THEM, measured. A history rewrite stripped
+    #: ``examples/demo_outputs/`` from this branch, deleting the score and
+    #: conformance artefacts this module reads at run time. Ten of
+    #: seventeen hazards silently became "T0 unvalidated" - indistinguishable
+    #: from having been scored and beaten - and the ladder read
+    #: ``T0=12 T1=5`` as though it were a result. Salt spray went from
+    #: calibrated to unvalidated without one number changing. A missing file
+    #: must be loud, because every other reading of it is a false negative
+    #: that looks like a verdict.
+    TX_NO_EVIDENCE = -1
     T0_UNVALIDATED = 0
     T1_CONFORMANCE = 1
     T2_CORRELATED = 2
@@ -81,12 +110,22 @@ class Tier(IntEnum):
     def label(self) -> str:
         """Short name for display."""
         return {
+            Tier.TX_NO_EVIDENCE: "NO EVIDENCE",
             Tier.T0_UNVALIDATED: "unvalidated",
             Tier.T1_CONFORMANCE: "conformance",
             Tier.T2_CORRELATED: "correlated",
             Tier.T3_MEASURED: "measured",
             Tier.T4_CALIBRATED: "calibrated",
         }[self]
+
+    @property
+    def is_rung(self) -> bool:
+        """Whether this is a position on the ladder at all.
+
+        ``TX_NO_EVIDENCE`` is not. Count it separately in any summary, or
+        the summary reports an evidence gap as a validation result.
+        """
+        return self is not Tier.TX_NO_EVIDENCE
 
 
 class LabelKind(Enum):
@@ -276,7 +315,9 @@ EVIDENCE: tuple[Evidence, ...] = (
         "frost_heave", "frost_heave_validation/conformance.csv",
         LabelKind.STANDARD, kind="conformance",
         note="Casagrande's three simultaneous requirements - susceptible "
-             "soil, penetrating frost front, water supply",
+             "soil, penetrating frost front, water supply - and the thaw "
+             "arm's own three, which carried 0.24 of the index weight "
+             "while no claim here could see them",
     ),
     Evidence(
         "wet_dry", "wet_dry_validation/conformance.csv",
@@ -400,7 +441,7 @@ def _tier_from_json(evidence: Evidence, root: Path | None) -> TierResult:
     path = (root or _demo_outputs()) / evidence.source
     if not path.exists():
         return TierResult(
-            evidence.hazard, Tier.T0_UNVALIDATED, "no evidence artefact",
+            evidence.hazard, Tier.TX_NO_EVIDENCE, "no evidence artefact",
             evidence.label, source=evidence.source,
         )
     payload = json.loads(path.read_text())
@@ -482,7 +523,7 @@ def compute_tier(
     frame = _read(evidence, root)
     if frame is None or frame.empty:
         return TierResult(
-            evidence.hazard, Tier.T0_UNVALIDATED,
+            evidence.hazard, Tier.TX_NO_EVIDENCE,
             "no evidence artefact", evidence.label, source=evidence.source,
         )
 
@@ -493,6 +534,24 @@ def compute_tier(
                 f"conformance file has no {evidence.agrees_col!r} column",
                 evidence.label, source=evidence.source,
             )
+        # A tier is computed from REQUIREMENTS. A conformance artefact may
+        # also record an ordering that the composite is deliberately not
+        # held to, marked ``index-diagnostic``, and those rows carry their
+        # real ratio and a real ``agrees`` boolean - they are evidence, not
+        # a pass. Frost heave has one: its index sums the heave and thaw
+        # arms, and no choice of regimes can isolate the thaw arm, because
+        # thaw weakening requires the freezing the heave arm rewards. The
+        # justification is in that row's ``because``; read it before
+        # trusting any new one, since this is the only place a failing
+        # ordering can sit without lowering a tier.
+        if "quantity" in frame.columns:
+            frame = frame[frame["quantity"] != "index-diagnostic"]
+            if frame.empty:
+                return TierResult(
+                    evidence.hazard, Tier.T0_UNVALIDATED,
+                    "conformance artefact records no required ordering",
+                    evidence.label, source=evidence.source,
+                )
         agrees = frame[evidence.agrees_col].astype(bool)
         # A blocked artefact is not a failed test. It records that no
         # regime could be imposed at all, which is a wiring gap with a
@@ -723,7 +782,7 @@ def tier_table(
         result = (
             compute_tier(evidence, root) if evidence is not None
             else TierResult(
-                key, Tier.T0_UNVALIDATED,
+                key, Tier.TX_NO_EVIDENCE,
                 "no evidence declared for this hazard", LabelKind.NONE,
             )
         )

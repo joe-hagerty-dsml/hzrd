@@ -1,0 +1,3 @@
+hazard,label,rival,rival_is_own_component,auc_model,auc_rival,delta,ci_low,ci_high,se,clusters,draws,resolved,clusters_needed
+thermal,event__thermal_heat,temperature_max_c,False,0.8858909305353008,0.9758868040097972,-0.08999587347449645,-0.11786367966108084,-0.06171105306308986,0.014398364509780033,95,2000,True,
+thermal,event__thermal_cold,neg_temperature_min_c,False,0.846696916450673,0.9473271469719852,-0.10063023052131215,-0.15391095330581375,-0.03971440572455058,0.03033080455423548,95,2000,True,

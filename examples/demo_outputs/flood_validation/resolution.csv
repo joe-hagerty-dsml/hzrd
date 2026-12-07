@@ -1,0 +1,2 @@
+hazard,label,rival,rival_is_own_component,auc_model,auc_rival,delta,ci_low,ci_high,se,clusters,draws,resolved,clusters_needed
+flood,event__flood,liquid_precipitation_mm,True,0.8828257196577388,0.9035797250562184,-0.020754005398479602,-0.0463406078969256,0.008722370221676419,0.0136697127201281,95,2000,False,324.0

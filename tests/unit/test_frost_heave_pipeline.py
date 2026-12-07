@@ -476,3 +476,133 @@ class TestConfigValidation:
         config.execution.max_cells_per_panel = 0
         gold = FrostHeaveHazardPipeline(config).run(_met(n_days=60), _support())
         assert len(gold) == 60
+
+
+@pytest.mark.unit
+class TestCyclicLoosening:
+    """The cycling index term, which had no test while it carried 0.12.
+
+    The term weighed ``freeze_thaw_cycles_30d`` directly. That count comes
+    from ``freeze_thaw_transition_support``, which reads surface
+    temperature and nothing else, so it is a property of the AIR: two
+    cells under identical weather score identically however differently
+    they can heave. Measured on the conformance fixture, a clean sand and
+    a lensing silt both read 1.25 cycles/30 d - a ratio of exactly 1.00 -
+    and the term then supplied 80 % of the sand regime's whole index.
+    """
+
+    def test_the_gate_separates_sand_from_silt_under_one_weather(self) -> None:
+        """THE DEFECT, pinned. Same count, different soil, different term."""
+        cycles = np.full(5, 6.0)
+        silt = kernels.cyclic_loosening_index(
+            cycles, np.full(5, 0.5825), window_days=30,
+        )
+        sand = kernels.cyclic_loosening_index(
+            cycles, np.full(5, 0.0315), window_days=30,
+        )
+        # The raw counts are equal; only the gate can tell these apart.
+        assert silt[0] / sand[0] == pytest.approx(0.5825 / 0.0315, rel=1e-9)
+        assert silt[0] > sand[0]
+
+    def test_frost_immune_ground_cannot_accrue_cycling_damage(self) -> None:
+        """A zero-susceptibility soil scores exactly zero, not merely less."""
+        got = kernels.cyclic_loosening_index(
+            np.full(4, 30.0), np.zeros(4), window_days=30,
+        )
+        assert np.all(got == 0.0)
+
+    def test_the_count_is_normalised_by_its_own_window(self) -> None:
+        got = kernels.cyclic_loosening_index(
+            np.array([0.0, 15.0, 30.0]), np.ones(3), window_days=30,
+        )
+        assert got == pytest.approx([0.0, 0.5, 1.0])
+
+    def test_it_stays_in_the_unit_interval(self) -> None:
+        """The index kernel clips to [0, 1], so a term must arrive bounded."""
+        got = kernels.cyclic_loosening_index(
+            np.array([-5.0, 45.0]), np.array([1.0, 1.0]), window_days=30,
+        )
+        assert got.min() >= 0.0
+        assert got.max() <= 1.0
+
+    def test_a_non_positive_window_raises(self) -> None:
+        with pytest.raises(ValueError, match="window_days"):
+            kernels.cyclic_loosening_index(
+                np.ones(3), np.ones(3), window_days=0,
+            )
+
+    def test_the_pipeline_emits_the_gated_term_and_the_raw_count(self) -> None:
+        """Both columns ship: the raw count is the honest weather diagnostic.
+
+        It is only as an index TERM that the count needs the gate, so the
+        ungated column stays available and unchanged.
+        """
+        gold = FrostHeaveHazardPipeline().run(
+            _met(n_days=120), _support(silt_fraction=0.65, clay_fraction=0.10),
+        )
+        assert "cyclic_loosening_index" in gold.columns
+        assert "freeze_thaw_cycles_30d" in gold.columns
+        susceptibility = gold["frost_susceptibility"].to_numpy(float)
+        expected = (
+            np.clip(gold["freeze_thaw_cycles_30d"].to_numpy(float) / 30.0, 0, 1)
+            * susceptibility
+        )
+        assert gold["cyclic_loosening_index"].to_numpy(float) == pytest.approx(
+            expected, abs=1e-6,
+        )
+
+    def test_the_index_weighs_the_gated_term_not_the_raw_count(self) -> None:
+        """Two runs differing ONLY in susceptibility must differ in the index.
+
+        Ungated they could not: the met frame is identical, so the cycle
+        count is identical, and the term entered both indices equally.
+        """
+        # Weather that actually CROSSES freezing, or the count is zero for
+        # both and the comparison passes on 0 == 0 while testing nothing.
+        # The default fixture holds steady at -6 C and never cycles.
+        n_days = 120
+        swing = 4.0 * np.sin(np.arange(n_days) / 8.0 * 2 * np.pi)
+        met = _met(n_days=n_days, t_mean=swing, diurnal=4.0)
+        silt = FrostHeaveHazardPipeline().run(
+            met, _support(silt_fraction=0.65, clay_fraction=0.10),
+        )
+        sand = FrostHeaveHazardPipeline().run(
+            met, _support(silt_fraction=0.03, clay_fraction=0.02),
+        )
+        # Precondition: the cycling is real, not an empty window.
+        assert silt["freeze_thaw_cycles_30d"].max() > 0.0
+        # Precondition: the ungated count really is the same for both.
+        assert silt["freeze_thaw_cycles_30d"].to_numpy(float) == pytest.approx(
+            sand["freeze_thaw_cycles_30d"].to_numpy(float),
+        )
+        assert (
+            silt["cyclic_loosening_index"].sum()
+            > sand["cyclic_loosening_index"].sum()
+        )
+
+    def test_the_dead_sigmoid_parameters_are_gone(self) -> None:
+        """A knob that looks live and is not misleads whoever tunes next.
+
+        eec7f5b removed the squash from the index but left ``scale`` and
+        ``center`` in the signature and the config, passed on every call
+        and read by nothing.
+        """
+        config = FrostHeaveHazardModelConfig()
+        assert not hasattr(config.hazard_index, "sigmoid_scale")
+        assert not hasattr(config.hazard_index, "sigmoid_center")
+        with pytest.raises(TypeError):
+            kernels.frost_heave_index(
+                np.zeros(2), np.zeros(2), np.zeros(2), np.zeros(2),
+                np.zeros(2), np.zeros(2),
+                c1=1.0, c2=0.0, c3=0.0, c4=0.0, c5=0.0, c6=0.0,
+                scale=0.18, center=0.42,
+            )
+
+    def test_zero_forcing_returns_exactly_zero(self) -> None:
+        """What the squash used to cost: sigmoid((0 - 0.42) / 0.18) = 0.0884."""
+        got = kernels.frost_heave_index(
+            np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3),
+            np.zeros(3), np.zeros(3),
+            c1=0.46, c2=0.18, c3=0.24, c4=0.12, c5=0.0, c6=0.0,
+        )
+        assert np.all(got == 0.0)

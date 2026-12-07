@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from pyspark.sql.types import StructType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "examples"))
 
@@ -270,10 +271,41 @@ class TestTheConfoundsThatHadToComeOut:
         own PHYSICAL quantity because the cell holding the hot regime also
         held the shortest span - a weather conclusion drawn from an asset
         gradient.
+
+        THIS USED TO GREP THE SOURCE for ``template = frame.iloc[0]``, and
+        broke the moment that line became ``_pinned_template(...)`` - while
+        the flattening it was guarding was not merely intact but stronger.
+        A source-text assertion tests the spelling of an implementation,
+        not its behaviour, so it fails on a refactor and passes on a
+        rewrite that silently drops the property.
+
+        Pinning made the property STRUCTURAL rather than procedural: the
+        fixture is a column -> SCALAR map, and the harness assigns that one
+        scalar to every cell, so a per-cell sweep cannot survive whatever
+        the builder did. What has to be guarded is therefore that the pin
+        really is one scalar per column - not a list, not a per-cell array,
+        which is the only shape that could reintroduce the gradient.
+
+        Deliberately does NOT call the support builders: they end in
+        ``_with_real()``, which reaches for 3DEP/SSURGO/NLCD, and a unit
+        test that reads the network is a unit test that fails for reasons
+        unrelated to what it asserts.
         """
+        import json
+
+        pin = json.loads(P.SUPPORT_PIN.read_text())
+        assert pin, "the pinned fixture is empty"
+        for hazard, values in pin.items():
+            assert values, hazard
+            for column, value in values.items():
+                assert not isinstance(value, (list, tuple, dict)), (
+                    f"{hazard}.{column} is {type(value).__name__}; a "
+                    "non-scalar pin could carry a per-cell gradient back in"
+                )
+        # And the flatten site must consume the pin rather than the frame's
+        # own first row, which is what made it environment-dependent.
         source = Path(P.__file__).read_text()
-        assert "FLATTEN THE SWEEP FIRST" in source
-        assert "template = frame.iloc[0]" in source
+        assert "_pinned_template(suite.hazard, frame)" in source
 
     def test_no_regime_overrides_a_driver_its_own_shape_sets(self) -> None:
         """An exact x1.00 means a regime was compared with itself.
@@ -303,4 +335,219 @@ class TestTheConfoundsThatHadToComeOut:
                     f"{suite.hazard}/{regime.name} overrides {overlap}, "
                     f"which {regime.shape.__name__} sets - the override "
                     "wins and cancels the regime"
+                )
+
+
+@pytest.mark.unit
+class TestTheScopedAndUnrequiredClaims:
+    """``column`` and ``index_required``, added with the thaw-arm claims.
+
+    Both narrow what a claim asserts, so both could be used to make a
+    failing ordering disappear. These tests pin the ways they must not.
+    """
+
+    def test_a_scoped_claim_names_a_column_the_gold_frame_has(self) -> None:
+        """A renamed column must raise, not turn the claim into a no-op.
+
+        ``_wanted_columns`` raises on an absent column precisely so a
+        scoped claim cannot silently stop being read. Checked here against
+        the hazard's own schema rather than at run time.
+        """
+        import importlib
+        for suite in P.SUITES:
+            scoped = [c.column for c in suite.claims if c.column]
+            if not scoped:
+                continue
+            module = importlib.import_module(
+                f"hazard_platform.hazards.{suite.hazard}.schemas"
+            )
+            fields = {
+                name
+                for value in vars(module).values()
+                if isinstance(value, StructType)
+                for name in value.fieldNames()
+            }
+            # Guard the guard: an empty set would pass every column below.
+            assert fields, f"{suite.hazard}: found no schema fields to check"
+            for column in scoped:
+                assert column in fields, (suite.hazard, column)
+
+    def test_wanted_columns_includes_every_scoped_column(self) -> None:
+        for suite in P.SUITES:
+            wanted = P._wanted_columns(suite)
+            assert suite.index_col in wanted
+            for claim in suite.claims:
+                if claim.column:
+                    assert claim.column in wanted, (suite.hazard, claim.column)
+
+    def test_wanted_columns_does_not_repeat(self) -> None:
+        """A duplicated column would score the same claim twice and make a
+        tier count disagree with the number of claims."""
+        for suite in P.SUITES:
+            wanted = P._wanted_columns(suite)
+            assert len(wanted) == len(set(wanted)), suite.hazard
+
+    def test_an_unrequired_claim_must_be_scoped_and_justified(self) -> None:
+        """Exempting the composite is only legitimate for a claim that is
+        a statement about some OTHER quantity, and it must say why.
+
+        Without this, ``index_required=False`` is a way to delete an
+        inconvenient failure.
+        """
+        for suite in P.SUITES:
+            for claim in suite.claims:
+                if claim.index_required:
+                    continue
+                assert claim.column, (suite.hazard, claim.stronger)
+                assert "composite" in claim.because.lower(), (
+                    suite.hazard, claim.stronger,
+                )
+
+    def test_exemptions_stay_rare(self) -> None:
+        """One claim, in one hazard, with a structural reason.
+
+        If this count grows, the mechanism is being used to manage results
+        rather than to describe the model.
+        """
+        exempt = [
+            (s.hazard, c.stronger, c.weaker)
+            for s in P.SUITES for c in s.claims if not c.index_required
+        ]
+        assert exempt == [
+            ("frost_heave", "silt_freeze_water", "silt_freeze_nothaw"),
+        ], exempt
+
+    @staticmethod
+    def _tier(rows: list[dict], tmp_path: Path):
+        from hazard_platform.validation.tiers import (
+            Evidence,
+            LabelKind,
+            compute_tier,
+        )
+
+        target = tmp_path / "probe_validation"
+        target.mkdir()
+        pd.DataFrame(rows).to_csv(target / "conformance.csv", index=False)
+        return compute_tier(
+            Evidence("probe", "probe_validation/conformance.csv",
+                     LabelKind.STANDARD, kind="conformance"),
+            root=tmp_path,
+        )
+
+    def test_a_diagnostic_row_does_not_lower_the_tier(self, tmp_path) -> None:
+        """It keeps its real ``agrees`` of False and is still not a failure.
+
+        This is the whole mechanism: the composite is not held to an
+        ordering it does not claim, and the number is recorded anyway.
+        """
+        result = self._tier([
+            {"quantity": "physical", "agrees": True, "observed_ratio": 9.0,
+             "because": "x"},
+            {"quantity": "index", "agrees": True, "observed_ratio": 4.0,
+             "because": "x"},
+            {"quantity": "index-diagnostic", "agrees": False,
+             "observed_ratio": 0.66,
+             "because": "the composite makes no such claim"},
+        ], tmp_path)
+        assert result.tier.name.startswith("T1"), result.reason
+
+    def test_a_genuine_index_failure_still_lowers_the_tier(
+        self, tmp_path,
+    ) -> None:
+        """The exemption must not generalise to ordinary index rows.
+
+        Same frame, with the failing row marked ``index`` instead of
+        ``index-diagnostic``: it must read as the composite burying its
+        own physics.
+        """
+        result = self._tier([
+            {"quantity": "physical", "agrees": True, "observed_ratio": 9.0,
+             "because": "x"},
+            {"quantity": "index", "agrees": True, "observed_ratio": 4.0,
+             "because": "x"},
+            {"quantity": "index", "agrees": False, "observed_ratio": 0.66,
+             "because": "x"},
+        ], tmp_path)
+        assert result.tier.name.startswith("T0"), result.reason
+        assert "COMPOSITE DOES NOT" in result.reason
+
+    def test_an_all_diagnostic_artefact_is_not_a_pass(self, tmp_path) -> None:
+        """Marking every row diagnostic must not buy a tier for free."""
+        result = self._tier([
+            {"quantity": "index-diagnostic", "agrees": True,
+             "observed_ratio": 9.0, "because": "x"},
+        ], tmp_path)
+        assert result.tier.name.startswith("T0"), result.reason
+        assert "no required ordering" in result.reason
+
+
+@pytest.mark.unit
+class TestThePinnedSupportFrame:
+    """The conformance artefacts must not depend on a cache.
+
+    Every support builder ends in ``_with_real()``, which overlays measured
+    3DEP/SSURGO/NLCD values wherever a reader reaches. So the artefacts
+    moved with the environment: the committed frost-heave numbers did not
+    reproduce (-4.6 % on the index) while two consecutive runs here were
+    byte-identical, and hazards nothing had touched moved too (thermal
+    sag 1.954 -> 1.864). ``validation.tiers`` computes a RUNG from these
+    files, so the fixture is pinned.
+    """
+
+    def test_the_pin_exists(self) -> None:
+        assert P.SUPPORT_PIN.exists(), (
+            f"{P.SUPPORT_PIN} is missing; the conformance run would fall "
+            "back to live readers"
+        )
+
+    def test_the_pin_covers_every_suite_that_takes_support(self) -> None:
+        """Snow shedding and line slap take no support frame; the rest do."""
+        import json
+
+        import generate_all_hazards as G
+
+        pin = json.loads(P.SUPPORT_PIN.read_text())
+        for suite in P.SUITES:
+            if getattr(G, f"_{suite.hazard}_support", None) is None:
+                continue
+            assert suite.hazard in pin, suite.hazard
+            assert pin[suite.hazard], suite.hazard
+
+    def test_a_missing_column_raises_rather_than_falling_back(self) -> None:
+        """A silent fallback is how the cache dependence would return.
+
+        If a support builder grows a column the pin does not cover, the run
+        must stop and ask for a deliberate refresh - not quietly take that
+        one column from whatever the readers happen to return.
+        """
+        frame = pd.DataFrame([{
+            "h3_index_res9": "x", "slope_deg": 1.0,
+            "a_column_the_pin_has_never_heard_of": 2.0,
+        }])
+        with pytest.raises(KeyError, match="refresh-support-pin"):
+            P._pinned_template("frost_heave", frame)
+
+    def test_identity_columns_are_never_pinned(self) -> None:
+        """Each regime needs its own cell, so these must stay per-row.
+
+        Flattening or pinning them would put every regime in one cell and
+        the whole comparison would collapse onto a single series.
+        """
+        import json
+
+        pin = json.loads(P.SUPPORT_PIN.read_text())
+        for hazard, values in pin.items():
+            for column in P.IDENTITY:
+                assert column not in values, (hazard, column)
+
+    def test_the_pin_is_plain_json_scalars(self) -> None:
+        """It is committed evidence, so it has to diff readably and must
+        not carry numpy types that serialise differently per version."""
+        import json
+
+        pin = json.loads(P.SUPPORT_PIN.read_text())
+        for hazard, values in pin.items():
+            for column, value in values.items():
+                assert isinstance(value, (int, float, str, bool, type(None))), (
+                    hazard, column, type(value),
                 )

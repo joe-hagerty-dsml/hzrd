@@ -168,8 +168,9 @@ class HazardIndexConfig(BaseModel):
     #: hazards still carried it when this was written; three have now been
     #: measured and corrected.
     c6_anomaly: float = Field(default=0.0, ge=0)
-    sigmoid_scale: float = Field(default=0.18, gt=0)
-    sigmoid_center: float = Field(default=0.35)
+    # ``sigmoid_scale`` and ``sigmoid_center`` are GONE, not defaulted:
+    # eec7f5b removed the logistic squash from this index but left both
+    # parameters here and in the kernel signature, read by nothing.
 
 
 class ClimatologyConfig(BaseModel):

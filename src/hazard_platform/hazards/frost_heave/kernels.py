@@ -498,6 +498,51 @@ def thaw_weakening_index(
     return np.clip(thaw * ir ** ice_exponent * impedance, 0.0, 1.0)
 
 
+def cyclic_loosening_index(
+    freeze_thaw_cycles: NDArray[np.float64],
+    susceptibility: NDArray[np.float64],
+    *,
+    window_days: int,
+) -> NDArray[np.float64]:
+    """Freeze-thaw cycling damage as a unit index, GATED on the soil.
+
+    ``CL = clip(cycles / window, 0, 1) * susceptibility``
+
+    Repeated cycling loosens soil independently of how far any single
+    cycle heaved, which is why the cycle count earns a weight of its own
+    rather than being folded into the heave term. But the count is a
+    property of the AIR, not of the ground: it comes from
+    :func:`freeze_thaw_transition_support`, which reads surface
+    temperature and nothing else. Ungated it therefore asserts a frost
+    hazard on frost-immune ground.
+
+    MEASURED, on the conformance fixture: a clean sand and a lensing silt
+    under the SAME weather both scored ``1.25`` cycles per 30 days - a
+    ratio of exactly 1.00, which in this repository is the signature of
+    comparing something with itself. The term then supplied **80 % of the
+    sand regime's whole index**, and because it entered both sides of
+    every ratio equally it compressed the model's central susceptibility
+    claim from 34.2x to 7.5x against a physical 29.1x. The weight was not
+    too large; the quantity was not a soil quantity.
+
+    ``susceptibility`` is :func:`frost_susceptibility` - the already
+    declared silt/clay weighting in ``[0, 1]`` - so the gate is the same
+    statement the heave arm makes about which soils can lens at all, and
+    it is STATIC per cell, which leaves the term's time variation as the
+    cycle count itself. The ice gate on
+    :func:`thaw_weakening_index` is the same pattern.
+
+    The raw ``freeze_thaw_cycles_30d`` column is unchanged and still
+    emitted: as a weather diagnostic the ungated count is the honest
+    number, and it is only as an index TERM that it needs the gate.
+    """
+    if window_days <= 0:
+        raise ValueError("window_days must be positive")
+    cycles = np.maximum(np.asarray(freeze_thaw_cycles, dtype=np.float64), 0.0)
+    gate = np.clip(np.asarray(susceptibility, dtype=np.float64), 0.0, 1.0)
+    return np.clip(cycles / float(window_days), 0.0, 1.0) * gate
+
+
 # ===========================================================================
 # Section 7 - Composite and index
 # ===========================================================================
@@ -544,16 +589,28 @@ def frost_heave_index(
     c4: float,
     c5: float,
     c6: float,
-    scale: float,
-    center: float,
 ) -> NDArray[np.float64]:
     """Composite frost-heave hazard index in ``[0, 1]``.
 
-    Weighted sum of the normalised drivers through a logistic squash. The
-    heave magnitude and the thaw-weakening term both carry substantial
-    weight because they are distinct failure modes on the same asset, and
-    the freeze-thaw cycle count enters separately because repeated
-    cycling loosens soil independently of how far any single cycle heaved.
+    Weighted mean of the normalised drivers. The heave magnitude and the
+    thaw-weakening term both carry substantial weight because they are
+    distinct failure modes on the same asset, and the freeze-thaw cycle
+    count enters separately because repeated cycling loosens soil
+    independently of how far any single cycle heaved.
+
+    ``cycle_norm`` must be the GATED :func:`cyclic_loosening_index`, not
+    the raw count: ungated it reads identically on a frost-immune sand
+    and a lensing silt, and measured it then supplied 80 % of the sand
+    regime's index. See that function.
+
+    NO LOGISTIC SQUASH. ``z`` is a weighted mean of quantities already
+    clipped to ``[0, 1]`` divided by the weight total, so it is in
+    ``[0, 1]`` by construction and a sigmoid has nothing left to bound.
+    It also cost the index its zero: ``sigmoid((0 - 0.42) / 0.18)`` is
+    0.0884, so a regime with EVERY term exactly zero still read 0.0884
+    and an infinite conformance ratio collapsed to 1.32. Removed in
+    eec7f5b; the ``scale`` and ``center`` parameters went with it, having
+    stayed in this signature unused and so tunable to no effect.
     """
     total = c1 + c2 + c3 + c4 + c5 + c6
     if total <= 0:
