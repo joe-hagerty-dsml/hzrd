@@ -1,0 +1,2 @@
+hazard,label,rival,rival_is_own_component,auc_model,auc_rival,delta,ci_low,ci_high,se,clusters,draws,resolved,clusters_needed
+soil,event__soil,precipitation,False,0.828870465323311,0.8961598059008659,-0.06728934057755487,-0.09682756218841156,-0.032920252541209144,0.016215334079522404,95,2000,True,

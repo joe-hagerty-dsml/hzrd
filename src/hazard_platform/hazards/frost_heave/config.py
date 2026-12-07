@@ -208,6 +208,16 @@ class HazardIndexConfig(BaseModel):
     c1_heave: float = Field(default=0.46, ge=0)
     c2_favorability: float = Field(default=0.18, ge=0)
     c3_thaw_weakening: float = Field(default=0.24, ge=0)
+    #: Weighs ``cyclic_loosening_index``, which is the 30-day cycle count
+    #: GATED on frost susceptibility - NOT the raw count this used to
+    #: weigh. The weight is unchanged at 0.12 because measurement found
+    #: nothing wrong with the weight: the quantity was a property of the
+    #: AIR, so a clean sand and a lensing silt under the same weather
+    #: scored an identical 1.25 cycles/30 d, a ratio of exactly 1.00. The
+    #: term then carried 80 % of the sand regime's whole index and, being
+    #: equal on both sides, compressed the model's central susceptibility
+    #: claim from 34.2x to 7.5x against a physical 29.1x. Gated, that
+    #: claim reads 32.2x. See ``kernels.cyclic_loosening_index``.
     c4_cycles: float = Field(default=0.12, ge=0)
     #: ZEROED on 2026-10-22, structurally. The chronic functional is
     #: ``rolling_cumulative_exposure`` - an UNBOUNDED running cumsum - so
@@ -240,8 +250,13 @@ class HazardIndexConfig(BaseModel):
     #: hazards still carried it when this was written; three have now been
     #: measured and corrected.
     c6_anomaly: float = Field(default=0.0, ge=0)
-    sigmoid_scale: float = Field(default=0.18, gt=0)
-    sigmoid_center: float = Field(default=0.42)
+    # ``sigmoid_scale`` and ``sigmoid_center`` are GONE, not defaulted.
+    # eec7f5b removed the logistic squash from the index - a weighted mean
+    # of [0, 1] quantities is already bounded, and the squash cost the
+    # index its zero - but left both parameters in the config and in the
+    # kernel signature, where they were passed on every call and read by
+    # nothing. A knob that looks live and is not misleads exactly the
+    # person who comes to tune the weights, which is what happened here.
 
 
 class ClimatologyConfig(BaseModel):

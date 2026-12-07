@@ -70,12 +70,6 @@ them is. That is precisely the comparability defect corrected for wind,
 ice, snow and soil by the fixed-reference work, and these three never
 received it.
 
-ONE FAILURE IS GENUINE. Even sharing a normalisation, frost heave's index
-rises only 2.15x when a freezing front is added, where its own
-``heave_rate_mm_day`` goes from zero to positive - an infinite ratio. No
-freezing means no segregation and no heave, so an index that merely
-doubles is diluting a NECESSARY condition into a contributing one.
-
 THREE SEPARATE CONFOUNDS HAD TO COME OUT before any of this could be
 read, and each one produced a confident wrong answer on the way:
 
@@ -97,22 +91,52 @@ read, and each one produced a confident wrong answer on the way:
    failed at exactly x1.00 - which is the signature of comparing
    something with itself, not of a model that cannot discriminate.
 
-With all three removed, 15 of 16 orderings hold. The one that does not is
-frost heave's: its index rises 2.45x when a freezing front is added, where
-``heave_rate_mm_day`` goes from zero to positive. No freezing means no
-segregation and no heave, so an index that merely doubles has diluted a
-NECESSARY condition into a contributing one.
+With all three removed, 15 of 16 orderings held. The last one - frost
+heave's index rising only 2.45x where its own heave rate went from zero to
+positive - was ALSO not what it looked like: every term was exactly 0.0 in
+the no-freeze regime and the index still read 0.0884, because the
+composite ended in ``sigmoid((z - center) / scale)`` and
+``sigmoid((0 - 0.42) / 0.18)`` IS 0.0884. The same constant on both sides
+of an infinite ratio gives 1.32. Removing the squash (eec7f5b) took all 16
+to passing. THREE WRONG DIAGNOSES IN A ROW, each with a quotable number:
+"the blend dilutes the physics", then "it is the weights", then the
+sigmoid.
 
-The lesson for anyone extending this harness: an exact x1.00 means you
-are comparing something with itself, and a composite cannot be judged
-across separately-normalised runs. Both of those produced publishable
-numbers here before they were caught.
+WHAT "IT IS THE WEIGHTS" TURNED OUT TO MEAN, when it was finally measured
+on its own merits rather than inferred: frost heave weighed the RAW
+``freeze_thaw_cycles_30d`` at 0.12. That count comes from surface
+temperature and nothing else, so a clean sand and a lensing silt under the
+same weather scored an identical 1.25 cycles/30 d - a ratio of exactly
+1.00, and entering both sides of every ratio equally it compressed the
+model's central susceptibility claim from 34.2x to 7.5x against a physical
+29.1x. The weight was right; the quantity was not a soil quantity. Gated
+on frost susceptibility, that claim reads 32.2x. The weights themselves
+were NOT retuned - c1 and c3 are 0.975 Spearman-correlated, so their split
+barely moves the index, and there is no outcome label here to fit them
+against.
+
+THE CLAIMS THAT COULD NOT SEE IT. The susceptibility claim asked only for
+an ordering (ratio 1.0), so a 4x dilution passed it. And all three frost
+heave claims tested the FREEZE arm, so 0.24 of the index weight sat on a
+thaw-weakening term no claim exercised. Both are fixed: that claim now
+asks for a gap, and the thaw arm has three claims of its own - which
+immediately found a real defect in ``energy_balance.thaw_support``, where
+radiation and the warming rate were ADDED rather than gated, so a sunny
+day at -9 C scored 0.27 thaw support on ground frozen solid.
+
+The lessons for anyone extending this harness: an exact x1.00 means you
+are comparing something with itself; a composite cannot be judged across
+separately-normalised runs; a ratio of 1.0 is a claim with no teeth where
+the physics says the gap is large; and a weighted term no claim names is
+a term nobody is checking. All four produced publishable numbers here
+before they were caught.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import logging
 import sys
 from collections.abc import Callable
@@ -130,6 +154,16 @@ DEMO = Path(__file__).parent / "demo_outputs"
 N_CELLS = 7
 N_DAYS = 240
 START = datetime.date(2020, 1, 1)
+
+#: Columns that identify a cell rather than describe it. Never flattened and
+#: never pinned, because each regime needs its own cell to live in.
+IDENTITY = (
+    "h3_index_res9", "grid_cell_id", "h3_res7", "h3_res8",
+    "centroid_lat", "centroid_lon",
+)
+
+#: The frozen support frame every suite runs on. See ``_pinned_template``.
+SUPPORT_PIN = Path(__file__).parent / "conformance_support_pin.json"
 
 
 @dataclass
@@ -157,7 +191,39 @@ class Claim:
     #: larger value asks the difference to be substantial, which is right
     #: where the physics says a condition is NECESSARY rather than merely
     #: contributing.
+    #:
+    #: A RATIO OF 1.0 IS A CLAIM WITH NO TEETH where the physics says the
+    #: gap should be large. Frost heave's susceptibility claim asked only
+    #: for an ordering, so it passed at 7.5x while the model's own heave
+    #: rate separated the same two regimes by 29.1x - the dilution that
+    #: cost the factor of four was invisible to it. Where a term is
+    #: NECESSARY rather than contributing, say so with a number.
     ratio: float = 1.0
+    #: The PHYSICAL quantity this ordering is a statement about, when it
+    #: is not the suite's primary one. Every claim is always tested on the
+    #: composite index - burying a true ordering is the defect this
+    #: harness exists to find - but a claim about the thaw arm has no
+    #: business being required to hold on the heave rate, and requiring it
+    #: would either weaken the claim or fail it for the wrong reason.
+    column: str = ""
+    #: Whether the COMPOSITE is also required to show this ordering.
+    #:
+    #: Normally it is, and leaving this True is what detects a blend that
+    #: buries a true physical ordering. Set it False only where the
+    #: composite genuinely makes no such claim, and say why in ``because``.
+    #:
+    #: The one case here: frost heave's index sums TWO failure modes, and
+    #: the thaw arm cannot be isolated against the heave arm by any choice
+    #: of regimes, because thaw weakening REQUIRES prior freezing and the
+    #: heave arm rewards that same freezing. A control held below freezing
+    #: all spring has no thaw weakening at all - which is the point - but
+    #: it also accumulates MORE heave, having never relaxed. Measured, it
+    #: outranks the thawing regime 1.52 to 1 on the composite while
+    #: scoring exactly 0.0 on the thaw arm. That is the sum behaving as
+    #: specified, not a buried ordering, so requiring it would be
+    #: asserting something the model does not claim. The ratio is still
+    #: reported, as a diagnostic rather than a requirement.
+    index_required: bool = True
 
 
 @dataclass
@@ -178,6 +244,101 @@ class Suite:
     physical_col: str = ""
 
 
+def _pinned_template(hazard: str, frame: pd.DataFrame) -> dict:
+    """The frozen static support values for one hazard.
+
+    WHY THE FIXTURE IS PINNED. Every support builder in
+    ``generate_all_hazards`` ends in ``_with_real()``, which overlays
+    measured 3DEP, SSURGO, NLCD and coastline values wherever a reader
+    reaches - live or from cache. So the conformance numbers depended on
+    the state of a 1.7 GB cache and on whether the network answered.
+
+    Measured: the committed frost-heave artefact did not reproduce, moving
+    -4.6 % on the index, while two consecutive runs on this machine were
+    BYTE-IDENTICAL - so not randomness, environment. Confirmed on hazards
+    nothing had touched: thermal sag's leading ratio moved 1.954 -> 1.864
+    and wind fatigue's moved too. No claim changed verdict, but
+    ``validation.tiers`` computes a hazard's RUNG from these files, and a
+    rung resting on a cache is not evidence.
+
+    These regimes are synthetic by construction - each one overrides the
+    soil, water and asset columns it cares about - so the only thing the
+    readers contributed was the static remainder, equally to every regime.
+    Freezing that remainder makes each claim a statement about the MODEL
+    rather than about Rhode Island's cache on the day it ran. The pinned
+    values ARE the measured ones, captured once; refresh them deliberately
+    with ``--refresh-support-pin`` and expect the ratios to move.
+
+    A builder that grows a column the pin lacks RAISES rather than falling
+    back to the live reader, because a silent fallback is how the
+    dependence would return unnoticed.
+    """
+    if not SUPPORT_PIN.exists():
+        raise FileNotFoundError(
+            f"{SUPPORT_PIN} is missing; regenerate it with "
+            "--refresh-support-pin"
+        )
+    pin = json.loads(SUPPORT_PIN.read_text())
+    if hazard not in pin:
+        raise KeyError(
+            f"{hazard} has no pinned support frame in {SUPPORT_PIN.name}; "
+            "regenerate it with --refresh-support-pin"
+        )
+    values = pin[hazard]
+    missing = [
+        c for c in frame.columns
+        if c not in IDENTITY and c not in values
+    ]
+    if missing:
+        raise KeyError(
+            f"{hazard}: support builder produces {missing}, which the pinned "
+            f"fixture does not cover. Regenerate it with "
+            f"--refresh-support-pin rather than letting these fall back to "
+            f"the live readers."
+        )
+    return values
+
+
+def _write_support_pin() -> None:
+    """Capture every hazard's flattened static support row, once."""
+    import generate_all_hazards as G
+
+    pin: dict[str, dict] = {}
+    for suite in SUITES:
+        builder = getattr(G, f"_{suite.hazard}_support", None)
+        if builder is None:
+            continue  # snow shedding and line slap take no support frame
+        grid = G.build_h3_grid(len(suite.regimes))
+        frame = builder(grid)
+        row = frame.iloc[0]
+        pin[suite.hazard] = {
+            column: (
+                None if pd.isna(row[column])
+                else row[column].item() if hasattr(row[column], "item")
+                else row[column]
+            )
+            for column in frame.columns if column not in IDENTITY
+        }
+        print(f"  {suite.hazard}: pinned {len(pin[suite.hazard])} columns")
+    SUPPORT_PIN.write_text(json.dumps(pin, indent=2, sort_keys=True) + "\n")
+    print(f"  wrote {SUPPORT_PIN}")
+
+
+def _wanted_columns(suite: Suite) -> list[str]:
+    """Every column a suite's claims need read out of the gold frame.
+
+    The index, the suite's primary physical quantity, and any quantity a
+    claim names for itself. Missing ones raise rather than default, which
+    is what stops a renamed gold column turning a claim into a silent
+    no-op.
+    """
+    wanted = [suite.index_col]
+    if suite.physical_col:
+        wanted.append(suite.physical_col)
+    wanted += [c.column for c in suite.claims if c.column]
+    return list(dict.fromkeys(wanted))
+
+
 # --------------------------------------------------------------------------
 # Time patterns
 # --------------------------------------------------------------------------
@@ -195,6 +356,20 @@ def _freeze_then_thaw(met: pd.DataFrame) -> pd.DataFrame:
     out["temperature_min_c"] = season - 4.0
     out["temperature_max_c"] = season + 4.0
     out["temperature_mean_c"] = season
+    return out
+
+
+def _freeze_no_thaw(met: pd.DataFrame) -> pd.DataFrame:
+    """A deep freeze that never releases.
+
+    The ice lenses accumulate and stay. This is the control for the thaw
+    arm: the same ice richness as a thawing cell, with no meltwater, so a
+    model that reads "cold and icy" as thaw weakening fails here.
+    """
+    out = met.copy()
+    out["temperature_min_c"] = -14.0
+    out["temperature_max_c"] = -4.0
+    out["temperature_mean_c"] = -9.0
     return out
 
 
@@ -315,7 +490,10 @@ SUITES: tuple[Suite, ...] = (
         note=(
             "Casagrande's three simultaneous requirements: a frost-"
             "susceptible soil, a penetrating freezing front, and a water "
-            "supply to feed the lens. Remove any one and heave stops."
+            "supply to feed the lens. Remove any one and heave stops. "
+            "The last three claims test the OTHER failure mode - spring "
+            "thaw weakening - which carried 0.24 of the index weight "
+            "while no claim here could see it."
         ),
         regimes=(
             Regime("silt_freeze_water",
@@ -335,11 +513,31 @@ SUITES: tuple[Suite, ...] = (
                         "temperature_mean_c": 13.0},
                    support={"silt_fraction": 0.65, "clay_fraction": 0.10,
                             "awc_mm": 200.0, "drainage_limitation": 0.8}),
+            # APPENDED, NOT INSERTED, and that is load-bearing.
+            # ``synthesize_met`` draws from one seeded generator per cell in
+            # grid row order, so cells added at the END leave every earlier
+            # cell's weather byte-identical. Inserting a regime would
+            # reshuffle the draws and silently move all the numbers above,
+            # which is the footprint changing underneath a comparison.
+            Regime("silt_freeze_nothaw",
+                   support={"silt_fraction": 0.65, "clay_fraction": 0.10,
+                            "awc_mm": 200.0, "drainage_limitation": 0.8},
+                   shape=_freeze_no_thaw),
+            Regime("silt_thaw_freedrain",
+                   support={"silt_fraction": 0.65, "clay_fraction": 0.10,
+                            "awc_mm": 200.0, "drainage_limitation": 0.05},
+                   shape=_freeze_then_thaw),
         ),
         claims=(
             Claim("silt_freeze_water", "sand_freeze_water",
                   "clean sand is not frost-susceptible: its pores are too "
-                  "large to hold the capillary water an ice lens grows from"),
+                  "large to hold the capillary water an ice lens grows "
+                  "from. Like the no-freeze claim this is close to an "
+                  "on/off test, so it asks for a GAP: at ratio 1.0 it "
+                  "passed at 7.5x while the model's own heave rate "
+                  "separated the two by 29.1x, and the 4x of dilution "
+                  "between them was an ungated cycle count",
+                  ratio=10.0),
             Claim("silt_freeze_water", "silt_freeze_dry",
                   "a lens grows by drawing water to the freezing front, so "
                   "without a supply the heave is limited to the in-situ "
@@ -348,6 +546,34 @@ SUITES: tuple[Suite, ...] = (
                   "no freezing front, no segregation - this one is close to "
                   "an on/off test, which is why it asks for a 5x gap rather "
                   "than only an ordering", ratio=5.0),
+            # --- the thaw arm, which carried 0.24 of the weight untested ---
+            Claim("silt_freeze_water", "silt_freeze_nothaw",
+                  "thaw weakening is the loss of bearing capacity when "
+                  "segregated ice MELTS, so ground that holds its ice and "
+                  "never warms has not weakened: a necessary condition, "
+                  "hence a gap rather than an ordering. NOT required of "
+                  "the composite, which sums this arm with the heave arm: "
+                  "ground that never thaws also never relaxes, so it "
+                  "accumulates MORE heave and outranks this regime on the "
+                  "sum while scoring exactly zero here. The two arms "
+                  "cannot be separated by any choice of regimes, because "
+                  "thaw weakening requires the very freezing the heave arm "
+                  "rewards",
+                  ratio=5.0, column="thaw_weakening_index",
+                  index_required=False),
+            Claim("silt_freeze_water", "silt_nofreeze_water",
+                  "THE ICE GATE, which is what separates thaw weakening "
+                  "from wet soil in summer: this warm, saturated, "
+                  "poorly-drained profile has the HIGHEST thaw support of "
+                  "any regime here and must still score near zero, because "
+                  "there is no segregated ice to melt",
+                  ratio=5.0, column="thaw_weakening_index"),
+            Claim("silt_freeze_water", "silt_thaw_freedrain",
+                  "meltwater that drains away does not weaken the profile. "
+                  "Drainage is one of two additively-weighted impedance "
+                  "terms so it cannot zero the index, which is why this "
+                  "asks only for an ordering",
+                  column="thaw_weakening_index"),
         ),
     ),
     Suite(
@@ -568,9 +794,7 @@ def _run_regime(suite: Suite, regime: Regime) -> dict[str, float]:
         if original is not None:
             setattr(G, builder_name, original)
 
-    wanted = [suite.index_col]
-    if suite.physical_col:
-        wanted.append(suite.physical_col)
+    wanted = _wanted_columns(suite)
     absent = [c for c in wanted if c not in gold.columns]
     if absent:
         raise KeyError(
@@ -629,9 +853,7 @@ def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
     )
 
     def read(gold: pd.DataFrame) -> dict[str, dict[str, float]]:
-        wanted = [suite.index_col]
-        if suite.physical_col:
-            wanted.append(suite.physical_col)
+        wanted = _wanted_columns(suite)
         absent = [c for c in wanted if c not in gold.columns]
         if absent:
             raise KeyError(f"{suite.hazard}: gold has no {absent}")
@@ -673,11 +895,14 @@ def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
         # the cell holding the hot regime also held the shortest span.
         # Every cell gets the first cell's values, then its own regime's
         # overrides on top.
+        # PINNED, not read from the frame's own first row: ``_with_real``
+        # overlays measured terrain and soils from a cache, so the first
+        # row - and with it every regime - moved with the environment.
+        # See ``_pinned_template``.
         flat = frame.copy()
-        template = frame.iloc[0]
+        template = _pinned_template(suite.hazard, frame)
         for column in frame.columns:
-            if column in ("h3_index_res9", "grid_cell_id", "h3_res7",
-                          "h3_res8", "centroid_lat", "centroid_lon"):
+            if column in IDENTITY:
                 continue
             flat[column] = template[column]
         for regime in suite.regimes:
@@ -717,6 +942,12 @@ def evaluate(
     columns = [("index", suite.index_col)]
     if suite.physical_col:
         columns.append(("physical", suite.physical_col))
+    # Any quantity a claim names for itself is scored too.
+    for extra in dict.fromkeys(
+        c.column for c in suite.claims if c.column
+    ):
+        if extra not in {c for _, c in columns}:
+            columns.append(("physical", extra))
     if sweep and not one_run:
         declared = {suite.index_col, suite.physical_col}
         columns += [
@@ -727,6 +958,20 @@ def evaluate(
     rows = []
     for kind, column in columns:
         for claim in suite.claims:
+            # A claim naming its own quantity is held to THAT one and to
+            # the index, never to another claim's.
+            if (
+                kind == "physical"
+                and column != (claim.column or suite.physical_col)
+            ):
+                continue
+            # A claim the composite does not make is recorded as a
+            # DIAGNOSTIC rather than a requirement: the row keeps its real
+            # ratio and its real ``agrees``, and ``validation.tiers``
+            # excludes it from the tier. Nothing is quietly dropped.
+            quantity = kind
+            if kind == "index" and not claim.index_required:
+                quantity = "index-diagnostic"
             strong = scores[claim.stronger][column]
             weak = scores[claim.weaker][column]
             # A zero weaker side satisfies any ratio, which is the right
@@ -740,7 +985,7 @@ def evaluate(
                 agrees = observed >= claim.ratio
             rows.append({
                 "hazard": suite.hazard,
-                "quantity": kind,
+                "quantity": quantity,
                 "column": column,
                 "stronger": claim.stronger,
                 "weaker": claim.weaker,
@@ -794,6 +1039,13 @@ def main(argv: list[str] | None = None) -> int:
              "failures that have nothing to do with the model.",
     )
     parser.add_argument(
+        "--refresh-support-pin", action="store_true",
+        help="recapture the frozen static support frame from the live "
+             "readers and exit. The conformance numbers depend on it, so "
+             "this is a deliberate act: expect every ratio to move, and "
+             "commit the new fixture with the new artefacts.",
+    )
+    parser.add_argument(
         "--sweep-terms", action="store_true",
         help="test every numeric gold column against the same claims, and "
              "report which terms satisfy all of them and which invert. Use "
@@ -808,6 +1060,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     for noisy in ("hazard_platform", "real_support", "footprint_terrain"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    if args.refresh_support_pin:
+        print("=== recapturing the pinned support frame from live readers ===")
+        _write_support_pin()
+        print("\nRe-run without this flag to rescore; every ratio may move.")
+        return 0
 
     wanted = set(args.hazard or [s.hazard for s in SUITES])
     failures = 0
@@ -830,17 +1088,34 @@ def main(argv: list[str] | None = None) -> int:
             part = table[table["quantity"] == kind]
             if part.empty:
                 continue
-            print(f"  -- {kind} ({part['column'].iloc[0]}) --")
-            for _, row in part.iterrows():
-                mark = "PASS" if row["agrees"] else "FAIL"
-                ratio = (
-                    "inf" if row["observed_ratio"] == float("inf")
-                    else f"{row['observed_ratio']:.2f}"
-                )
-                print(
-                    f"     {mark}  {row['stronger']} > {row['weaker']} "
-                    f"(x{ratio}, needs x{row['required_ratio']:.1f})"
-                )
+            # Group by COLUMN as well as kind: a suite whose claims name
+            # their own quantities has several physical columns, and
+            # heading them all with the first one misreports which
+            # quantity each ordering was tested on.
+            for column in dict.fromkeys(part["column"]):
+                rows = part[part["column"] == column]
+                print(f"  -- {kind} ({column}) --")
+                for _, row in rows.iterrows():
+                    mark = "PASS" if row["agrees"] else "FAIL"
+                    ratio = (
+                        "inf" if row["observed_ratio"] == float("inf")
+                        else f"{row['observed_ratio']:.2f}"
+                    )
+                    print(
+                        f"     {mark}  {row['stronger']} > {row['weaker']} "
+                        f"(x{ratio}, needs x{row['required_ratio']:.1f})"
+                    )
+        diagnostic = table[table["quantity"] == "index-diagnostic"]
+        for _, row in diagnostic.iterrows():
+            ratio = (
+                "inf" if row["observed_ratio"] == float("inf")
+                else f"{row['observed_ratio']:.2f}"
+            )
+            print(
+                f"  -- index, NOT REQUIRED ({row['column']}) --\n"
+                f"     x{ratio}  {row['stronger']} > {row['weaker']} "
+                f"- the composite makes no such claim; see 'because'"
+            )
         if args.sweep_terms:
             terms = table[table["quantity"] == "term"]
             if not terms.empty:
@@ -866,7 +1141,8 @@ def main(argv: list[str] | None = None) -> int:
             # normalisation's behaviour as the model's.
             table.to_csv(target / "conformance.csv", index=False)
         print(f"  wrote {target / 'conformance.csv'}")
-        failures += int((~table["agrees"]).sum())
+        required = table[table["quantity"] != "index-diagnostic"]
+        failures += int((~required["agrees"]).sum())
 
     print("\n=== structurally blocked ===")
     write_blocked()

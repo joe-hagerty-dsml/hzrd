@@ -41,9 +41,12 @@ class TestTheLadderIsOrdered:
 
     def test_every_tier_has_a_name(self) -> None:
         assert {t.label for t in Tier} == {
-            "unvalidated", "conformance", "correlated", "measured",
-            "calibrated",
+            "NO EVIDENCE", "unvalidated", "conformance", "correlated",
+            "measured", "calibrated",
         }
+
+    def test_only_the_absence_sentinel_is_not_a_rung(self) -> None:
+        assert [t for t in Tier if not t.is_rung] == [Tier.TX_NO_EVIDENCE]
 
 
 @pytest.mark.unit
@@ -207,20 +210,65 @@ class TestTheGapIsComparedWithTheNoise:
 
 
 @pytest.mark.unit
-class TestAbsenceOfEvidenceProducesTheLowestTier:
-    def test_a_missing_artefact_is_T0(self, tmp_path) -> None:
+class TestAbsenceOfEvidenceIsNotARung:
+    """An absent artefact must NOT read as "scored and beaten".
+
+    These asserted ``T0_UNVALIDATED`` - the same value a hazard gets for
+    being measured against its rival and losing. Then a history rewrite
+    deleted this module's evidence files and ten of seventeen hazards
+    silently became "unvalidated": salt spray fell from calibrated to
+    unvalidated, drought and flood from measured, and the ladder printed
+    ``T0=12 T1=5`` as though it were a finding. Nothing had been
+    remeasured; the files were simply gone.
+
+    So absence now has its own value BELOW the ladder, and these tests pin
+    the distinction rather than the old conflation.
+    """
+
+    def test_a_missing_artefact_is_not_on_the_ladder(self, tmp_path) -> None:
         result = compute_tier(
             Evidence("x", "nope.csv", LabelKind.MEASURED), root=tmp_path,
         )
-        assert result.tier is Tier.T0_UNVALIDATED
+        assert result.tier is Tier.TX_NO_EVIDENCE
+        assert not result.tier.is_rung
 
-    def test_a_hazard_with_no_declaration_is_T0(self) -> None:
+    def test_an_empty_artefact_is_not_on_the_ladder(self, tmp_path) -> None:
+        """A file that exists and says nothing is still no evidence."""
+        _write(tmp_path, "empty.csv", pd.DataFrame({"predictor": []}))
+        result = compute_tier(
+            Evidence("x", "empty.csv", LabelKind.MEASURED), root=tmp_path,
+        )
+        assert result.tier is Tier.TX_NO_EVIDENCE
+
+    def test_absence_sorts_below_being_beaten(self, tmp_path) -> None:
+        """The ordering is the point, not just the label.
+
+        A hazard that was scored and lost has MEASURED something, and that
+        is recorded. One with no artefact has not. Any ``>=`` comparison or
+        ``min`` over tiers has to put them in that order.
+        """
+        assert Tier.TX_NO_EVIDENCE < Tier.T0_UNVALIDATED
+        _write(tmp_path, "s.csv", pd.DataFrame({
+            "predictor": ["x__hazard_index", "precipitation"],
+            "auc_by_state_mean": [0.70, 0.90],
+            "auc_by_state_std": [0.01, 0.01],
+        }))
+        beaten = compute_tier(
+            Evidence("x", "s.csv", LabelKind.MEASURED,
+                     model_contains="hazard_index"),
+            root=tmp_path,
+        )
+        assert beaten.tier is Tier.T0_UNVALIDATED
+        assert Tier.TX_NO_EVIDENCE < beaten.tier
+        assert beaten.tier.is_rung
+
+    def test_a_hazard_with_no_declaration_is_not_on_the_ladder(self) -> None:
         """A hazard cannot be omitted into looking better."""
         # ``galloping`` stood here until it was declared with physics
         # conformance evidence. The test needs a name nothing declares, or
         # it stops testing absence and starts testing galloping.
         table = tier_table(hazards=("not_a_hazard",))
-        assert int(table["tier"].iloc[0]) == 0
+        assert int(table["tier"].iloc[0]) == -1
         assert "no evidence declared" in table["reason"].iloc[0]
 
     def test_a_pooled_only_artefact_refuses_to_score(self, tmp_path) -> None:
@@ -247,12 +295,23 @@ class TestTheRealRepositoryState:
         return tier_table().set_index("hazard")
 
     def test_every_declared_evidence_file_exists(self) -> None:
-        missing = [
-            row.reason for row in
-            (compute_tier(e) for e in EVIDENCE)
-            if row.reason == "no evidence artefact"
+        """Every hazard is ON the ladder - no evidence gaps.
+
+        Matched on the REASON STRING until a history rewrite deleted ten of
+        these files: the string still matched, so this test did fire, but
+        every OTHER test and every summary saw only "T0 unvalidated" and
+        read the gap as a result. The tier itself now carries the
+        distinction, so this asserts on that rather than on prose that a
+        reworded message would slip past.
+        """
+        gaps = [
+            (e.hazard, e.source) for e in EVIDENCE
+            if not compute_tier(e).tier.is_rung
         ]
-        assert not missing, f"{len(missing)} declared artefacts are absent"
+        assert not gaps, (
+            f"{len(gaps)} declared artefacts are absent, so these hazards "
+            f"have no evidence rather than a low tier: {gaps}"
+        )
 
     def test_salt_spray_is_the_only_T4(self, table) -> None:
         assert int(table.loc["salt_spray", "tier"]) == 4

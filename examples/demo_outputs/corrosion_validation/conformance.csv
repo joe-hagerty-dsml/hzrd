@@ -1,0 +1,6 @@
+environment,so2_mg_m2_day,chloride_mg_m2_day,humidity_pct,temperature_c,rate_um_yr,category,iso_expects,agrees
+rural inland,5.0,3.0,70.0,10.0,19.6,C2,C2,True
+urban,25.0,10.0,75.0,12.0,46.13,C3,C3,True
+industrial,80.0,5.0,75.0,12.0,74.83,C4,C4,True
+coastal marine,10.0,100.0,80.0,15.0,67.42,C4,C4,True
+severe marine,15.0,500.0,82.0,18.0,172.08,C5,C5,True

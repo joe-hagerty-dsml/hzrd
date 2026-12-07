@@ -285,10 +285,14 @@ CASES: list[Case] = [
         lambda met, grid: FrostHeaveHazardPipeline().run(
             met, _frost_heave_support(grid),
         ),
-        ("freeze_thaw_cycles_30d", "moisture_cycle_amplitude"),
+        ("freeze_thaw_cycles_30d", "cyclic_loosening_index",
+         "moisture_cycle_amplitude"),
         "Already had a hand-rolled partial accumulator for its freezing "
         "index - the first instance of this idea in the codebase, from the "
-        "build where a 60-day window blinded the model for two months.",
+        "build where a 60-day window blinded the model for two months. "
+        "``cyclic_loosening_index`` is the gated form of the cycle count "
+        "and is what the hazard index weighs, so it inherits that same "
+        "30-day window and belongs on this plot beside its raw source.",
     ),
     Case(
         "salt_spray", "Salt Spray", "salt_spray_hazard_index",
@@ -446,6 +450,18 @@ def delta_figure(case: Case, data: dict) -> go.Figure:
 def driver_figure(case: Case, data: dict) -> go.Figure:
     """The windowed columns: NaN gap against partial accumulation."""
     present = [c for c in case.drivers if c in data["after"].columns]
+    # A DECLARED DRIVER THAT IS NOT THERE IS A MISTAKE, NOT AN ABSENCE.
+    # This list is hand-kept, so a typo or a renamed gold column used to
+    # drop a curve silently and leave a plot that looked complete - the
+    # same class of defect as the hand-kept column list that killed a
+    # dashboard feature without failing anything.
+    missing = [c for c in case.drivers if c not in data["after"].columns]
+    if missing:
+        raise KeyError(
+            f"{case.key}: declared spin-up drivers {missing} are not in the "
+            f"gold frame; it has "
+            f"{sorted(c for c in data['after'].columns if '30d' in c or 'index' in c)}"
+        )
     fig = go.Figure()
     for i, col in enumerate(present):
         dash = ["solid", "dash", "dot", "dashdot"][i % 4]

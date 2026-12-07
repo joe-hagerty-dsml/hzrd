@@ -106,14 +106,12 @@ galloping_model:
   # onset kept separate because a span can gallop hard without closing on
   # another phase, and that still shock-loads hardware and structures.
   hazard_index:
-    c1_contact: 0.30
+    c1_contact: 0.48
     c2_onset: 0.22
     c3_amplitude: 0.18
     c4_episode: 0.12
-    c5_chronic: 0.10
-    c6_anomaly: 0.08
-    sigmoid_scale: 0.18
-    sigmoid_center: 0.35
+    c5_chronic: 0.0
+    c6_anomaly: 0.0
 
   climatology:
     min_obs_for_std: 2

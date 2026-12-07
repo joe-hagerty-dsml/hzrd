@@ -147,14 +147,12 @@ frost_heave_model:
     kappa: 1.5
 
   hazard_index:
-    c1_heave: 0.28
+    c1_heave: 0.46
     c2_favorability: 0.18
     c3_thaw_weakening: 0.24
     c4_cycles: 0.12
-    c5_chronic: 0.10
-    c6_anomaly: 0.08
-    sigmoid_scale: 0.18
-    sigmoid_center: 0.42
+    c5_chronic: 0.0
+    c6_anomaly: 0.0
 
   climatology:
     min_obs_for_std: 2

@@ -659,7 +659,6 @@ class WetDryHazardPipeline:
             result["_anom_n"].to_numpy(),
             c1=hi.c1_damage, c2=hi.c2_favorability, c3=hi.c3_material,
             c4=hi.c4_amplitude, c5=hi.c5_chronic, c6=hi.c6_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(
             columns=["_damage_n", "_amp_n", "_chronic_n", "_anom_n"],

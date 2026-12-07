@@ -72,6 +72,7 @@ HAZARD_DAILY_FROST_HEAVE = register(
         # Cycling
         StructField("freeze_thaw_transition_support", DoubleType(), True),
         StructField("freeze_thaw_cycles_30d", DoubleType(), True),
+        StructField("cyclic_loosening_index", DoubleType(), True),
         StructField("moisture_cycle_amplitude", DoubleType(), True),
         # Composite + temporal
         StructField("frost_heave_favorability", DoubleType(), True),

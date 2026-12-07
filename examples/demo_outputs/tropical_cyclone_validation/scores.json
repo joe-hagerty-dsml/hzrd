@@ -1,0 +1,24 @@
+{
+  "start": 2016,
+  "end": 2018,
+  "counties": 1110,
+  "storm_county_days": 129240,
+  "scored_county_days": 386,
+  "spearman": {
+    "peak_wind_mps": 0.2205,
+    "wind_damage_potential": 0.2205,
+    "tropical_storm_hours": 0.1864,
+    "integrated_wind_energy": 0.2541,
+    "surge_exposure": 0.0159,
+    "tropical_cyclone_favorability": 0.2365,
+    "tropical_cyclone_hazard_index": 0.2365
+  },
+  "best_single_term": "integrated_wind_energy",
+  "difference_bootstrap": {
+    "mean": 0.0172,
+    "ci_low": -0.003,
+    "ci_high": 0.0399,
+    "p_better_wins": 0.9535
+  },
+  "verdict": "NOT RESOLVED - the confidence interval spans zero, so this sample cannot tell the composite from its best single term"
+}
