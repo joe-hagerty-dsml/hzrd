@@ -51,11 +51,15 @@ ice_model:
     kappa: 1.5
 
   hazard_index:
-    d1_precip: 0.25
-    d2_retention: 0.15
-    d3_efficiency: 0.20
-    d4_cumulative: 0.15
-    d5_chronic: 0.10
-    d6_anomaly: 0.15
+    # The ONLY nonzero weight: the index is its radial ice-load term.
+    # Every d1..d6 below was zeroed by the fixed-reference work after
+    # the composite was measured to lose to its own best single input.
+    d0_radial: 1.0
+    d1_precip: 0.0
+    d2_retention: 0.0
+    d3_efficiency: 0.0
+    d4_cumulative: 0.0
+    d5_chronic: 0.0
+    d6_anomaly: 0.0
     sigmoid_scale: 6.0
     sigmoid_center: 0.5

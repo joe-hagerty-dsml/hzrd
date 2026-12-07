@@ -49,6 +49,19 @@ thermal_model:
     kappa_cycle: 1.3
 
   hazard_index:
+    # THE SPLIT ARMS, which are what the pipeline scores. a72739f split
+    # thermal into a heat arm and a cold arm because one index cannot rank
+    # both ends of the temperature range at once - pooled, it ranked
+    # extreme cold as the SAFEST condition (AUC 0.118). Each arm runs on
+    # its magnitude term alone; the rest were measured to add nothing.
+    h1_heat_magnitude: 1.0
+    h2_solar: 0.0
+    h3_hot_days: 0.0
+    h4_cumulative: 0.0
+    k1_cold_magnitude: 1.0
+    k2_freeze_days: 0.0
+
+    # The legacy COMBINED index, still emitted alongside the two arms.
     c1_tmean: 0.15
     c2_diurnal: 0.10
     c3_solar: 0.10
