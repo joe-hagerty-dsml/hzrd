@@ -41,11 +41,11 @@ soil_hazard_model:
     percentiles: [50, 75, 90, 95, 99]
 
   hazard_index:
-    a_saturation: 0.30
-    b_exceedance: 0.20
-    c_anomaly: 0.15
-    d_lateral: 0.15
-    e_persistence: 0.20
+    a_saturation: 0.0
+    b_exceedance: 0.0
+    c_anomaly: 1.0
+    d_lateral: 0.0
+    e_persistence: 0.0
 
   outlier_percentile_low: 1.0
   outlier_percentile_high: 99.0

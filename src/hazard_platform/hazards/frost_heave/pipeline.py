@@ -447,6 +447,12 @@ class FrostHeaveHazardPipeline:
         cycles_30d = kernels.rolling_exceedance_count_partial(
             ft_support, cy.cycle_window_days, cy.cycle_threshold,
         )
+        # GATED ON THE SOIL before it enters the index. The raw count is a
+        # property of the air alone, so ungated it scored a clean sand and
+        # a lensing silt identically - see ``cyclic_loosening_index``.
+        cyclic_loosening = kernels.cyclic_loosening_index(
+            cycles_30d, susceptibility, window_days=cy.cycle_window_days,
+        )
         amplitude = kernels.moisture_cycle_amplitude(
             state["saturation"], window=cy.amplitude_window_days,
         )
@@ -526,6 +532,7 @@ class FrostHeaveHazardPipeline:
             "thaw_weakening_index": np.round(flat(thaw_weakening), 4),
             "freeze_thaw_transition_support": np.round(flat(ft_support), 4),
             "freeze_thaw_cycles_30d": np.round(flat(cycles_30d), 1),
+            "cyclic_loosening_index": np.round(flat(cyclic_loosening), 6),
             "moisture_cycle_amplitude": np.round(flat(amplitude), 4),
             "frost_heave_favorability": np.round(flat(favorability), 6),
             "chronic_frost_heave_functional": np.round(flat(chronic), 4),
@@ -734,12 +741,15 @@ class FrostHeaveHazardPipeline:
             self.config.segregation.max_cumulative_heave_mm,
             label="frost_heave cumulative_heave_mm",
         )
-        # A count of freeze-thaw cycles in a 30-day window cannot exceed
-        # the window, so 30 is the count's own ceiling rather than a choice.
-        result["_cycles_n"] = _numerics.normalize_to_reference(
-            result["freeze_thaw_cycles_30d"].to_numpy(dtype=np.float64),
-            float(self.config.cycling.cycle_window_days),
-            label="frost_heave freeze_thaw_cycles_30d",
+        # The cycling term needs no reference here: ``cyclic_loosening_index``
+        # already divides the count by its own window - a 30-day window
+        # cannot hold more cycles than it has days - and multiplies by a
+        # susceptibility in [0, 1], so it arrives bounded and gated. The
+        # raw ``freeze_thaw_cycles_30d`` normalisation this replaced was
+        # UNGATED, which is the defect that put 80 % of a frost-immune
+        # sand's index into its cycle count.
+        result["_cycles_n"] = result["cyclic_loosening_index"].to_numpy(
+            dtype=np.float64,
         )
         # chronic and anomaly carry weight 0.0 and are left unnormalised:
         # the chronic functional is an unbounded running cumsum, so it has
@@ -765,7 +775,6 @@ class FrostHeaveHazardPipeline:
             result["_anom_n"].to_numpy(),
             c1=hi.c1_heave, c2=hi.c2_favorability, c3=hi.c3_thaw_weakening,
             c4=hi.c4_cycles, c5=hi.c5_chronic, c6=hi.c6_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(
             columns=["_heave_n", "_cycles_n", "_chronic_n", "_anom_n"],

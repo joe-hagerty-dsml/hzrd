@@ -425,8 +425,6 @@ def wet_dry_index(
     c4: float,
     c5: float,
     c6: float,
-    scale: float,
-    center: float,
 ) -> NDArray[np.float64]:
     """Composite wet-dry cycling hazard index in ``[0, 1]``.
 
@@ -435,6 +433,14 @@ def wet_dry_index(
     the quantity the model exists to estimate - with the material term
     kept separate because it scores a different asset class from the same
     forcing.
+
+    NO LOGISTIC SQUASH. ``z`` is a weighted mean of quantities already
+    clipped to ``[0, 1]`` divided by the weight total, so it is bounded by
+    construction and a sigmoid has nothing left to bound - while costing
+    the index its zero. Removed in eec7f5b; the ``scale`` and ``center``
+    parameters went with it in the frost-heave weights work, having stayed
+    in this signature unused, passed on every call, and so tunable to no
+    effect.
     """
     total = c1 + c2 + c3 + c4 + c5 + c6
     if total <= 0:

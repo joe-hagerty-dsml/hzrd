@@ -530,7 +530,6 @@ class GallopingHazardPipeline:
             result["_anom_n"].to_numpy(),
             c1=hi.c1_contact, c2=hi.c2_onset, c3=hi.c3_amplitude,
             c4=hi.c4_episode, c5=hi.c5_chronic, c6=hi.c6_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(
             columns=["_amp_n", "_epi_n", "_chronic_n", "_anom_n"],
