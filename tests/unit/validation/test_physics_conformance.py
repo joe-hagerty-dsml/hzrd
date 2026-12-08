@@ -551,3 +551,103 @@ class TestThePinnedSupportFrame:
                 assert isinstance(value, (int, float, str, bool, type(None))), (
                     hazard, column, type(value),
                 )
+
+
+@pytest.mark.unit
+class TestTheUntestableClaims:
+    """``Claim.untestable`` removes a test, so it needs the tightest guards.
+
+    It exists because snow shedding's load claim asks a question its
+    fixture cannot pose: ``shedding_support_builder`` calls
+    ``generate_mock_antecedent_snow`` unconditionally, outside the
+    ``met is None`` branch, so the antecedent load is a day-of-year
+    Gaussian times a correlated random field and no weather reaches it.
+    Measured, the ``precipitation_mm=0.0`` regime carried the HIGHEST load
+    of the three. 6df9b58 reported that claim as failing "in the PHYSICS,
+    not the blend"; the physics was never asked.
+    """
+
+    def test_an_untestable_claim_names_the_unwired_input(self) -> None:
+        """Not a free-text excuse: it has to name what is not wired."""
+        for suite in P.SUITES:
+            for claim in suite.claims:
+                if not claim.untestable:
+                    continue
+                assert len(claim.untestable) > 60, (suite.hazard, claim.untestable)
+                assert "_support" in claim.untestable or "mock" in claim.untestable, (
+                    suite.hazard, claim.untestable,
+                )
+
+    def test_the_untestable_list_is_pinned(self) -> None:
+        """One claim, in one hazard. Growth here means tests are being
+        retired rather than inputs wired."""
+        marked = [
+            (s.hazard, c.stronger, c.weaker)
+            for s in P.SUITES for c in s.claims if c.untestable
+        ]
+        assert marked == [
+            ("snow_shedding", "load_then_thaw", "no_load_thaw"),
+        ], marked
+
+    def test_marking_a_claim_untestable_cannot_promote_a_hazard(
+        self, tmp_path,
+    ) -> None:
+        """THE GUARD THAT MAKES THE MECHANISM SAFE.
+
+        Every other claim passing, one claim not testable: the hazard must
+        be held at T0 and told why. If this could reach T1, declaring a
+        claim untestable would be the cheapest way to buy a tier in the
+        whole module.
+        """
+        from hazard_platform.validation.tiers import (
+            Evidence,
+            LabelKind,
+            Tier,
+            compute_tier,
+        )
+
+        target = tmp_path / "probe_validation"
+        target.mkdir()
+        pd.DataFrame([
+            {"quantity": "physical", "agrees": True, "observed_ratio": 9.0,
+             "because": "a passing ordering"},
+            {"quantity": "index", "agrees": True, "observed_ratio": 4.0,
+             "because": "a passing ordering"},
+            {"quantity": "not-testable", "agrees": False,
+             "observed_ratio": 0.78,
+             "because": "NOT TESTABLE - some_input_support is mocked"},
+        ]).to_csv(target / "conformance.csv", index=False)
+        result = compute_tier(
+            Evidence("probe", "probe_validation/conformance.csv",
+                     LabelKind.STANDARD, kind="conformance"),
+            root=tmp_path,
+        )
+        assert result.tier is Tier.T0_UNVALIDATED
+        assert "NOT TESTABLE AS WIRED" in result.reason
+        assert "some_input_support" in result.reason
+
+    def test_the_mocked_load_is_still_unconditional(self) -> None:
+        """The code fact behind the one untestable claim.
+
+        When someone wires ``antecedent_snow_load_support`` to the met
+        frame, this test fails - which is the signal to clear
+        ``untestable`` on the claim and let the model be judged.
+        """
+        source = (
+            Path(P.__file__).resolve().parents[1]
+            / "src" / "hazard_platform" / "features" / "snow_shedding_support"
+            / "shedding_support_builder.py"
+        ).read_text()
+        assert "generate_mock_antecedent_snow" in source
+        # The call sits at a lower indent than the met-conditional block,
+        # i.e. it runs whether or not a met frame was supplied.
+        line = next(
+            ln for ln in source.splitlines()
+            if "generate_mock_antecedent_snow(" in ln and "def " not in ln
+        )
+        indent = len(line) - len(line.lstrip())
+        assert indent <= 8, (
+            "the mock antecedent-snow call looks conditional now "
+            f"(indent {indent}); if it is driven by the met frame, clear "
+            "Claim.untestable on snow_shedding's load claim"
+        )

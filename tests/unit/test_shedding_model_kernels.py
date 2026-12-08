@@ -27,15 +27,57 @@ class TestSigmoid:
 
 
 class TestSheddingProbability:
+    """Gated on the antecedent load: you cannot shed what is not there.
+
+    These two passed throughout the period when a bare conductor carried a
+    7.3 % shedding probability, because neither fed a load - the signature
+    took only ``shed_base``, so there was no load to feed. A bounded,
+    monotonic function of the wrong variables.
+    """
+
     def test_bounded(self):
         base = np.linspace(0.0, 1.0, 20)
-        r = kernels.shedding_probability(base)
+        r = kernels.shedding_probability(base, np.ones(20))
         assert (r >= 0).all() and (r <= 1).all()
 
-    def test_monotonic(self):
+    def test_monotonic_in_the_trigger_when_a_load_is_present(self):
         base = np.linspace(0.0, 1.0, 20)
-        r = kernels.shedding_probability(base)
+        r = kernels.shedding_probability(base, np.ones(20))
         assert np.all(np.diff(r) > 0)
+
+    def test_no_load_means_no_shedding_however_favourable(self):
+        """THE DEFECT, pinned. Perfect release weather, nothing on the line.
+
+        Measured before the gate: a warm snow-free spell outranked a thaw
+        following a loading storm, 0.78 to 1, on this very quantity.
+        """
+        r = kernels.shedding_probability(np.ones(5), np.zeros(5))
+        assert np.all(r == 0.0)
+
+    def test_zero_trigger_means_no_shedding_however_loaded(self):
+        """The other necessary half, and where the old floor showed.
+
+        ``sigma(6*(sigma(5*(0-0.5)) - 0.5))`` is 0.0728, so a fully loaded
+        conductor with no release trigger at all used to read 7.3 %.
+        """
+        r = kernels.shedding_probability(np.zeros(5), np.ones(5))
+        assert np.all(r == 0.0)
+
+    def test_the_gate_is_presence_not_magnitude(self):
+        """It saturates at a sheddable load, so magnitude is not counted twice.
+
+        ``shedding_intensity`` already multiplies by the load normalised
+        against ``load_saturation_kg_m2``; if this scaled with magnitude
+        too, intensity would be quadratic in the load.
+        """
+        gate = kernels.load_presence_gate(
+            np.array([0.0, 0.5, 1.0, 5.0, 40.0]), presence_load_kg_m2=1.0,
+        )
+        assert gate.tolist() == [0.0, 0.5, 1.0, 1.0, 1.0]
+
+    def test_a_non_positive_presence_reference_raises(self):
+        with pytest.raises(ValueError, match="presence_load_kg_m2"):
+            kernels.load_presence_gate(np.ones(3), presence_load_kg_m2=0.0)
 
 
 class TestSheddingIntensity:

@@ -50,10 +50,13 @@ class LineSlapBaselineConfig(BaseModel):
 
 
 class LineSlapProbabilityConfig(BaseModel):
-    """``LS_prob(x,t) = σ(scale * (LS_base - center))``."""
+    """``LS_prob(x,t) = A_asym(x,t) * LS_base(x,t)``.
 
-    sigmoid_scale: float = Field(default=6.0, gt=0.0)
-    sigmoid_center: float = 0.5
+    No parameters: the gate is the asymmetric-release support itself and
+    the squash is gone. ``sigmoid_scale``/``sigmoid_center`` were removed
+    because the baseline is already bounded and the squash only put a
+    0.0474 floor under a bare, still conductor.
+    """
 
 
 class LineSlapIntensityConfig(BaseModel):

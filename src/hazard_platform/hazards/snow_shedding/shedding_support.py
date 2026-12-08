@@ -1,6 +1,6 @@
 """Shedding probability and intensity support (Section 9).
 
-* ``Shed_prob(x,t) = σ(scale * (Shed_base - center))``
+* ``Shed_prob(x,t) = G_presence(x,t) * Shed_base(x,t)``
 * ``Shed_int(x,t)  = Shed_prob(x,t) * L_snow_norm(x,t)``
 
 Section 9 is explicit that *intensity* is NOT a claim about physical mass
@@ -23,14 +23,28 @@ _DATE = "date"
 
 def compute_shedding_probability(
     baseline: pd.DataFrame,
+    antecedent_load: pd.DataFrame,
     cfg: SheddingProbabilityConfig,
 ) -> pd.DataFrame:
-    """``Shed_prob = σ(scale * (Shed_base - center))`` (Section 9)."""
-    base = baseline["shedding_baseline"].fillna(0.0).clip(0.0, 1.0).values
-    prob = kernels.shedding_probability(base, cfg.sigmoid_scale, cfg.sigmoid_center)
+    """``Shed_prob = G_presence * Shed_base`` (Section 9).
+
+    Gated on the antecedent load, because a release needs something to
+    release. See :func:`kernels.shedding_probability` for the measurement
+    that forced this.
+    """
+    merged = baseline.merge(
+        antecedent_load[[_H3, _DATE, "antecedent_snow_load_kg_m2"]],
+        on=[_H3, _DATE], how="left",
+    )
+    base = merged["shedding_baseline"].fillna(0.0).clip(0.0, 1.0).values
+    gate = kernels.load_presence_gate(
+        merged["antecedent_snow_load_kg_m2"].fillna(0.0).values,
+        presence_load_kg_m2=cfg.presence_load_kg_m2,
+    )
+    prob = kernels.shedding_probability(base, gate)
     return pd.DataFrame({
-        _H3: baseline[_H3].values,
-        _DATE: baseline[_DATE].values,
+        _H3: merged[_H3].values,
+        _DATE: merged[_DATE].values,
         "shedding_probability": np.clip(prob, 0.0, 1.0).round(4),
     })
 

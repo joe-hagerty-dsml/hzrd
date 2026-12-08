@@ -68,7 +68,10 @@ def compute_line_slap_baseline(
         + w[3] * merged["dynamic_excitation_support"].values
         + w[4] * merged["rebound_opportunity_support"].values
     )
-    baseline = kernels.sigmoid(cfg.sigmoid_scale * (z - cfg.sigmoid_center))
+    # NO SQUASH: ``z`` is a weighted mean of five quantities already clipped
+    # to [0, 1], so it is bounded by construction and the sigmoid only cost
+    # the zero - sigma(6*(0-0.5)) = 0.0474 on a bare, still conductor.
+    baseline = z
     return pd.DataFrame({
         _H3: merged[_H3].values, _DATE: merged[_DATE].values,
         "line_slap_baseline": np.clip(baseline, 0.0, 1.0).round(4),

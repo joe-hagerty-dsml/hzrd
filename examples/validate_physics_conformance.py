@@ -224,6 +224,29 @@ class Claim:
     #: asserting something the model does not claim. The ratio is still
     #: reported, as a diagnostic rather than a requirement.
     index_required: bool = True
+    #: Set to the NAME OF THE UNWIRED INPUT when no weather scenario can
+    #: realise this contrast, so the comparison cannot discriminate however
+    #: the model behaves.
+    #:
+    #: This is not a way to retire an inconvenient failure. A claim marked
+    #: here is recorded as ``not-testable`` and ``validation.tiers`` sends
+    #: the whole hazard to T0 "NOT TESTABLE AS WIRED" - it can never
+    #: PROMOTE a hazard by removing a test, which is the only reason it is
+    #: safe to have at all.
+    #:
+    #: The live case: snow shedding's load claim. Its "no load" regime
+    #: carries ``precipitation_mm = 0.0`` at 2-11 C and still ends up with
+    #: the HIGHEST antecedent snow load of the three regimes - 2.40 kg/m2
+    #: mean against the loading regime's 2.04, loaded on 14.2 % of days
+    #: against 12.1 % - because
+    #: ``shedding_support_builder`` calls ``generate_mock_antecedent_snow``
+    #: UNCONDITIONALLY, outside the ``met is None`` branch. The load is a
+    #: day-of-year Gaussian times a correlated random field; no weather
+    #: reaches it. 6df9b58 wired temperature, radiation, wind and humidity
+    #: to the met frame and reported this claim as failing "in the PHYSICS,
+    #: not the blend" - but the physics was never asked, because the
+    #: variable the claim is ABOUT is identical by construction.
+    untestable: str = ""
 
 
 @dataclass
@@ -633,7 +656,17 @@ SUITES: tuple[Suite, ...] = (
             Claim("load_then_thaw", "no_load_thaw",
                   "there is nothing to shed without an accumulation, so a "
                   "warm snow-free spell must not outrank a thaw after a "
-                  "loading storm", ratio=3.0),
+                  "loading storm", ratio=3.0,
+                  untestable="antecedent_snow_load_support - "
+                             "shedding_support_builder calls "
+                             "generate_mock_antecedent_snow unconditionally, "
+                             "outside the 'met is None' branch, so the load "
+                             "is a day-of-year Gaussian times a random field "
+                             "and no weather scenario can change it. "
+                             "Measured: the precipitation_mm=0.0 regime "
+                             "carries the HIGHEST load of the three "
+                             "(2.40 vs 2.04 kg/m2 mean, loaded 14.2 % vs "
+                             "12.1 % of days)"),
         ),
     ),
     Suite(
@@ -972,6 +1005,11 @@ def evaluate(
             quantity = kind
             if kind == "index" and not claim.index_required:
                 quantity = "index-diagnostic"
+            # An untestable claim is recorded on EVERY quantity as
+            # not-testable: the comparison cannot discriminate at all, so
+            # neither the index nor the physical reading means anything.
+            if claim.untestable:
+                quantity = "not-testable"
             strong = scores[claim.stronger][column]
             weak = scores[claim.weaker][column]
             # A zero weaker side satisfies any ratio, which is the right
@@ -993,7 +1031,12 @@ def evaluate(
                 "weaker_value": weak,
                 "required_ratio": claim.ratio,
                 "observed_ratio": observed,
-                "because": claim.because,
+                # On a not-testable row the ACTIONABLE fact is which
+                # input is unwired, which is what tiers reports.
+                "because": (
+                    f"NOT TESTABLE - {claim.untestable}"
+                    if claim.untestable else claim.because
+                ),
                 "agrees": bool(agrees),
             })
     return pd.DataFrame(rows)
@@ -1069,6 +1112,7 @@ def main(argv: list[str] | None = None) -> int:
 
     wanted = set(args.hazard or [s.hazard for s in SUITES])
     failures = 0
+    blocked = 0
     for suite in SUITES:
         if suite.hazard not in wanted:
             continue
@@ -1105,6 +1149,18 @@ def main(argv: list[str] | None = None) -> int:
                         f"     {mark}  {row['stronger']} > {row['weaker']} "
                         f"(x{ratio}, needs x{row['required_ratio']:.1f})"
                     )
+        blocked_rows = table[table["quantity"] == "not-testable"]
+        for _, row in blocked_rows.iterrows():
+            ratio = (
+                "inf" if row["observed_ratio"] == float("inf")
+                else f"{row['observed_ratio']:.2f}"
+            )
+            print(
+                f"  -- NOT TESTABLE AS WIRED --\n"
+                f"     x{ratio}  {row['stronger']} > {row['weaker']} "
+                f"- no weather scenario can pose this claim; the model was "
+                f"never asked. {row['because'][14:]}"
+            )
         diagnostic = table[table["quantity"] == "index-diagnostic"]
         for _, row in diagnostic.iterrows():
             ratio = (
@@ -1141,12 +1197,22 @@ def main(argv: list[str] | None = None) -> int:
             # normalisation's behaviour as the model's.
             table.to_csv(target / "conformance.csv", index=False)
         print(f"  wrote {target / 'conformance.csv'}")
-        required = table[table["quantity"] != "index-diagnostic"]
+        required = table[
+            ~table["quantity"].isin(["index-diagnostic", "not-testable"])
+        ]
         failures += int((~required["agrees"]).sum())
+        blocked += len(blocked_rows)
 
     print("\n=== structurally blocked ===")
     write_blocked()
     print(f"\n{failures} claim(s) failed")
+    if blocked:
+        print(
+            f"{blocked} claim(s) NOT TESTABLE AS WIRED - counted "
+            "separately, because a claim no scenario can pose is an "
+            "unknown rather than a failure, and the hazard is held at "
+            "T0 until its input is wired"
+        )
     return 0
 
 

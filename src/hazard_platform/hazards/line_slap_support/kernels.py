@@ -44,10 +44,57 @@ def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def line_slap_probability(
-    ls_base: NDArray[np.float64], scale: float = 6.0, center: float = 0.5,
+    ls_base: NDArray[np.float64],
+    asymmetric_loading: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """``LS_prob(x,t) = σ(scale * (LS_base - center))``."""
-    return sigmoid(scale * (ls_base - center))
+    """Line-slap probability, GATED on an asymmetric release.
+
+    ``LS_prob(x,t) = A_asym(x,t) * LS_base(x,t)``
+
+    A CLASH NEEDS AN UNEVEN RELEASE. Subconductors clash because one of
+    them sheds its sleeve and the other does not, so the loaded one
+    rebounds into its neighbour; wind alone does not do it, however hard
+    it blows. An asymmetric release is therefore a NECESSARY condition,
+    and ``asymmetric_loading_support`` is exactly zero when none occurred.
+
+    MEASURED on the conformance fixture - a loading storm then a release,
+    against the same steady 11 m/s wind with nothing on the line::
+
+        quantity                        release   bare wind    ratio
+        asymmetric_loading_support       0.1437      0.0000      inf
+        antecedent_snow_state            0.0800      0.0000      inf
+        release_transition_support       0.3651      0.3660    0.998
+        dynamic_excitation_support       0.2838      0.2957    0.960
+        line_slap_probability            0.1037      0.1026    1.011
+
+    ``asymmetric_loading_support`` was the ONLY term that separated the
+    two regimes, and as one additive term of five at weight
+    ``a3_asymmetric_loading`` it could not outvote four wind and thermal
+    quantities that are high in both. So the model put a 10 % clash
+    probability on a bare conductor and separated a real release from
+    plain wind by 1.011x - which is to say not at all.
+
+    The gate is the asymmetry itself rather than a presence threshold, the
+    same form ``frost_heave.thaw_weakening_index`` uses for ice richness.
+    It does not double-count magnitude: ``line_slap_intensity`` multiplies
+    by the ICE AND SNOW LOAD, which is a different quantity from how
+    unevenly that load came off.
+
+    NO SIGMOID, for the reason eec7f5b removed three others: ``LS_base``
+    is a weighted mean of quantities already clipped to ``[0, 1]`` so it
+    is bounded by construction, and the squash only cost the zero -
+    ``sigma(6*(0-0.5))`` is 0.0474, a 4.7 % chance of a clash with no
+    release, no wind and no load at all.
+    """
+    base = np.clip(
+        np.nan_to_num(np.asarray(ls_base, dtype=np.float64)), 0.0, 1.0,
+    )
+    gate = np.clip(
+        np.nan_to_num(np.asarray(asymmetric_loading, dtype=np.float64)),
+        0.0, 1.0,
+    )
+    return np.clip(gate * base, 0.0, 1.0)
+
 
 
 def line_slap_intensity(

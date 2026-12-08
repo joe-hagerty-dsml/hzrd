@@ -117,7 +117,7 @@ class LineSlapSupportPipeline:
 
         # ── 3. Probability (Section 9) ────────────────────────────────────
         probability = line_slap_support_mod.compute_line_slap_probability(
-            baseline, cfg.probability,
+            baseline, al, cfg.probability,
         )
 
         # ── 4. Intensity (Section 9) ──────────────────────────────────────

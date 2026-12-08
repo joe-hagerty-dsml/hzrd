@@ -544,7 +544,27 @@ def compute_tier(
         # justification is in that row's ``because``; read it before
         # trusting any new one, since this is the only place a failing
         # ordering can sit without lowering a tier.
+        # A NOT-TESTABLE CLAIM BLOCKS THE HAZARD, it does not excuse it.
+        # Marking a claim untestable removes a test, so if that could ever
+        # raise a tier it would be the most dangerous mechanism in this
+        # module. It cannot: one such row sends the whole hazard to T0 with
+        # the unwired input named. Snow shedding is the live case - its
+        # antecedent load comes from a mock the met frame cannot reach, so
+        # its load claim asks a question the fixture cannot pose.
         if "quantity" in frame.columns:
+            untestable = frame[frame["quantity"] == "not-testable"]
+            if not untestable.empty:
+                why = (
+                    str(untestable["because"].iloc[0])
+                    if "because" in untestable.columns else ""
+                )
+                return TierResult(
+                    evidence.hazard, Tier.T0_UNVALIDATED,
+                    f"NOT TESTABLE AS WIRED: {len(untestable)} claim(s) "
+                    f"cannot be posed by any weather scenario - "
+                    f"{why.removeprefix('NOT TESTABLE - ')}",
+                    evidence.label, source=evidence.source,
+                )
             frame = frame[frame["quantity"] != "index-diagnostic"]
             if frame.empty:
                 return TierResult(

@@ -77,7 +77,14 @@ def compute_shedding_baseline(
         + w[3] * merged["load_instability"].fillna(0.0).values
         + w[4] * merged["retention_loss"].fillna(0.0).values
     )
-    shed_base = kernels.sigmoid(cfg.sigmoid_scale * (z - cfg.sigmoid_center))
+    # NO SQUASH. ``z`` is a weighted mean of five quantities already
+    # clipped to [0, 1] with weights normalised to sum to 1, so it is in
+    # [0, 1] by construction and the sigmoid bounded nothing - while
+    # costing the zero: at z=0 it returned sigma(5*(0-0.5)) = 0.0759, which
+    # the probability chain then turned into a 7.3 % chance of shedding
+    # snow off a bare conductor. Removed for the reason eec7f5b removed
+    # three others.
+    shed_base = z
     return pd.DataFrame({
         _H3: merged[_H3].values,
         _DATE: merged[_DATE].values,
