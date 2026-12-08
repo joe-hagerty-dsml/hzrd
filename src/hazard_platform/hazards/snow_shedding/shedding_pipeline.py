@@ -29,6 +29,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.snow_shedding.config import SnowSheddingModelConfig
 from hazard_platform.hazards.snow_shedding import (
@@ -44,6 +45,11 @@ from hazard_platform.hazards.snow_shedding import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: The cumulative window the INDEX weighs. The pipeline emits 3-, 7- and
+#: 30-day totals; only the 7-day one enters the composite, and its own
+#: ceiling is its length.
+_CUMULATIVE_INDEX_WINDOW_DAYS = 7
 
 _H3 = "h3_index_res9"
 _DATE = "date"
@@ -281,22 +287,45 @@ class SnowSheddingSupportPipeline:
         """Normalize 5 components and compute final support index."""
         hi = self.config.hazard_index
 
-        prob_n = kernels.min_max_normalize(
-            result["shedding_probability"].values.astype(np.float64))
-        int_n = kernels.min_max_normalize(
-            result["shedding_intensity"].values.astype(np.float64))
-        cum_n = kernels.min_max_normalize(
-            result["cumulative_shedding_opportunity_7d"].values.astype(np.float64))
-        chronic_n = kernels.min_max_normalize(
-            result["chronic_shedding_functional"].values.astype(np.float64))
-        anom_n = kernels.min_max_normalize(
-            result["shedding_anomaly"].values.astype(np.float64))
+        # FIXED REFERENCES, replacing min-max against the run's own
+        # extremes. Min-max made this index a statement about whichever
+        # cells and days happened to be in the call: two regimes scored in
+        # separate runs each had their own narrow spread stretched across
+        # [0, 1] and could not be compared at all. Measured for frost
+        # heave, wet-dry and galloping, that artefact alone turned six
+        # holding orderings into failures. Corrected for wind, ice, snow
+        # and soil by dcb7f9c and for those three by eec7f5b; this hazard
+        # never received it.
+        #
+        # Probability and intensity need no reference: both are already
+        # unit-interval quantities by construction - a probability, and
+        # that probability times a normalised load - so dividing by 1.0 is
+        # the honest identity rather than a chosen scale.
+        prob_n = result["shedding_probability"].to_numpy(dtype=np.float64)
+        int_n = result["shedding_intensity"].to_numpy(dtype=np.float64)
+        # A k-day rolling SUM of a [0, 1] intensity cannot exceed k, so the
+        # window length is the quantity's own ceiling rather than a choice -
+        # the same reference frost heave uses for its 30-day cycle count.
+        cum_n = _numerics.normalize_to_reference(
+            result["cumulative_shedding_opportunity_7d"].to_numpy(
+                dtype=np.float64,
+            ),
+            float(_CUMULATIVE_INDEX_WINDOW_DAYS),
+            label="snow_shedding cumulative_shedding_opportunity_7d",
+        )
+        # Both carry weight 0.0 and are left unnormalised: see
+        # ``config.HazardIndexConfig``. The chronic functional is an
+        # unbounded running cumsum with no fixed reference to divide by,
+        # and the anomaly is identically zero on this forcing.
+        chronic_n = result["chronic_shedding_functional"].to_numpy(
+            dtype=np.float64,
+        )
+        anom_n = result["shedding_anomaly"].to_numpy(dtype=np.float64)
 
         index_vals = kernels.shedding_hazard_index(
             prob_n, int_n, cum_n, chronic_n, anom_n,
             b1=hi.b1_probability, b2=hi.b2_intensity, b3=hi.b3_cumulative,
             b4=hi.b4_chronic, b5=hi.b5_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         clip = self.config.clipping
         result["snow_shedding_support_index"] = np.round(

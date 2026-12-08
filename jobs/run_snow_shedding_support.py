@@ -21,8 +21,18 @@ import datetime
 import logging
 import sys
 from pathlib import Path
+from typing import TypeVar
+
+import yaml
+from pydantic import BaseModel
 
 from hazard_platform.config.loader import load_domain_config
+from hazard_platform.features.snow_shedding_support.config import (
+    SheddingSupportConfig,
+)
+from hazard_platform.features.snow_shedding_support.shedding_support_builder import (
+    SheddingSupportPipeline,
+)
 from hazard_platform.hazards.snow_shedding.config import SnowSheddingModelConfig
 from hazard_platform.hazards.snow_shedding.shedding_forecast import (
     SnowSheddingForecastPropagator,
@@ -31,13 +41,8 @@ from hazard_platform.hazards.snow_shedding.shedding_pipeline import (
     SnowSheddingSupportPipeline,
 )
 from hazard_platform.hazards.snow_shedding.shedding_validation import (
-    report_to_qa_frame, validate_shedding_model_output,
-)
-from hazard_platform.features.snow_shedding_support.config import (
-    SheddingSupportConfig,
-)
-from hazard_platform.features.snow_shedding_support.shedding_support_builder import (
-    SheddingSupportPipeline,
+    report_to_qa_frame,
+    validate_shedding_model_output,
 )
 from hazard_platform.spatial.domain import build_domain_grid
 
@@ -46,6 +51,38 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+_C = TypeVar("_C", bound=BaseModel)
+
+
+def _load_cfg(cls: type[_C], path: Path) -> _C:
+    """Load a Pydantic config from a YAML file, or default if absent.
+
+    THIS JOB USED TO IGNORE BOTH ITS CONFIG FLAGS. ``--support-config`` and
+    ``--model-config`` were parsed, defaulted to real committed paths, and
+    then discarded: the body called ``SheddingSupportConfig()`` and
+    ``SnowSheddingModelConfig()``, so every value came from the class
+    defaults and editing either YAML had no effect whatsoever. A CLI flag is
+    an explicit promise that a file is read, which makes this the most
+    misleading form of the dead-config defect - worse than the hazard YAMLs
+    nothing claimed to load.
+
+    It is wired now, and that is safe to do because both files were measured
+    to be field-for-field identical to the defaults they shadowed, so
+    nothing moves today. Pydantic ignores unknown keys by default, so a
+    stale key stays silent; ``tests/unit/test_hazard_yaml_matches_config.py``
+    is what catches a YAML drifting from the model.
+    """
+    if not path or not Path(path).exists():
+        logger.warning("config %s not found; using %s defaults", path,
+                       cls.__name__)
+        return cls()
+    raw = yaml.safe_load(Path(path).read_text())
+    if isinstance(raw, dict) and len(raw) == 1:
+        inner = next(iter(raw.values()))
+        if isinstance(inner, dict):
+            raw = inner
+    return cls.model_validate(raw)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -72,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # ── Build the precursor tables via 5E ──────────────────────────────────
     domain = load_domain_config(args.domain_config)
-    support_cfg = SheddingSupportConfig()
+    support_cfg = _load_cfg(SheddingSupportConfig, args.support_config)
     grid = build_domain_grid(domain)
     pipe5e = SheddingSupportPipeline(domain, support_cfg)
     precursors = pipe5e.run(grid, args.start, args.end)
@@ -80,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     # Support (spatial) frame = the canonical grid (grid_cell_id, h3_res*, centroids).
     support_df = grid
 
-    model_cfg = SnowSheddingModelConfig()
+    model_cfg = _load_cfg(SnowSheddingModelConfig, args.model_config)
 
     # ── Run the requested forecast mode ────────────────────────────────────
     if args.mode == "historical":
