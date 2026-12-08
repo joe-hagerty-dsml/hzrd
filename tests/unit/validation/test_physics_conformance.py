@@ -578,16 +578,21 @@ class TestTheUntestableClaims:
                     suite.hazard, claim.untestable,
                 )
 
-    def test_the_untestable_list_is_pinned(self) -> None:
-        """One claim, in one hazard. Growth here means tests are being
-        retired rather than inputs wired."""
+    def test_nothing_is_marked_untestable_any_more(self) -> None:
+        """Snow shedding's load claim stood here until the load was wired.
+
+        ``shedding_support_builder`` now derives the antecedent sleeve from
+        the Snow hazard - SWE times a collection efficiency, run forward
+        with degree-day ablation - so a weather scenario reaches it and the
+        claim can be posed. The mechanism stays, because the next unwired
+        input will need it; an entry appearing here means a claim has
+        become unanswerable again rather than merely failing.
+        """
         marked = [
             (s.hazard, c.stronger, c.weaker)
             for s in P.SUITES for c in s.claims if c.untestable
         ]
-        assert marked == [
-            ("snow_shedding", "load_then_thaw", "no_load_thaw"),
-        ], marked
+        assert marked == [], marked
 
     def test_marking_a_claim_untestable_cannot_promote_a_hazard(
         self, tmp_path,
@@ -626,28 +631,31 @@ class TestTheUntestableClaims:
         assert "NOT TESTABLE AS WIRED" in result.reason
         assert "some_input_support" in result.reason
 
-    def test_the_mocked_load_is_still_unconditional(self) -> None:
-        """The code fact behind the one untestable claim.
+    def test_the_antecedent_load_is_driven_by_the_snow_hazard(self) -> None:
+        """The inverse of the test that used to stand here.
 
-        When someone wires ``antecedent_snow_load_support`` to the met
-        frame, this test fails - which is the signal to clear
-        ``untestable`` on the claim and let the model be judged.
+        It asserted the mock call was UNCONDITIONAL - the code fact behind
+        the untestable claim - and fired the moment the load was wired,
+        with the message to clear the flag. Now it guards the wiring: if
+        the derived path is removed, the load silently becomes a
+        day-of-year Gaussian again and every load claim stops meaning
+        anything, which is how this hazard spent two commits being
+        reported as a physics failure.
         """
         source = (
             Path(P.__file__).resolve().parents[1]
             / "src" / "hazard_platform" / "features" / "snow_shedding_support"
             / "shedding_support_builder.py"
         ).read_text()
-        assert "generate_mock_antecedent_snow" in source
-        # The call sits at a lower indent than the met-conditional block,
-        # i.e. it runs whether or not a met frame was supplied.
+        assert "_antecedent_snow_from_hazard(wet_snow_hazard" in source
+        # The mock remains as the fallback, but only inside the else.
         line = next(
             ln for ln in source.splitlines()
             if "generate_mock_antecedent_snow(" in ln and "def " not in ln
+            and "tables[" not in ln
         )
         indent = len(line) - len(line.lstrip())
-        assert indent <= 8, (
-            "the mock antecedent-snow call looks conditional now "
-            f"(indent {indent}); if it is driven by the met frame, clear "
-            "Claim.untestable on snow_shedding's load claim"
+        assert indent > 8, (
+            "the mock antecedent-snow call is unconditional again; the "
+            "antecedent load is no longer driven by the met frame"
         )

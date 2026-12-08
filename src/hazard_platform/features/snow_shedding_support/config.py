@@ -235,8 +235,42 @@ class SheddingForecastConfig(BaseModel):
 # ───────────────────────────────────────────────────────────────────────────
 
 
+class SleeveAccretionConfig(BaseModel):
+    """Standing wet-snow sleeve on the conductor, from the Snow hazard.
+
+    Feeds :func:`foundation.accretion.snow_sleeve_load_kg_m2`. CALIBRATION
+    STATUS: the degree-day melt factor is of the literature's order for an
+    exposed deposit and is NOT fitted to measured sleeve persistence, so
+    the load is a relative magnitude until it is checked against observed
+    conductor loads.
+    """
+
+    #: Degree-day ablation, kg/m2 per degree-day above the threshold.
+    #: Collection efficiency floor for DRY snow. Must not be zero: the
+    #: sticking efficiency contains the wet-snow band (0.0012 at -5 C), so
+    #: a zero floor says a cold storm loads nothing, which is the defect
+    #: ``snow_water_equivalent`` was corrected for.
+    dry_collection_floor: float = Field(default=0.25, ge=0.0, le=1.0)
+    melt_kg_m2_per_degree_day: float = Field(default=1.5, ge=0.0)
+    melt_threshold_c: float = 0.0
+    #: Matches ``SheddingIntensityConfig.load_saturation_kg_m2`` so the
+    #: ceiling of the recursion and the reference the index normalises
+    #: against cannot drift apart.
+    max_load_kg_m2: float = Field(default=40.0, gt=0.0)
+    #: Load above which the conductor counts as carrying a sleeve, for the
+    #: persistence counter only.
+    present_load_kg_m2: float = Field(default=0.1, gt=0.0)
+    #: Matches the mock's ``persistence_range_days`` upper bound, so the
+    #: derived and mocked paths produce the same-shaped column.
+    max_persistence_days: int = Field(default=14, ge=1)
+
+
 class SheddingSupportConfig(BaseModel):
     """Aggregate configuration for the full shedding support framework."""
+
+    sleeve: SleeveAccretionConfig = Field(
+
+        default_factory=SleeveAccretionConfig)
 
     units: SheddingUnitsConfig = Field(default_factory=SheddingUnitsConfig)
     antecedent: AntecedentSnowConfig = Field(default_factory=AntecedentSnowConfig)

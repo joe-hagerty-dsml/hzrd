@@ -146,3 +146,136 @@ class TestAccumulation:
     def test_mismatched_shapes_are_refused(self) -> None:
         with pytest.raises(ValueError, match="shape mismatch"):
             A.accumulate_radial_ice_mm(np.array([1.0, 2.0]), np.array([0.0]))
+
+
+@pytest.mark.unit
+class TestSnowSleeveLoad:
+    """The standing wet-snow sleeve, the ice recursion's sibling.
+
+    Written because ``antecedent_snow_load_support`` came from a mock the
+    met frame could not reach: the conformance regime with
+    ``precipitation_mm = 0.0`` carried the HIGHEST load of three, so the
+    claim "a warm snow-free spell must not outrank a thaw after a loading
+    storm" could not be posed at all and was reported as a physics failure.
+    """
+
+    def test_a_bare_conductor_stays_bare_however_warm(self) -> None:
+        got = A.snow_sleeve_load_kg_m2(
+            np.zeros((1, 4)), np.full((1, 4), 10.0),
+        )
+        assert np.all(got == 0.0)
+
+    def test_the_sleeve_persists_between_days_while_cold(self) -> None:
+        """The whole point of an ANTECEDENT load: it is the standing
+        deposit, not one day's snowfall."""
+        got = A.snow_sleeve_load_kg_m2(
+            np.array([[5.0, 0.0, 0.0]]), np.full((1, 3), -5.0),
+        )
+        assert got[0].tolist() == [5.0, 5.0, 5.0]
+
+    def test_it_melts_off_by_degree_days(self) -> None:
+        got = A.snow_sleeve_load_kg_m2(
+            np.array([[5.0, 0.0, 0.0]]),
+            np.array([[-5.0, 2.0, 10.0]]),
+            melt_kg_m2_per_degree_day=1.5,
+        )
+        # 5.0, then 5 - 1.5*2 = 2.0, then 2 - 1.5*10 floored at 0.
+        assert got[0] == pytest.approx([5.0, 2.0, 0.0])
+
+    def test_the_cap_binds_inside_the_recursion(self) -> None:
+        """Not a clip on the result: a capped day must carry forward AT the
+        cap, or the next day resumes from a load that never existed.
+
+        Same structure as ``frost_heave.cumulative_heave_step``.
+        """
+        got = A.snow_sleeve_load_kg_m2(
+            np.array([[30.0, 30.0, 0.0]]), np.full((1, 3), -5.0),
+            max_load_kg_m2=40.0,
+        )
+        assert got[0].tolist() == [30.0, 40.0, 40.0]
+
+    def test_each_cell_runs_its_own_recursion(self) -> None:
+        """A panel must not carry one cell's sleeve into the next."""
+        got = A.snow_sleeve_load_kg_m2(
+            np.array([[5.0, 0.0], [0.0, 0.0]]), np.full((2, 2), -5.0),
+        )
+        assert got[0].tolist() == [5.0, 5.0]
+        assert got[1].tolist() == [0.0, 0.0]
+
+    def test_invalid_parameters_raise(self) -> None:
+        with pytest.raises(ValueError, match="max_load_kg_m2"):
+            A.snow_sleeve_load_kg_m2(
+                np.zeros((1, 2)), np.zeros((1, 2)), max_load_kg_m2=0.0,
+            )
+        with pytest.raises(ValueError, match="shape mismatch"):
+            A.snow_sleeve_load_kg_m2(np.zeros((1, 3)), np.zeros((1, 2)))
+
+
+@pytest.mark.unit
+class TestSleeveCollectionEfficiency:
+    """A load must NOT be multiplied by the wet-snow band alone."""
+
+    def test_dry_snow_still_collects(self) -> None:
+        """THE DEFECT THIS EXISTS TO PREVENT, and I reintroduced it once.
+
+        ``sticking_efficiency`` contains ``wet_snow_temp_band``, which is
+        0.0012 at -5 C. Using it directly as the collection efficiency -
+        which the first version of the wiring did - gave the regime held at
+        -8 C for 240 days a sleeve of EXACTLY ZERO and the one that loads
+        then thaws a shedding probability of 0.00049, so both collapsed to
+        "there was no snow". It is the same defect
+        ``snow_water_equivalent`` was corrected for, where multiplying load
+        by that band left the composite near-blind to the 28 % of reported
+        snow events below -5 C.
+        """
+        assert A.sleeve_collection_efficiency(
+            np.array([0.0]), dry_floor=0.25,
+        )[0] == pytest.approx(0.25)
+
+    def test_wet_snow_collects_fully(self) -> None:
+        assert A.sleeve_collection_efficiency(
+            np.array([1.0]), dry_floor=0.25,
+        )[0] == pytest.approx(1.0)
+
+    def test_it_is_monotonic_in_the_sticking_efficiency(self) -> None:
+        """Wet snow must keep its advantage; the floor only stops the
+        dry case being zeroed."""
+        got = A.sleeve_collection_efficiency(np.linspace(0, 1, 11))
+        assert np.all(np.diff(got) > 0)
+
+    def test_a_zero_floor_reproduces_the_defect_and_is_allowed(self) -> None:
+        """Permitted so the artefact can be demonstrated, as
+        ``--separate-runs`` is for the normalisation one."""
+        assert A.sleeve_collection_efficiency(
+            np.array([0.0]), dry_floor=0.0,
+        )[0] == 0.0
+
+    def test_an_out_of_range_floor_raises(self) -> None:
+        with pytest.raises(ValueError, match="dry_floor"):
+            A.sleeve_collection_efficiency(np.ones(2), dry_floor=1.5)
+
+
+@pytest.mark.unit
+class TestSleevePersistenceDays:
+    def test_it_counts_up_while_the_sleeve_stands(self) -> None:
+        got = A.sleeve_persistence_days(np.array([[2.0, 2.0, 2.0]]))
+        assert got[0].tolist() == [1.0, 2.0, 3.0]
+
+    def test_it_resets_when_the_conductor_goes_bare(self) -> None:
+        """The clock is on THIS deposit; the next sleeve is a new one."""
+        got = A.sleeve_persistence_days(
+            np.array([[2.0, 2.0, 0.0, 2.0]]),
+        )
+        assert got[0].tolist() == [1.0, 2.0, 0.0, 1.0]
+
+    def test_it_caps(self) -> None:
+        got = A.sleeve_persistence_days(
+            np.full((1, 20), 5.0), max_days=14,
+        )
+        assert got[0].max() == 14.0
+
+    def test_a_trace_below_the_presence_threshold_is_bare(self) -> None:
+        got = A.sleeve_persistence_days(
+            np.array([[0.01, 0.01]]), present_load_kg_m2=0.1,
+        )
+        assert got[0].tolist() == [0.0, 0.0]
