@@ -656,17 +656,7 @@ SUITES: tuple[Suite, ...] = (
             Claim("load_then_thaw", "no_load_thaw",
                   "there is nothing to shed without an accumulation, so a "
                   "warm snow-free spell must not outrank a thaw after a "
-                  "loading storm", ratio=3.0,
-                  untestable="antecedent_snow_load_support - "
-                             "shedding_support_builder calls "
-                             "generate_mock_antecedent_snow unconditionally, "
-                             "outside the 'met is None' branch, so the load "
-                             "is a day-of-year Gaussian times a random field "
-                             "and no weather scenario can change it. "
-                             "Measured: the precipitation_mm=0.0 regime "
-                             "carries the HIGHEST load of the three "
-                             "(2.40 vs 2.04 kg/m2 mean, loaded 14.2 % vs "
-                             "12.1 % of days)"),
+                  "loading storm", ratio=3.0),
         ),
     ),
     Suite(

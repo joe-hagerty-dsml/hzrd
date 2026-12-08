@@ -14,9 +14,11 @@ from __future__ import annotations
 import datetime
 import logging
 
+import numpy as np
 import pandas as pd
 
 from hazard_platform.config.models import DomainConfig
+from hazard_platform.foundation import accretion as _accretion
 from hazard_platform.features.snow_shedding_support.config import (
     SheddingSupportConfig,
 )
@@ -180,6 +182,94 @@ def harmonized_from_met(met: pd.DataFrame) -> dict[str, pd.DataFrame]:
     }
 
 
+def _antecedent_snow_from_hazard(
+    wet_snow_hazard: pd.DataFrame | None,
+    cfg: SheddingSupportConfig,
+) -> pd.DataFrame | None:
+    """Standing conductor sleeve from the Snow hazard, or ``None``.
+
+    ``A(t) = SWE(t) * eta_stick(t)`` then
+    :func:`foundation.accretion.snow_sleeve_load_kg_m2`.
+
+    Both factors are taken from the Snow hazard rather than re-derived:
+    ``snow_water_equivalent_mm`` is the mass that fell (mm of water
+    equivalent, numerically kg/m^2) and ``sticking_efficiency`` is its
+    wet-snow band times an RH score times a wind bell. Recomputing either
+    here would be a second place for the phase partition to disagree with
+    itself - the defect class that gave four hazards a constant 75 %
+    humidity.
+
+    Returns ``None`` when no snow hazard was supplied, or when the frame
+    is a PARTIAL one that cannot support the derivation - the
+    ``snow_baseline`` branch below is reached with a two-column frame on
+    purpose, so a partial frame is a legitimate input shape here rather
+    than an error.
+
+    It warns loudly in that case instead of defaulting quietly, because
+    the failure mode to avoid is a silently absent
+    ``sticking_efficiency`` making every sleeve zero, which would read as
+    "it never snowed" rather than "the load was never derived".
+    """
+    if wet_snow_hazard is None or len(wet_snow_hazard) == 0:
+        return None
+    needed = ("snow_water_equivalent_mm", "sticking_efficiency",
+              "mean_temperature")
+    missing = [c for c in needed if c not in wet_snow_hazard.columns]
+    if missing:
+        logger.warning(
+            "snow hazard frame has no %s, so the antecedent sleeve cannot "
+            "be derived from it and the MOCK load is used instead - no "
+            "weather scenario will reach it. Pass a full snow gold frame "
+            "to drive the load from the met.", missing,
+        )
+        return None
+    frame = wet_snow_hazard[[_H3, _DATE, *needed]].copy()
+    # NORMALISE THE JOIN KEY. The snow hazard emits ``date`` as a STRING
+    # while every table in this builder uses ``datetime.date``; the
+    # ``snow_baseline`` branch below was matching zero rows for exactly
+    # this reason, silently, until 6df9b58.
+    frame[_DATE] = pd.to_datetime(frame[_DATE]).dt.date
+    frame = frame.sort_values([_H3, _DATE]).reset_index(drop=True)
+
+    acc = cfg.sleeve
+    loads, days = [], []
+    # Per cell, because the recursion is sequential in time and a panel
+    # would otherwise carry one cell's sleeve into the next.
+    for _, group in frame.groupby(_H3, sort=False):
+        # SWE times a COLLECTION efficiency, not the sticking efficiency
+        # directly: the latter contains the wet-snow band, which is 0.0012
+        # at -5 C, so using it here said a -8 C storm loads nothing. See
+        # ``sleeve_collection_efficiency``.
+        gain = (
+            group["snow_water_equivalent_mm"].to_numpy(dtype=np.float64)
+            * _accretion.sleeve_collection_efficiency(
+                group["sticking_efficiency"].to_numpy(dtype=np.float64),
+                dry_floor=acc.dry_collection_floor,
+            )
+        )
+        standing = _accretion.snow_sleeve_load_kg_m2(
+            gain,
+            group["mean_temperature"].to_numpy(dtype=np.float64),
+            melt_kg_m2_per_degree_day=acc.melt_kg_m2_per_degree_day,
+            melt_threshold_c=acc.melt_threshold_c,
+            max_load_kg_m2=acc.max_load_kg_m2,
+        )
+        loads.append(standing)
+        days.append(
+            _accretion.sleeve_persistence_days(
+                standing,
+                present_load_kg_m2=acc.present_load_kg_m2,
+                max_days=acc.max_persistence_days,
+            )
+        )
+    return pd.DataFrame({
+        _H3: frame[_H3].to_numpy(),
+        _DATE: frame[_DATE].to_numpy(),
+        "antecedent_snow_load_kg_m2": np.round(np.concatenate(loads), 2),
+        "antecedent_persistence_days": np.concatenate(days).astype(int),
+    })
+
+
 class SheddingSupportPipeline:
     """Orchestrates the full shedding support precursor pipeline.
 
@@ -275,8 +365,31 @@ class SheddingSupportPipeline:
                 grid, self.domain, cfg.mock, start_date, end_date)
 
         # ── 2. Antecedent snow state ──────────────────────────────────────
-        tables["antecedent_snow_load_support"] = generate_mock_antecedent_snow(
-            grid, self.domain, cfg.mock, start_date, end_date)
+        # FROM THE SNOW HAZARD WHEN WE HAVE ONE. This call used to be
+        # UNCONDITIONAL - outside the met branch above - so the antecedent
+        # load was a day-of-year Gaussian times a correlated random field
+        # whatever the weather did. 6df9b58 wired temperature, radiation,
+        # wind and humidity to the met frame and left the one input a
+        # shedding hazard is actually ABOUT.
+        #
+        # What that cost: the conformance regime carrying
+        # ``precipitation_mm = 0.0`` at 2-11 C ended up with the HIGHEST
+        # load of three - 2.40 against 2.04 kg/m2 mean, loaded on 14.2 % of
+        # days against 12.1 % - so the claim "a warm snow-free spell must
+        # not outrank a thaw after a loading storm" could not be posed at
+        # all, and was reported as a physics failure for two commits.
+        snow_load = _antecedent_snow_from_hazard(wet_snow_hazard, cfg)
+        if snow_load is not None:
+            tables["antecedent_snow_load_support"] = snow_load
+            logger.info(
+                "shedding support: antecedent snow load from the SNOW "
+                "HAZARD (%d rows), not the mock generator", len(snow_load),
+            )
+        else:
+            tables["antecedent_snow_load_support"] = (
+                generate_mock_antecedent_snow(
+                    grid, self.domain, cfg.mock, start_date, end_date)
+            )
 
         if wet_snow_hazard is not None and len(wet_snow_hazard) > 0:
             # Consume upstream wet snow hazard baseline
