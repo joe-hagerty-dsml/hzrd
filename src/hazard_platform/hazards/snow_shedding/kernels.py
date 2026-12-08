@@ -45,23 +45,75 @@ def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:
     return _numerics_kernels.logistic(z)
 
 
+def load_presence_gate(
+    antecedent_load_kg_m2: NDArray[np.float64],
+    *,
+    presence_load_kg_m2: float,
+) -> NDArray[np.float64]:
+    """Whether the conductor carries a load to shed at all, in ``[0, 1]``.
+
+    ``G = clip(L / L_presence, 0, 1)``
+
+    A PRESENCE indicator, not a magnitude: it saturates at a load small
+    enough to be sheddable, so every genuinely loaded day reads 1.0 and
+    only the empty ones are damped. Magnitude belongs to
+    :func:`shedding_intensity`, which multiplies by the load normalised
+    against ``load_saturation_kg_m2``; using magnitude here too would
+    count it twice.
+    """
+    if presence_load_kg_m2 <= 0.0:
+        raise ValueError("presence_load_kg_m2 must be positive")
+    load = np.maximum(
+        np.nan_to_num(np.asarray(antecedent_load_kg_m2, dtype=np.float64)), 0.0,
+    )
+    return np.clip(load / presence_load_kg_m2, 0.0, 1.0)
+
+
 def shedding_probability(
     shed_base: NDArray[np.float64],
-    scale: float = 6.0, center: float = 0.5,
+    load_presence: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Shedding probability support (Section 9).
+    """Shedding probability support (Section 9), GATED on the load.
 
-    ``Shed_prob(x,t) = σ(scale * (Shed_base(x,t) - center))``
+    ``Shed_prob(x,t) = G_presence(x,t) * Shed_base(x,t)``
 
-    Args:
-        shed_base: Baseline shedding favorability in [0,1].
-        scale: Sigmoid slope.
-        center: Sigmoid center.
+    YOU CANNOT SHED A LOAD YOU DO NOT HAVE. An antecedent load is a
+    NECESSARY condition for a release, and only one of the five terms
+    behind ``Shed_base`` knows whether any snow is present
+    (``load_instability``, weight 0.20). The other 0.80 - the temperature,
+    radiation and wind triggers and the retention loss - describe weather
+    that WOULD release a load if one existed, and all of them peak in warm
+    sunny conditions, which is exactly when there is nothing on the line.
 
-    Returns:
-        Bounded [0,1] shedding probability support.
+    MEASURED on the conformance fixture, a warm snow-free spell outranked
+    a thaw following a loading storm::
+
+        quantity                      load_then_thaw  no_load_thaw  ratio
+        load_instability                     0.1166        0.0993   1.175
+        retention_loss                       0.1689        0.2512   0.673
+        shedding_baseline                    0.2044        0.2542   0.804
+        shedding_probability                 0.1489        0.1904   0.782
+
+    ``load_instability`` was the ONLY term that ordered the two regimes
+    correctly, and at 0.20 it could not outvote the rest.
+
+    NO SIGMOID. This was ``σ(scale * (Shed_base - center))`` with
+    ``center=0.5``, and ``Shed_base`` was itself a squashed weighted mean,
+    so the chain had a FLOOR: with every trigger and the load at exactly
+    zero it returned ``σ(5*(0-0.5)) = 0.0759`` and then
+    ``σ(6*(0.0759-0.5)) = 0.0728`` - a 7.3 % chance of snow coming off a
+    conductor carrying no snow. Both squashes are gone, for the reason
+    eec7f5b removed three others: a weighted mean of quantities already
+    clipped to ``[0, 1]`` is bounded by construction, so the sigmoid
+    bounded nothing and only cost the zero.
     """
-    return sigmoid(scale * (shed_base - center))
+    base = np.clip(
+        np.nan_to_num(np.asarray(shed_base, dtype=np.float64)), 0.0, 1.0,
+    )
+    gate = np.clip(
+        np.nan_to_num(np.asarray(load_presence, dtype=np.float64)), 0.0, 1.0,
+    )
+    return np.clip(gate * base, 0.0, 1.0)
 
 
 def shedding_intensity(

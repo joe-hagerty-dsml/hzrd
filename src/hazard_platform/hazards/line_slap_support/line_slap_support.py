@@ -19,13 +19,24 @@ _DATE = "date"
 
 
 def compute_line_slap_probability(
-    baseline: pd.DataFrame, cfg: LineSlapProbabilityConfig,
+    baseline: pd.DataFrame,
+    asymmetric_loading: pd.DataFrame,
+    cfg: LineSlapProbabilityConfig,
 ) -> pd.DataFrame:
-    """``LS_prob = σ(scale * (LS_base - center))`` (Section 9)."""
-    base = baseline["line_slap_baseline"].fillna(0.0).clip(0.0, 1.0).values
-    prob = kernels.line_slap_probability(base, cfg.sigmoid_scale, cfg.sigmoid_center)
+    """``LS_prob = A_asym * LS_base`` (Section 9).
+
+    Gated on the asymmetric release, because a clash needs one. See
+    :func:`kernels.line_slap_probability`.
+    """
+    merged = baseline.merge(
+        asymmetric_loading[[_H3, _DATE, "asymmetric_loading_support"]],
+        on=[_H3, _DATE], how="left",
+    )
+    base = merged["line_slap_baseline"].fillna(0.0).clip(0.0, 1.0).values
+    asym = merged["asymmetric_loading_support"].fillna(0.0).values
+    prob = kernels.line_slap_probability(base, asym)
     return pd.DataFrame({
-        _H3: baseline[_H3].values, _DATE: baseline[_DATE].values,
+        _H3: merged[_H3].values, _DATE: merged[_DATE].values,
         "line_slap_probability": np.clip(prob, 0.0, 1.0).round(4),
     })
 

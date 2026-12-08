@@ -58,13 +58,22 @@ class SheddingBaselineConfig(BaseModel):
 
 
 class SheddingProbabilityConfig(BaseModel):
-    """Shedding probability sigmoid configuration.
+    """Shedding probability configuration.
 
-    ``Shed_prob(x,t) = σ(scale * (Shed_base - center))``
+    ``Shed_prob(x,t) = G_presence(x,t) * Shed_base(x,t)``
     """
 
-    sigmoid_scale: float = Field(default=6.0, gt=0.0)
-    sigmoid_center: float = 0.5
+    #: Load at which the presence gate saturates, kg/m2. A PRESENCE
+    #: threshold, not a magnitude: above it every day reads 1.0 and only
+    #: the near-empty conductors are damped, because magnitude is already
+    #: carried by ``SheddingIntensityConfig.load_saturation_kg_m2`` (40.0)
+    #: and counting it twice would make intensity quadratic in the load.
+    #: 1.0 kg/m2 over a span is a visible sleeve of snow and is sheddable;
+    #: below that there is nothing to come off.
+    presence_load_kg_m2: float = Field(default=1.0, gt=0.0)
+    # ``sigmoid_scale``/``sigmoid_center`` are GONE: the squash bounded an
+    # already-bounded weighted mean and gave the chain a 0.0728 floor at
+    # zero forcing. See ``kernels.shedding_probability``.
 
 
 class SheddingIntensityConfig(BaseModel):

@@ -131,7 +131,9 @@ class SnowSheddingSupportPipeline:
 
         # ── 3. Probability (Section 9) ────────────────────────────────────
         probability = shedding_support_mod.compute_shedding_probability(
-            baseline, cfg.probability,
+            baseline,
+            precursors["antecedent_snow_load_support"],
+            cfg.probability,
         )
 
         # ── 4. Intensity (Section 9) ──────────────────────────────────────

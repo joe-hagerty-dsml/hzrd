@@ -27,15 +27,53 @@ class TestSigmoid:
 
 
 class TestProbability:
+    """Gated on an asymmetric release, because a clash needs one.
+
+    These two passed throughout the period when a bare conductor in a
+    steady 11 m/s wind carried a 10 % clash probability, because neither
+    fed an asymmetry - the signature took only ``ls_base``, so there was
+    none to feed. Bounded and monotonic in the wrong variables.
+    """
+
     def test_bounded(self):
         base = np.linspace(0.0, 1.0, 20)
-        r = kernels.line_slap_probability(base)
+        r = kernels.line_slap_probability(base, np.ones(20))
         assert (r >= 0).all() and (r <= 1).all()
 
-    def test_monotonic(self):
+    def test_monotonic_in_the_base_given_an_asymmetric_release(self):
         base = np.linspace(0.0, 1.0, 20)
-        r = kernels.line_slap_probability(base)
+        r = kernels.line_slap_probability(base, np.ones(20))
         assert np.all(np.diff(r) > 0)
+
+    def test_no_asymmetric_release_means_no_clash(self):
+        """THE DEFECT, pinned. Wind alone does not make subconductors clash.
+
+        Measured before the gate: a real release and plain wind were
+        separated by 1.011x on this quantity, while
+        ``asymmetric_loading_support`` itself was 0.1437 against exactly
+        0.0 - the only one of five baseline terms that could tell them
+        apart, outvoted by four wind and thermal quantities.
+        """
+        r = kernels.line_slap_probability(np.ones(5), np.zeros(5))
+        assert np.all(r == 0.0)
+
+    def test_zero_base_means_no_clash_however_asymmetric(self):
+        """And the floor the squash used to leave: sigma(6*(0-0.5)) = 0.0474."""
+        r = kernels.line_slap_probability(np.zeros(5), np.ones(5))
+        assert np.all(r == 0.0)
+
+    def test_it_scales_with_how_uneven_the_release_was(self):
+        """The gate is the asymmetry itself, not a presence threshold.
+
+        Same form ``frost_heave.thaw_weakening_index`` uses for ice
+        richness. No double-count: ``line_slap_intensity`` scales by the
+        ice and snow LOAD, a different quantity from how unevenly it came
+        off.
+        """
+        r = kernels.line_slap_probability(
+            np.full(3, 0.8), np.array([0.0, 0.5, 1.0]),
+        )
+        assert r == pytest.approx([0.0, 0.4, 0.8])
 
 
 class TestIntensity:
