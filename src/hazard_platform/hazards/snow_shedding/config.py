@@ -48,8 +48,11 @@ class SheddingBaselineConfig(BaseModel):
     a3_wind: float = 0.20
     a4_load_instability: float = 0.20
     a5_retention_loss: float = 0.15
-    sigmoid_scale: float = Field(default=5.0, gt=0.0)
-    sigmoid_center: float = 0.5
+    # ``sigmoid_scale``/``sigmoid_center`` are GONE. The baseline squash was
+    # removed with the probability one: ``z`` is a weighted mean of five
+    # [0, 1] terms over weights summing to 1, so it was already bounded, and
+    # the squash left a 0.0759 floor that the probability chain turned into
+    # 0.0728 - a 7.3 % chance of snow leaving a bare conductor.
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -155,20 +158,49 @@ class ChronicConfig(BaseModel):
 
 
 class HazardIndexConfig(BaseModel):
-    """Weights + sigmoid parameters for the final support index.
+    """Weights for the final support index.
 
-    ``H = σ(b1*prob_n + b2*int_n + b3*cum_n + b4*D_n + b5*anom_n)``
+    ``H = b1*prob_n + b2*int_n + b3*cum_n + b4*D_n + b5*anom_n``
 
     Weights are normalized internally if they do not sum to 1.0.
     """
 
-    b1_probability: float = 0.30
+    #: Carries the 0.25 freed by zeroing the chronic and anomaly terms, so
+    #: the weights still sum to 1.0.
+    b1_probability: float = 0.55
     b2_intensity: float = 0.25
     b3_cumulative: float = 0.20
-    b4_chronic: float = 0.10
-    b5_anomaly: float = 0.15
-    sigmoid_scale: float = Field(default=6.0, gt=0.0)
-    sigmoid_center: float = 0.5
+    #: ZEROED, structurally. ``chronic_shedding_functional`` is
+    #: ``cumsum(Shed_int^kappa)`` - an UNBOUNDED running cumsum, so it is
+    #: monotone in the LENGTH OF THE RECORD and has no fixed reference to
+    #: normalise against: its scale is set by how many days were asked
+    #: for, not by any physical quantity. Min-max hid that by rescaling it
+    #: per run; measured on the conformance fixture it reached 1.05 - above
+    #: the unit interval every other term lives in - and it ranked a warm
+    #: snow-free spell ABOVE a thaw after a loading storm, 1.05 to 0.60,
+    #: because that cell had simply been accumulating longer.
+    #:
+    #: Wind's ``fatigue_damage`` was dropped for exactly this after being
+    #: measured as "time since record start", and frost heave, galloping
+    #: and wet-dry lost the same term to eec7f5b.
+    b4_chronic: float = 0.0
+    #: ZEROED. Two independent reasons, either sufficient.
+    #:
+    #: It is IDENTICALLY ZERO on this forcing - 0.00000 in every regime of
+    #: the conformance fixture - so 0.15 of the index weight was carried
+    #: by a term that could not move the answer at all, diluting every
+    #: other term by 15 % for nothing.
+    #:
+    #: And an anomaly is the wrong SHAPE for this index regardless: it is
+    #: a value minus its own climatology, so a cell that is permanently
+    #: severe scores zero while a mild cell having a less-mild day scores
+    #: positive. Blended into an index meant to read as absolute severity
+    #: it works directly against it - measured, the ``*_anomaly`` term
+    #: INVERTED every ordering claim in all three hazards tested for it.
+    b5_anomaly: float = 0.0
+    # ``sigmoid_scale``/``sigmoid_center`` are GONE: the squash bounded an
+    # already-bounded weighted mean and put a 0.0474 floor under a cell
+    # with every term at zero. See ``kernels.shedding_hazard_index``.
 
 
 # ───────────────────────────────────────────────────────────────────────────

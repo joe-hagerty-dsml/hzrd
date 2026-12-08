@@ -261,3 +261,90 @@ class TestPartialWindows:
                 x, window=7, threshold=0.5,
             )[6:],
         )
+
+
+class TestHazardIndexComposition:
+    """The five index terms, which carried every pre-eec7f5b defect.
+
+    This hazard never received the corrections applied to seven others:
+    per-run min-max on all five terms, an unbounded chronic cumsum, an
+    anomaly term that is identically zero, and a final sigmoid squash.
+    """
+
+    def test_zero_forcing_returns_exactly_zero(self):
+        """What the squash cost: sigma(6*(0-0.5)) = 0.0474.
+
+        A cell with every term at zero used to read 4.7 % hazard.
+        """
+        z = kernels.shedding_hazard_index(
+            np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3),
+        )
+        assert np.all(z == 0.0)
+
+    def test_full_forcing_returns_one(self):
+        """Removing the squash must not cost the top of the range either."""
+        z = kernels.shedding_hazard_index(
+            np.ones(3), np.ones(3), np.ones(3), np.ones(3), np.ones(3),
+        )
+        assert z == pytest.approx(np.ones(3))
+
+    def test_it_is_a_weighted_mean_of_its_terms(self):
+        z = kernels.shedding_hazard_index(
+            np.array([1.0]), np.array([0.0]), np.array([0.0]),
+            np.array([0.0]), np.array([0.0]),
+            b1=0.55, b2=0.25, b3=0.20, b4=0.0, b5=0.0,
+        )
+        assert z[0] == pytest.approx(0.55)
+
+    def test_the_dead_sigmoid_parameters_are_gone(self):
+        """A knob that looks live and is not misleads whoever tunes next."""
+        from hazard_platform.hazards.snow_shedding.config import (
+            HazardIndexConfig,
+            SheddingBaselineConfig,
+            SheddingProbabilityConfig,
+        )
+
+        for cls in (HazardIndexConfig, SheddingBaselineConfig,
+                    SheddingProbabilityConfig):
+            cfg = cls()
+            assert not hasattr(cfg, "sigmoid_scale"), cls.__name__
+            assert not hasattr(cfg, "sigmoid_center"), cls.__name__
+        with pytest.raises(TypeError):
+            kernels.shedding_hazard_index(
+                np.zeros(2), np.zeros(2), np.zeros(2), np.zeros(2),
+                np.zeros(2), scale=6.0, center=0.5,
+            )
+
+    def test_the_chronic_and_anomaly_terms_carry_no_weight(self):
+        """Both are structurally unusable, for different reasons.
+
+        The chronic functional is an unbounded ``cumsum``, so it is monotone
+        in the LENGTH OF THE RECORD - measured, it reached 1.05, above the
+        unit interval every other term lives in, and ranked a warm snow-free
+        spell above a thaw after a loading storm purely because that cell had
+        accumulated longer. The anomaly was identically 0.00000 in every
+        regime, so 0.15 of the weight could not move the answer at all.
+        """
+        from hazard_platform.hazards.snow_shedding.config import (
+            HazardIndexConfig,
+        )
+
+        hi = HazardIndexConfig()
+        assert hi.b4_chronic == 0.0
+        assert hi.b5_anomaly == 0.0
+        # The freed weight moved to the physical term, not out of the model.
+        weights = [hi.b1_probability, hi.b2_intensity, hi.b3_cumulative,
+                   hi.b4_chronic, hi.b5_anomaly]
+        assert sum(weights) == pytest.approx(1.0)
+        assert hi.b1_probability == pytest.approx(0.55)
+
+    def test_an_unbounded_chronic_value_cannot_reach_the_index(self):
+        """Its weight is zero, so even a value of 50 changes nothing.
+
+        Pinned because the term is still EMITTED - it is a legitimate
+        diagnostic - and only its index weight was removed.
+        """
+        args = (np.array([0.2]), np.array([0.2]), np.array([0.2]))
+        low = kernels.shedding_hazard_index(*args, np.array([0.0]), np.zeros(1))
+        high = kernels.shedding_hazard_index(*args, np.array([50.0]), np.zeros(1))
+        assert low[0] == pytest.approx(high[0])

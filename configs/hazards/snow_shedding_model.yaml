@@ -19,13 +19,14 @@ snow_shedding_model:
     a3_wind: 0.20
     a4_load_instability: 0.20
     a5_retention_loss: 0.15
-    sigmoid_scale: 5.0
-    sigmoid_center: 0.5
 
-  # Shedding probability sigmoid (Section 9).
+  # Shedding probability (Section 9): Shed_prob = G_presence * Shed_base.
+  # GATED on the antecedent load, because there is nothing to shed without
+  # one. A PRESENCE threshold, not a magnitude - magnitude is carried by
+  # intensity.load_saturation_kg_m2 below, and counting it twice would make
+  # intensity quadratic in the load.
   probability:
-    sigmoid_scale: 6.0
-    sigmoid_center: 0.5
+    presence_load_kg_m2: 1.0
 
   # Shedding intensity normalization (Section 9). Two methods:
   #   - "min_max"     : global min/max of the input load series
@@ -59,13 +60,11 @@ snow_shedding_model:
   # Final hazard / support index (Section 14).
   # Weights are renormalized internally if they do not sum to 1.
   hazard_index:
-    b1_probability: 0.30
+    b1_probability: 0.55
     b2_intensity: 0.25
     b3_cumulative: 0.20
-    b4_chronic: 0.10
-    b5_anomaly: 0.15
-    sigmoid_scale: 6.0
-    sigmoid_center: 0.5
+    b4_chronic: 0.0
+    b5_anomaly: 0.0
 
   # Forecast propagation (Section 15).
   forecast:

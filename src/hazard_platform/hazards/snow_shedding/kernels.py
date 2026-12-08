@@ -311,17 +311,29 @@ def shedding_hazard_index(
     cum_n: NDArray[np.float64],
     chronic_n: NDArray[np.float64],
     anom_n: NDArray[np.float64],
-    b1: float = 0.30, b2: float = 0.25, b3: float = 0.20,
-    b4: float = 0.10, b5: float = 0.15,
-    scale: float = 6.0, center: float = 0.5,
+    b1: float = 0.55, b2: float = 0.25, b3: float = 0.20,
+    b4: float = 0.0, b5: float = 0.0,
 ) -> NDArray[np.float64]:
     """Final snow shedding support index (Section 14).
 
-    ``H = σ(scale * (z - center))`` with
-
-    ``z = b1*prob_n + b2*int_n + b3*cum_n + b4*chronic_n + b5*anom_n``
+    ``H = b1*prob_n + b2*int_n + b3*cum_n + b4*chronic_n + b5*anom_n``
 
     Weights are renormalized internally so they sum to 1.
+
+    NO LOGISTIC SQUASH. This ended in ``sigma(scale * (z - center))`` with
+    ``center=0.5``, so a cell with EVERY term exactly zero read
+    ``σ(6*(0-0.5)) = 0.0474``. Removed for the reason eec7f5b removed it
+    from three other indices: ``z`` is a weighted mean of quantities
+    already clipped to ``[0, 1]`` divided by weights summing to 1, so it
+    is bounded by construction and the squash bounded nothing. It also
+    destroyed the dynamic range - these terms span a few hundredths on
+    real forcing while ``center`` sat at 0.5, so the sigmoid operated
+    entirely in its flat lower tail.
+
+    ``b4`` and ``b5`` default to ZERO; see
+    ``config.HazardIndexConfig`` for why the chronic and anomaly terms
+    cannot carry weight. Their 0.25 moved to ``b1``, keeping the sum at
+    1.0.
     """
     def _safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.where(np.isnan(a), 0.0, a)
@@ -334,7 +346,7 @@ def shedding_hazard_index(
         w[0] * _safe(prob_n) + w[1] * _safe(int_n) + w[2] * _safe(cum_n)
         + w[3] * _safe(chronic_n) + w[4] * _safe(anom_n)
     )
-    return sigmoid(scale * (z - center))
+    return np.clip(z, 0.0, 1.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
