@@ -256,6 +256,106 @@ class TestLoadInstability:
         assert (out["load_instability_support"].iloc[1]
                 > out["load_instability_support"].iloc[0])
 
+    def _temps(self, cell, values):
+        start = datetime.date(2021, 1, 1)
+        return pd.DataFrame([
+            {"h3_index_res9": cell,
+             "date": start + datetime.timedelta(days=i),
+             "temperature_max_c": v}
+            for i, v in enumerate(values)
+        ])
+
+    def test_a_cold_well_bonded_sleeve_is_stable_however_heavy(self, clip):
+        """THE NAMING DEFECT, pinned.
+
+        This quantity was ``w_state*baseline + w_load*load +
+        w_pers*persistence`` - three measures of how much snow is up there
+        and how long, and none of whether it is prone to let go. So the
+        most STABLE configuration there is, a heavy sleeve frozen hard on
+        for a fortnight, scored the MAXIMUM instability. Measured on the
+        conformance regimes it inverted the claim it most needed to serve,
+        0.372 against 0.617 for a conductor that never warms.
+        """
+        rsb, asl = self._make("a", [40.0, 40.0], [0.9, 0.9], [14, 14])
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(), clip,
+            max_temperature=self._temps("a", [-8.0, -20.0]),
+        )
+        assert (out["load_instability_support"] == 0.0).all()
+
+    def test_a_warm_loaded_sleeve_is_unstable(self, clip):
+        rsb, asl = self._make("a", [40.0], [0.9], [0])
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(), clip,
+            max_temperature=self._temps("a", [1.0]),
+        )
+        assert out["load_instability_support"].iloc[0] > 0.0
+
+    def test_no_load_means_no_instability_however_warm(self, clip):
+        """The second sign error, found by measuring the first fix.
+
+        With the bond correction in but ``state_weight`` still at 0.35, the
+        snow-FREE regime came out the MOST unstable of three - 0.112
+        against a loaded one's 0.035 - because ``radial_snow_baseline`` is
+        the snow hazard's favourability, not a load on this conductor, and
+        reads 0.225 with nothing on the line. A hazard index has no place
+        in a force balance.
+        """
+        rsb, asl = self._make("a", [0.0], [0.9], [0])
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(), clip,
+            max_temperature=self._temps("a", [10.0]),
+        )
+        assert out["load_instability_support"].iloc[0] == 0.0
+
+    def test_sintering_makes_an_older_sleeve_more_stable(self, clip):
+        """The sign of persistence is REVERSED, not merely removed.
+
+        Snow sinters: a deposit that has sat through a fortnight has
+        bonded, settled and refrozen into something harder to dislodge.
+        The old term made it easier.
+        """
+        rsb, asl = self._make("a", [40.0, 40.0], [0.9, 0.9], [0, 14])
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(), clip,
+            max_temperature=self._temps("a", [1.0, 1.0]),
+        )
+        fresh, aged = out["load_instability_support"]
+        assert aged < fresh
+
+    def test_age_never_makes_a_sleeve_perfectly_safe(self, clip):
+        """``sinter_floor``: the damping is bounded away from zero."""
+        rsb, asl = self._make("a", [40.0], [0.9], [14])
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(sinter_strength=1.0), clip,
+            max_temperature=self._temps("a", [5.0]),
+        )
+        assert out["load_instability_support"].iloc[0] > 0.0
+
+    def test_it_rises_with_temperature_through_the_bond_band(self, clip):
+        rsb, asl = self._make("a", [40.0] * 4, [0.9] * 4, [0] * 4)
+        out = compute_load_instability_support(
+            rsb, asl, LoadInstabilityConfig(), clip,
+            max_temperature=self._temps("a", [-4.0, -2.0, -1.0, 0.0]),
+        )
+        v = out["load_instability_support"].to_numpy()
+        assert v[0] == 0.0 and v[1] == 0.0
+        assert v[2] > 0.0
+        assert v[3] > v[2]
+
+    def test_omitting_the_temperature_warns_rather_than_defaulting(
+        self, clip, caplog,
+    ) -> None:
+        """A silent fallback would reinstate the defect without saying so."""
+        import logging
+
+        rsb, asl = self._make("a", [40.0], [0.9], [14])
+        with caplog.at_level(logging.WARNING):
+            compute_load_instability_support(
+                rsb, asl, LoadInstabilityConfig(), clip,
+            )
+        assert any("bond weakness" in r.message for r in caplog.records)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Retention loss

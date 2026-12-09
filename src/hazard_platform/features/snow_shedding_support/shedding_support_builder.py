@@ -476,6 +476,9 @@ class SheddingSupportPipeline:
             tables["radial_snow_baseline_support"],
             tables["antecedent_snow_load_support"],
             cfg.load_instability, clip,
+            # The bond state, without which "instability" is only a
+            # measure of how much snow is up there.
+            max_temperature=tables["max_temperature_harmonized"],
         )
         tables["retention_loss_support"] = compute_retention_loss_support(
             tables["shedding_temperature_trigger_support"],
