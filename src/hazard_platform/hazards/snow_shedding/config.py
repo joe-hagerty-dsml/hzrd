@@ -43,11 +43,44 @@ class SheddingBaselineConfig(BaseModel):
     """
 
     recompute: bool = False
-    a1_temperature: float = 0.25
-    a2_radiation: float = 0.20
-    a3_wind: float = 0.20
+    #: +0.05 each from retiring ``a5_retention_loss``, which keeps the
+    #: three independent release mechanisms in their existing balance.
+    a1_temperature: float = 0.30
+    a2_radiation: float = 0.25
+    a3_wind: float = 0.25
+    #: UNCHANGED at 0.20, deliberately, against an earlier objection of
+    #: mine that it could not be earning its weight. Measured, its p95 is
+    #: 0.00000 in all three conformance regimes - but that is now a
+    #: property of the PHYSICS rather than a defect: a sleeve becomes
+    #: unstable and begins melting at the same moment, so the window in
+    #: which load and warmth coexist is genuinely short. Being near-zero
+    #: in every regime alike, it also scales them all by the same factor
+    #: and changes no RATIO, so there is no claim-level case for removing
+    #: it either.
+    #:
+    #: And it is the ONLY term here that knows whether the sleeve can
+    #: actually let go - the bond state, added in 338a729. Zeroing it would
+    #: delete that and leave a baseline made entirely of weather. The
+    #: anomaly term in the INDEX was zeroed for being identically zero AND
+    #: wrong-shaped; this one is right-shaped and quiet, which is not the
+    #: same thing.
     a4_load_instability: float = 0.20
-    a5_retention_loss: float = 0.15
+    #: RETIRED: it is a FUNCTION OF TWO TERMS ALREADY IN THIS SUM.
+    #: ``compute_retention_loss_support`` is
+    #: ``w_T*temperature_trigger + w_R*radiation_trigger + w_H*dryness``,
+    #: so weighting it here counted temperature once directly at 0.25 and
+    #: again inside this 0.15. Measured, it is **0.878 Spearman-correlated
+    #: with ``temperature_trigger``** - very largely a restatement of it.
+    #: A composite must not contain both a term and a function of that
+    #: term.
+    #:
+    #: Its one unique input, the dryness signal, is the weakest of the
+    #: three it is built from, and plumbing that alone into this sum would
+    #: be a new quantity rather than a corrected weight. Dropping it costs
+    #: the thaw-versus-cold claim 1.657 -> 1.597 on the p95 the claim uses,
+    #: which is reported rather than hidden: this is shipped on removing a
+    #: double count, NOT on improving a number.
+    a5_retention_loss: float = 0.0
     # ``sigmoid_scale``/``sigmoid_center`` are GONE. The baseline squash was
     # removed with the probability one: ``z`` is a weighted mean of five
     # [0, 1] terms over weights summing to 1, so it was already bounded, and

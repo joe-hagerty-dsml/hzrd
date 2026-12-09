@@ -348,3 +348,55 @@ class TestHazardIndexComposition:
         low = kernels.shedding_hazard_index(*args, np.array([0.0]), np.zeros(1))
         high = kernels.shedding_hazard_index(*args, np.array([50.0]), np.zeros(1))
         assert low[0] == pytest.approx(high[0])
+
+
+class TestBaselineWeights:
+    """The five shedding-baseline weights, two of which were wrong.
+
+    Measured on the conformance regimes with every weighting candidate
+    scored on the p95 the claims use.
+    """
+
+    @staticmethod
+    def _cfg():
+        from hazard_platform.hazards.snow_shedding.config import (
+            SheddingBaselineConfig,
+        )
+        return SheddingBaselineConfig()
+
+    def test_the_weights_sum_to_one(self):
+        c = self._cfg()
+        total = (c.a1_temperature + c.a2_radiation + c.a3_wind
+                 + c.a4_load_instability + c.a5_retention_loss)
+        assert total == pytest.approx(1.0)
+
+    def test_retention_loss_carries_no_weight(self):
+        """It is a FUNCTION of two terms already in the same sum.
+
+        ``compute_retention_loss_support`` is
+        ``w_T*temperature_trigger + w_R*radiation_trigger + w_H*dryness``,
+        so weighting it counted temperature once directly and again inside
+        it - measured at 0.878 Spearman with ``temperature_trigger``. A
+        composite must not contain both a term and a function of it.
+        """
+        assert self._cfg().a5_retention_loss == 0.0
+
+    def test_load_instability_keeps_its_weight(self):
+        """Against an earlier objection of mine, and this records why.
+
+        Its p95 is 0.00000 in all three regimes, which looks like the
+        anomaly term that was retired for exactly that. It is not the same
+        case: the anomaly was identically zero AND wrong-shaped, while this
+        is right-shaped and merely quiet, because a sleeve becomes unstable
+        and starts melting at the same moment. Being near-zero in every
+        regime alike it changes no RATIO, and it is the only term in the
+        baseline that knows whether the sleeve can let go at all.
+        """
+        assert self._cfg().a4_load_instability == pytest.approx(0.20)
+
+    def test_the_three_release_mechanisms_keep_their_order(self):
+        """Temperature leads, radiation and wind follow equally - the
+        balance the retired weight was redistributed to preserve."""
+        c = self._cfg()
+        assert c.a1_temperature > c.a2_radiation
+        assert c.a2_radiation == pytest.approx(c.a3_wind)

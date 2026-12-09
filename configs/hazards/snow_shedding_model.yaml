@@ -14,11 +14,11 @@ snow_shedding_model:
   # Baseline recombination. Default is pass-through of the precursor value.
   baseline:
     recompute: false
-    a1_temperature: 0.25
-    a2_radiation: 0.20
-    a3_wind: 0.20
+    a1_temperature: 0.30
+    a2_radiation: 0.25
+    a3_wind: 0.25
     a4_load_instability: 0.20
-    a5_retention_loss: 0.15
+    a5_retention_loss: 0.0
 
   # Shedding probability (Section 9): Shed_prob = G_presence * Shed_base.
   # GATED on the antecedent load, because there is nothing to shed without
