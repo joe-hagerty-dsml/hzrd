@@ -462,3 +462,73 @@ class TestSheddingBaseline:
         )
         vals = out["shedding_favorability_baseline"].values
         assert np.all(np.diff(vals) > 0)
+
+
+class TestTheTwoBaselinesAgree:
+    """One quantity, two sets of weights, and only one of them runs.
+
+    ``features.snow_shedding_support`` computes the shedding favorability
+    baseline, and ``hazards.snow_shedding.shedding_baseline`` holds a
+    SECOND copy of the same five weights for a recompute path whose
+    ``recompute`` flag defaults to False. So the hazard layer passes the
+    feature layer's value straight through and its own weights never run.
+
+    That cost a commit: the weights and the squash were corrected in the
+    hazard-layer copy, the conformance ratios came out BYTE-IDENTICAL
+    before and after, and the change was inert. Two sets of weights for
+    one quantity is how one of them silently stops mattering, so they are
+    pinned equal here.
+    """
+
+    def test_the_weights_match(self):
+        from hazard_platform.features.snow_shedding_support.config import (
+            SheddingBaselineConfig as FeatureCfg,
+        )
+        from hazard_platform.hazards.snow_shedding.config import (
+            SheddingBaselineConfig as HazardCfg,
+        )
+
+        f, h = FeatureCfg(), HazardCfg()
+        assert f.w_temperature_trigger == pytest.approx(h.a1_temperature)
+        assert f.w_radiation_trigger == pytest.approx(h.a2_radiation)
+        assert f.w_wind_trigger == pytest.approx(h.a3_wind)
+        assert f.w_load_instability == pytest.approx(h.a4_load_instability)
+        assert f.w_retention_loss == pytest.approx(h.a5_retention_loss)
+
+    def test_the_hazard_layer_still_passes_through_by_default(self):
+        """If this flips, the hazard-layer weights become the live ones and
+        the equality above stops being a formality."""
+        from hazard_platform.hazards.snow_shedding.config import (
+            SheddingBaselineConfig as HazardCfg,
+        )
+
+        assert HazardCfg().recompute is False
+
+    def test_the_live_baseline_has_no_floor(self, clip):
+        """Zero forcing must give exactly zero favorability.
+
+        The live form ended in ``sigma(5*(z - 0.5))``, which is 0.0759 at
+        z=0 - a bare conductor with no trigger of any kind reading 7.6 %.
+        The squash was removed from the hazard layer's copy first, where it
+        never ran.
+        """
+        from hazard_platform.features.snow_shedding_support.config import (
+            SheddingBaselineConfig as FeatureCfg,
+        )
+        from hazard_platform.features.snow_shedding_support.shedding_baseline_builder import (
+            compute_shedding_favorability_baseline,
+        )
+
+        start = datetime.date(2021, 1, 1)
+        def one(**kw):
+            return pd.DataFrame([{"h3_index_res9": "a", "date": start, **kw}])
+
+        out = compute_shedding_favorability_baseline(
+            one(temperature_trigger_support=0.0),
+            one(radiation_trigger_support=0.0),
+            one(wind_trigger_support=0.0),
+            one(load_instability_support=0.0),
+            one(retention_loss_support=0.0),
+            FeatureCfg(), clip,
+        )
+        assert out["shedding_favorability_baseline"].iloc[0] == 0.0
