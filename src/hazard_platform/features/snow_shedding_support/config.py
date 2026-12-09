@@ -133,9 +133,35 @@ class LoadInstabilityConfig(BaseModel):
         description="Load above which stability decreases markedly",
     )
     saturation_load_kg_m2: float = Field(default=35.0, gt=0.0)
-    persistence_weight: float = Field(default=0.30, ge=0.0, le=1.0)
-    state_weight: float = Field(default=0.35, ge=0.0, le=1.0)
-    load_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    #: RETIRED, like ``persistence_weight`` and for the same reason: it is
+    #: not a force on the bond. It weighted ``radial_snow_baseline``, which
+    #: is the SNOW HAZARD's favourability rather than a load on this
+    #: conductor - measured, it reads 0.225 in a regime carrying ZERO snow,
+    #: so with the bond correction in place but this term still weighted,
+    #: the snow-free conductor scored the MOST unstable of three at 0.112
+    #: against a loaded one's 0.035.
+    state_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    #: The whole forcing now: the weight of what is up there.
+    load_weight: float = Field(default=1.0, ge=0.0, le=1.0)
+    #: RETIRED. This weighted ``persistence_days / 14`` INTO the
+    #: instability, so a sleeve that had stood a fortnight scored more
+    #: unstable than a fresh one. Backwards: snow sinters, and an old
+    #: deposit has bonded, settled and refrozen into something harder to
+    #: dislodge. Days standing is also not a FORCE on the bond, so it does
+    #: not belong in the forcing at all. It now enters through
+    #: ``sinter_strength`` with the opposite sign.
+    persistence_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    #: Max temperature at or below which the sleeve counts as frozen hard
+    #: on, so the forcing has nothing to act against and the instability is
+    #: zero however heavy the load.
+    bond_threshold_c: float = -2.0
+    #: Degrees from that threshold to a fully lubricated bond. With the
+    #: default pair, -2 C gives zero weakness and 0 C gives full.
+    bond_scale_c: float = Field(default=2.0, gt=0.0)
+    #: How much a fortnight of sintering damps the bond weakness.
+    sinter_strength: float = Field(default=0.5, ge=0.0, le=1.0)
+    #: Floor on the sintering factor: age never makes a sleeve safe.
+    sinter_floor: float = Field(default=0.3, gt=0.0, le=1.0)
 
 
 # ───────────────────────────────────────────────────────────────────────────
