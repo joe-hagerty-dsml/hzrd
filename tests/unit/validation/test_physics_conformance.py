@@ -659,3 +659,64 @@ class TestTheUntestableClaims:
             "the mock antecedent-snow call is unconditional again; the "
             "antecedent load is no longer driven by the met frame"
         )
+
+
+@pytest.mark.unit
+class TestTheClaimStatistic:
+    """``Claim.statistic`` picks mean or p95, and could be used to fit.
+
+    It exists because a release is an EVENT. Snow shedding's two loading
+    regimes accumulate identically and then diverge: the thawing one spikes
+    and is bare afterwards, the never-thawing one holds a capped sleeve at a
+    moderate probability for four months. Measured on the same model and
+    the same regimes, mean gives 0.602 and inverts the claim while p95
+    gives 1.138 and max 1.443 - so the statistic decides the verdict, which
+    is exactly why it needs fencing.
+    """
+
+    def test_the_default_is_the_mean(self) -> None:
+        """A quantile must be opted into, never inherited."""
+        import inspect
+
+        assert inspect.signature(P.Claim).parameters["statistic"].default == "mean"
+
+    def test_only_known_statistics_are_used(self) -> None:
+        for suite in P.SUITES:
+            for claim in suite.claims:
+                assert claim.statistic in {"mean", "p95"}, (
+                    suite.hazard, claim.statistic,
+                )
+
+    def test_a_non_default_statistic_must_justify_itself(self) -> None:
+        """And specifically as an EVENT, which is the only reason that
+        licenses a quantile over an average here."""
+        for suite in P.SUITES:
+            for claim in suite.claims:
+                if claim.statistic == "mean":
+                    continue
+                assert "event" in claim.because.lower(), (
+                    suite.hazard, claim.stronger, claim.because,
+                )
+
+    def test_the_non_default_list_is_pinned(self) -> None:
+        """One claim, in one hazard. Growth here is the signature of
+        picking whichever statistic passes."""
+        picked = [
+            (s.hazard, c.stronger, c.weaker, c.statistic)
+            for s in P.SUITES for c in s.claims if c.statistic != "mean"
+        ]
+        assert picked == [
+            ("snow_shedding", "load_then_thaw", "load_stays_cold", "p95"),
+        ], picked
+
+    def test_p95_was_chosen_over_max_deliberately(self) -> None:
+        """``max`` is a single day and gave the FLATTERING 1.443.
+
+        Nothing uses it, and this records why: a one-sample statistic is
+        not robust, and where two defensible choices both pass, taking the
+        less flattering one is the right way to resolve it.
+        """
+        assert all(
+            c.statistic != "max"
+            for s in P.SUITES for c in s.claims
+        )
