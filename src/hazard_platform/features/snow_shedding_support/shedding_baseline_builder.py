@@ -75,10 +75,19 @@ def compute_shedding_favorability_baseline(
         + cfg.w_retention_loss / w_sum * merged["retention_loss_support"].fillna(0.0)
     ).values
 
-    # Apply sigmoid for smooth bounded output
-    z_clipped = np.clip(cfg.sigmoid_scale * (z - cfg.sigmoid_center), -500, 500)
-    support = 1.0 / (1.0 + np.exp(-z_clipped))
-    support = np.clip(support, clip.baseline_min, clip.baseline_max)
+    # NO SQUASH. ``z`` is a weighted mean of quantities already clipped to
+    # [0, 1] over weights that sum to 1, so it is bounded by construction
+    # and the sigmoid bounded nothing - while putting a FLOOR under it:
+    # ``sigma(5*(0 - 0.5))`` is 0.0759, so a bare conductor with no trigger
+    # of any kind read 7.6 % favorability, which the probability chain then
+    # carried forward.
+    #
+    # THIS IS THE LIVE BASELINE. The hazard layer has a second one in
+    # ``hazards.snow_shedding.shedding_baseline``, and its ``recompute``
+    # defaults to FALSE - so it passes this value straight through and its
+    # own weights and squash never run. Removing the squash there, as an
+    # earlier commit did, changed nothing; this is where it had to come out.
+    support = np.clip(z, clip.baseline_min, clip.baseline_max)
 
     return pd.DataFrame({
         _H3: merged[_H3], _DATE: merged[_DATE],

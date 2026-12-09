@@ -172,14 +172,25 @@ class LoadInstabilityConfig(BaseModel):
 class SheddingBaselineConfig(BaseModel):
     """Shedding favorability baseline weights (5 components)."""
 
-    w_temperature_trigger: float = 0.25
-    w_radiation_trigger: float = 0.20
-    w_wind_trigger: float = 0.20
+    # THE LIVE WEIGHTS. ``hazards.snow_shedding.SheddingBaselineConfig``
+    # holds a second copy for its recompute path, whose ``recompute``
+    # defaults to False - so these are the ones that run. The two are kept
+    # equal and a test asserts it, because two sets of weights for one
+    # quantity is how one of them silently stops mattering.
+    w_temperature_trigger: float = 0.30
+    w_radiation_trigger: float = 0.25
+    w_wind_trigger: float = 0.25
+    #: Kept: the only term here that knows whether the sleeve can let go.
     w_load_instability: float = 0.20
-    w_retention_loss: float = 0.15
-    # Smoothing sigmoid applied after weighted sum
-    sigmoid_scale: float = Field(default=5.0, gt=0.0)
-    sigmoid_center: float = 0.5
+    #: RETIRED: ``compute_retention_loss_support`` is
+    #: ``w_T*temperature_trigger + w_R*radiation_trigger + w_H*dryness``, so
+    #: weighting it counted temperature once directly and again inside it -
+    #: measured at 0.878 Spearman with ``temperature_trigger``. A composite
+    #: must not contain both a term and a function of that term.
+    w_retention_loss: float = 0.0
+    # ``sigmoid_scale``/``sigmoid_center`` are GONE: the squash bounded an
+    # already-bounded weighted mean and left a 0.0759 floor under a bare
+    # conductor.
 
 
 # ───────────────────────────────────────────────────────────────────────────
