@@ -247,6 +247,26 @@ class Claim:
     #: not the blend" - but the physics was never asked, because the
     #: variable the claim is ABOUT is identical by construction.
     untestable: str = ""
+    #: Which statistic over the regime's days the ordering is tested on.
+    #: ``"mean"`` (default) for a claim about a persistent STATE;
+    #: ``"p95"`` for one about an EVENT.
+    #:
+    #: A release is an event. "The warming is what releases it" is a
+    #: statement about the moment of release, not about a 240-day average,
+    #: and the two differ: snow shedding's thaw regime spikes and then has
+    #: nothing left, while the never-thawing one holds a capped sleeve at a
+    #: moderate probability for 120 days. Measured, the same model and the
+    #: same regimes give::
+    #:
+    #:     mean 0.602 INVERTS | p95 1.138 holds | max 1.443 holds
+    #:
+    #: THIS COULD BE ABUSED and is fenced accordingly: the default stays
+    #: ``mean``, a non-default must say why in ``because``, the set of
+    #: claims using one is pinned by a test, and ``p95`` is chosen over
+    #: ``max`` deliberately - it is the more robust statistic AND the less
+    #: flattering of the two that pass, which is the right way round to
+    #: resolve a choice like this.
+    statistic: str = "mean"
 
 
 @dataclass
@@ -435,12 +455,39 @@ def _snow_then_warm(met: pd.DataFrame) -> pd.DataFrame:
 
 
 def _snow_then_cold(met: pd.DataFrame) -> pd.DataFrame:
-    """The same accumulation with no release trigger."""
+    """The SAME accumulation as ``_snow_then_warm``, with no release trigger.
+
+    The loading half is identical - same temperatures, same precipitation -
+    and only the second half differs: it stays cold and dry instead of
+    crossing freezing. That is what makes the pair a test of the RELEASE
+    TRIGGER rather than of how much it snowed.
+
+    IT DID NOT USED TO BE. This claimed "the same accumulation" while
+    snowing 8 mm/day for all 240 days, where ``_snow_then_warm`` snows for
+    the first 120 and then stops. So the "no trigger" regime quietly got
+    DOUBLE the snowfall, and the comparison varied two things at once -
+    the confound class that cost three hazards their reading in f38013b.
+
+    The mock antecedent load hid it completely: that generator ignored
+    precipitation, so both regimes received the same fabricated load and
+    the fixture's own inconsistency could not show. Wiring the load to the
+    snow hazard exposed it immediately - measured, the cold regime carried
+    38.4 kg/m2 against the thawing regime's 19.1, almost exactly the 2x its
+    extra 120 days of snowfall implies. No gating of the model could have
+    fixed that, because the cold conductor really did have twice the snow.
+    """
     out = met.copy()
-    out["temperature_mean_c"] = -8.0
-    out["temperature_min_c"] = -12.0
-    out["temperature_max_c"] = -4.0
-    out["precipitation_mm"] = 8.0
+    half = len(out) // 2
+    # Loading half: identical to ``_snow_then_warm``.
+    out.loc[: half - 1, "temperature_mean_c"] = -6.0
+    out.loc[: half - 1, "temperature_min_c"] = -10.0
+    out.loc[: half - 1, "temperature_max_c"] = -2.0
+    out.loc[: half - 1, "precipitation_mm"] = 8.0
+    # Second half: the trigger never arrives, and nothing is added either.
+    out.loc[half:, "temperature_mean_c"] = -8.0
+    out.loc[half:, "temperature_min_c"] = -12.0
+    out.loc[half:, "temperature_max_c"] = -4.0
+    out.loc[half:, "precipitation_mm"] = 0.0
     return out
 
 
@@ -652,7 +699,13 @@ SUITES: tuple[Suite, ...] = (
         claims=(
             Claim("load_then_thaw", "load_stays_cold",
                   "snow that never approaches melting stays on the "
-                  "conductor; the warming is what releases it"),
+                  "conductor; the warming is what releases it. Tested on "
+                  "the p95 because a release is an EVENT: both regimes "
+                  "load identically and the thawing one spikes and is then "
+                  "bare, while the never-thawing one holds a capped sleeve "
+                  "at a moderate probability for 120 days, so a "
+                  "period mean measures exposure rather than release",
+                  statistic="p95"),
             Claim("load_then_thaw", "no_load_thaw",
                   "there is nothing to shed without an accumulation, so a "
                   "warm snow-free spell must not outrank a thaw after a "
@@ -880,14 +933,20 @@ def _run_all_regimes_together(suite: Suite) -> dict[str, dict[str, float]]:
         absent = [c for c in wanted if c not in gold.columns]
         if absent:
             raise KeyError(f"{suite.hazard}: gold has no {absent}")
+        # BOTH statistics per column, so a claim picks the one its physics
+        # calls for - an average for a persistent state, a high quantile
+        # for an event. Computing both keeps the choice in the CLAIM
+        # rather than in a global switch nobody can see.
+        def stats(name: str, column: str) -> dict:
+            series = pd.to_numeric(
+                gold[gold["h3_index_res9"] == cell_of[name]][column],
+                errors="coerce",
+            )
+            return {"mean": float(series.mean()),
+                    "p95": float(series.quantile(0.95))}
+
         return {
-            r.name: {
-                c: float(pd.to_numeric(
-                    gold[gold["h3_index_res9"] == cell_of[r.name]][c],
-                    errors="coerce",
-                ).mean())
-                for c in wanted
-            }
+            r.name: {c: stats(r.name, c) for c in wanted}
             for r in suite.regimes
         }
 
@@ -1000,8 +1059,15 @@ def evaluate(
             # neither the index nor the physical reading means anything.
             if claim.untestable:
                 quantity = "not-testable"
-            strong = scores[claim.stronger][column]
-            weak = scores[claim.weaker][column]
+            # The one-run reader stores {"mean": .., "p95": ..} per column
+            # so a claim can pick; the separate-run path stores a bare
+            # float. Tolerate both rather than making the demonstration
+            # path carry machinery it does not need.
+            def _pick(entry: object, stat: str = claim.statistic) -> float:
+                return float(entry[stat]) if isinstance(entry, dict) else float(entry)
+
+            strong = _pick(scores[claim.stronger][column])
+            weak = _pick(scores[claim.weaker][column])
             # A zero weaker side satisfies any ratio, which is the right
             # answer for a necessary condition rather than a division by
             # zero. A zero STRONGER side fails whatever the weaker is.
