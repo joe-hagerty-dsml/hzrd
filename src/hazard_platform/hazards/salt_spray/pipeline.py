@@ -56,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 from hazard_platform.foundation.temporal import panels as _panels
+from hazard_platform.foundation.terrain import kernels as _terrain_kernels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards import met_columns as _met_columns
 from hazard_platform.hazards.gold_cadence import assert_daily_gold
@@ -363,10 +364,22 @@ class SaltSprayHazardPipeline:
             np.broadcast_to(per_cell("coast_bearing_deg"), shape),
             exponent=gen.onshore_exponent,
         )
+        # THE WATER UPWIND, not the water inside the hexagon. The support
+        # frame's ``open_water_fraction`` is the NLCD class-11 share of the
+        # cell itself, and feeding that to a NECESSARY factor zeroed the
+        # whole chain - concentration, all three fluxes, surface load,
+        # ESDD, every chloride, flashover risk - on any cell without a pond
+        # in it. Measured on 60 real Rhode Island cells: 44 of them, at
+        # ocean distances of 0.53 to 1.42 km. The measured ocean distance
+        # is the right evidence and it is already read below for transport.
+        upwind_water = _terrain_kernels.upwind_open_water_fraction(
+            per_cell("distance_to_coast_km")[:, 0],
+            per_cell("open_water_fraction")[:, 0],
+        )
         source = kernels.source_strength(
             whitecap,
             alignment,
-            np.broadcast_to(per_cell("open_water_fraction"), shape),
+            np.broadcast_to(upwind_water[:, None], shape),
             fetch_km=np.broadcast_to(per_cell("fetch_km"), shape),
             fetch_reference_km=gen.fetch_reference_km,
             whitecap_reference=float(

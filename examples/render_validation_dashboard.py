@@ -59,9 +59,16 @@ CORROSION = DEMO / "corrosion_validation"
 ROSTER: tuple[tuple[str, str, str], ...] = (
     ("Drought", "validated",
      "US Drought Monitor D2+ onset, 169 events"),
-    ("Salt Spray", "validated",
-     "NADP wet AND TDep dry chloride, ABSOLUTE flux: wet ratio 0.83, "
-     "decay 84.6 vs 84.4 km; dry 12.7x high until recalibrated to 1.00"),
+    ("Salt Spray", "validated-with-caveats",
+     "NADP wet AND TDep dry chloride, ABSOLUTE flux. IT LEFT THE "
+     "'validated' bucket on 2026-12-10: re-scored against TDep after the "
+     "upwind open-water fix, the total flux is 0.0279 of observed - 35.9x "
+     "LOW - where it had been calibrated to 1.00. Both arms are low by the "
+     "same factor and the partition is nearly right (7.0 % dry against "
+     "5.5 %), so the deficit is in the shared source chain, not in either "
+     "flux maximum; solving the dry maximum anyway returns 173.06 and "
+     "wrecks the partition to 73.4 %. Probable cause 582c281, which removed "
+     "a 2.39x wind gain that the whitecap law raises to the 3.41 power"),
 
     ("Thermal", "validated-with-caveats",
      "Storm Events heat AND cold scored separately: AUC 0.906 / 0.765, and "

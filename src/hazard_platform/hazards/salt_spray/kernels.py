@@ -176,7 +176,7 @@ def onshore_alignment(
 def source_strength(
     whitecap: NDArray[np.float64],
     alignment: NDArray[np.float64],
-    open_water_fraction: NDArray[np.float64],
+    upwind_water_fraction: NDArray[np.float64],
     *,
     fetch_km: NDArray[np.float64],
     fetch_reference_km: float,
@@ -190,6 +190,18 @@ def source_strength(
     statement: whitecaps need wind, the aerosol needs an onshore path,
     there has to be water upwind to generate it, and a short fetch limits
     how much the wind has had a chance to raise.
+
+    ``upwind_water_fraction`` IS NOT THE CELL'S OWN WATER. It was - the
+    NLCD class-11 share of the hexagon - and because this factor is
+    NECESSARY, every cell without a pond inside it generated no sea salt
+    whatever: 73.3 % of 60 real Rhode Island cells, including one 1.67 km
+    from the coast with 80 km of fetch, and with them every downstream
+    column exactly zero (concentration, all three fluxes, surface load,
+    ESDD, every chloride, flashover risk). This term is evaluated AT THE
+    COAST - the inland attenuation is ``airborne_concentration``'s
+    ``exp(-d / L)`` - so it must carry no distance dependence of its own.
+    Build it with
+    :func:`foundation.terrain.kernels.upwind_open_water_fraction`.
 
     ``W`` is divided by ``whitecap_reference`` rather than used raw, and that
     normalisation is the whole reason this function reads ``[0, 1]`` honestly.
@@ -228,7 +240,9 @@ def source_strength(
         np.asarray(whitecap, dtype=np.float64) / whitecap_reference, 0.0, 1.0,
     )
     a = np.clip(np.asarray(alignment, dtype=np.float64), 0.0, 1.0)
-    owf = np.clip(np.asarray(open_water_fraction, dtype=np.float64), 0.0, 1.0)
+    owf = np.clip(
+        np.asarray(upwind_water_fraction, dtype=np.float64), 0.0, 1.0,
+    )
     fetch = np.clip(
         np.maximum(np.asarray(fetch_km, dtype=np.float64), 0.0) / fetch_reference_km,
         0.0, 1.0,

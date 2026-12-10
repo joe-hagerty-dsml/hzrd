@@ -9,6 +9,7 @@ asserts is the thing nobody checked.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import ClassVar
 
@@ -313,8 +314,73 @@ class TestTheRealRepositoryState:
             f"have no evidence rather than a low tier: {gaps}"
         )
 
-    def test_salt_spray_is_the_only_T4(self, table) -> None:
-        assert int(table.loc["salt_spray", "tier"]) == 4
+    def test_no_hazard_claims_T4_right_now(self, table) -> None:
+        """Salt spray held T4 and lost it to a MEASUREMENT, not a rewrite.
+
+        The magnitude branch used to return T4 as soon as its artefact
+        parsed, so the rung recorded that a calibration had been RUN. Its
+        total chloride flux is 0.0279 of TDep's - 35.9x low - because an
+        upstream wind-exposure fix removed a 2.39x gain from a quantity
+        the whitecap law raises to the 3.41 power, and nothing re-solved
+        the deposition maxima afterwards.
+
+        If a future calibration earns it back this test is the thing to
+        change, deliberately, with the ratio quoted.
+        """
+        fours = table.index[table["tier"] == 4].tolist()
+        assert not fours, (
+            f"{fours} claim T4; the last hazard to do so was salt spray, "
+            "and it lost the rung at a measured 35.9x magnitude miss"
+        )
+
+    def test_salt_spray_records_why_it_lost_the_rung(self, table) -> None:
+        """A dropped tier has to say what dropped it, or it reads as an
+        absent artefact - which is a different claim entirely."""
+        row = table.loc["salt_spray"]
+        assert int(row["tier"]) == 0
+        assert "off the measured deposition" in row["reason"]
+        assert row["model_score"] is not None
+
+    def test_the_T4_path_is_not_dead_code(self) -> None:
+        """A rung nothing can reach is not a standard, it is decoration.
+
+        Salt spray's own artefact is the fixture: hand it a ratio inside
+        the tolerance and the branch must award the rung and quote the
+        number it used.
+        """
+        import pandas as pd
+
+        evidence = next(e for e in EVIDENCE if e.kind == "magnitude")
+        root = Path(tempfile.mkdtemp())
+        target = root / evidence.source
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([{evidence.magnitude_col: 0.8}]).to_csv(
+            target, index=False,
+        )
+        result = compute_tier(evidence, root=root)
+        assert int(result.tier) == 4
+        assert "within" in result.reason
+        assert "0.8" in result.reason
+
+    def test_a_zero_magnitude_is_not_a_calibration(self) -> None:
+        """A model producing nothing matches no observation.
+
+        Without this the ``1 / ratio`` in the tolerance check divides by
+        zero, and the hazard whose chain was hard-zeroed on 73 % of cells
+        is exactly the one that would have hit it.
+        """
+        import pandas as pd
+
+        evidence = next(e for e in EVIDENCE if e.kind == "magnitude")
+        root = Path(tempfile.mkdtemp())
+        target = root / evidence.source
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([{evidence.magnitude_col: 0.0}]).to_csv(
+            target, index=False,
+        )
+        result = compute_tier(evidence, root=root)
+        assert int(result.tier) == 0
+        assert "produces nothing" in result.reason
 
     def test_drought_and_flood_reach_T3(self, table) -> None:
         assert int(table.loc["drought", "tier"]) == 3

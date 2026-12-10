@@ -934,21 +934,35 @@ HAZARDS: list[HazardSpec] = [
     ),
     HazardSpec(
         "salt_spray", "Salt Spray", run_salt_spray, "salt_spray_hazard_index", "Teal",
-        validation="validated",
+        validation="validated-with-caveats",
         validation_note=(
-            "vs NADP NTN wet chloride deposition, 180 New England cells spanning "
-            "0-250 km inland, 2019 - an ABSOLUTE flux comparison, not a ranking. "
-            "Median model/observed 0.83, coastal median 2.11 against an observed "
-            "2.22 mg/m2/day, decay length 84.6 km against 84.4, coast-to-inland "
-            "contrast x8.0 against x8.4. Before calibration the same model ran "
-            "2,427x LOW while still correlating at Spearman +0.62: the source term "
-            "used the raw whitecap fraction as though 100 % whitecap coverage were "
-            "reachable, and the inland decay length was 2 km. The DRY flux is "
-            "calibrated separately against NADP TDep, which had the shipped model "
-            "12.7x high and splitting deposition 58 % dry against TDep's 5.5 %; "
-            "cutting the dry maximum 60.0 -> 4.73 mg/m2/day puts the ratio at 1.00. "
-            "TDep's dry arm is CMAQ bias-adjusted toward CASTNET, so that half is "
-            "model-against-model and weaker than the NTN wet comparison."
+            "THE CALIBRATION IS STALE, re-measured 2026-12-10. Against NADP "
+            "TDep 2019 on 176 cells the total chloride flux is 0.0279 of "
+            "observed - 35.9x LOW - and the tier ladder now reads that ratio "
+            "rather than the artefact's existence, so this hazard dropped from "
+            "T4 calibrated to T0. The partition is nearly right (7.0 % dry "
+            "against an observed 5.5 %) and the dry and total ratios are "
+            "equal, so both arms are low by the same factor and the deficit is "
+            "in what they share - the source and concentration chain - not in "
+            "either flux maximum. Solving the dry maximum anyway returns 173.06 "
+            "and wrecks the partition to 73.4 %, so it was left alone. "
+            "The likely cause is 582c281, which removed a 2.39x gain from "
+            "wind's roughness factor: whitecap fraction goes as U^3.41, making "
+            "that correction a ~19x cut in generation, and nothing re-ran this "
+            "calibration afterwards. Fixing the upwind open-water semantics "
+            "raised generation rather than lowering it, so it is not the cause. "
+            "WHAT THE EARLIER CALIBRATION FOUND still stands as history: vs "
+            "NADP NTN wet chloride on 180 New England cells spanning 0-250 km "
+            "inland, median model/observed 0.83, decay length 84.6 km against "
+            "84.4, coast-to-inland contrast x8.0 against x8.4; before it the "
+            "same model ran 2,427x LOW while still correlating at Spearman "
+            "+0.62, because the source term used the raw whitecap fraction as "
+            "though 100 % coverage were reachable. The DRY arm was calibrated "
+            "separately against TDep, which had the model 12.7x high and "
+            "splitting 58 % dry against 5.5 %, and 60.0 -> 4.73 mg/m2/day put "
+            "that ratio at 1.00 - at the time. TDep's dry arm is CMAQ "
+            "bias-adjusted toward CASTNET, so that half is model-against-model "
+            "and weaker than the NTN wet comparison."
         ),
     ),
     HazardSpec(

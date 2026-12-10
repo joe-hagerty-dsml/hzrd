@@ -211,8 +211,73 @@ def land_water_class_from_nlcd(nlcd_class: np.ndarray) -> np.ndarray:
     return out
 
 
+def upwind_open_water_fraction(
+    distance_to_coast_km: np.ndarray,
+    within_cell_water_fraction: np.ndarray | None = None,
+) -> np.ndarray:
+    """Open water UPWIND of a cell, for an aerosol source term.
+
+    THIS IS NOT THE SAME QUANTITY AS
+    :func:`open_water_fraction_from_nlcd`, and conflating the two
+    silenced the salt-spray model across most of a coastal state.
+
+    ``source_strength`` multiplies by open water as a NECESSARY factor,
+    documented as "there has to be water upwind to generate it", and it
+    is evaluated AT THE COAST: the inland attenuation is a separate
+    ``exp(-d / L)`` in ``airborne_concentration``, so the source term
+    must not carry any distance dependence of its own. What was being
+    supplied instead was the WITHIN-CELL water fraction from NLCD class
+    11 - how much of the hexagon is pond - which is 0.0 for 73.3 % of 60
+    real Rhode Island cells, including one 1.67 km from the coast with
+    80 km of fetch. Those cells generated no sea salt at all, and every
+    downstream column was exactly zero: airborne concentration, all
+    three deposition fluxes, surface load, ESDD, every chloride,
+    flashover risk.
+
+    The within-cell fraction is a legitimate quantity - a cell that IS
+    water generates over itself, with no transport loss - but it is a
+    LOCAL FLOOR, never a veto on the remote marine source.
+
+    So the necessary factor comes from the measured ocean distance
+    instead. ``sources.coastline`` is ocean-only by construction (the
+    Great Lakes live in a separate Natural Earth layer precisely so that
+    fresh water cannot invent a marine chloride source inland), which
+    makes a finite distance exactly the evidence wanted: there is a sea
+    upwind. HOW FAR it is belongs to the transport term, and a cell deep
+    in the continental interior is already handled there - at 1500 km
+    against a ~95 km decay length ``exp(-d / L)`` is 1e-7 - so no
+    cutoff distance is introduced here and no new constant with it.
+
+    Args:
+        distance_to_coast_km: Measured ocean distance. NaN where no
+            coastline reader reached the cell.
+        within_cell_water_fraction: Optional NLCD class-11 share of the
+            cell itself, used as a floor.
+
+    Returns:
+        Upwind open-water fraction in ``[0, 1]``.
+    """
+    d = np.asarray(distance_to_coast_km, dtype=np.float64)
+    out = np.where(np.isfinite(d), 1.0, 0.0)
+    if within_cell_water_fraction is not None:
+        local = np.clip(
+            np.nan_to_num(
+                np.asarray(within_cell_water_fraction, dtype=np.float64),
+                nan=0.0,
+            ),
+            0.0, 1.0,
+        )
+        out = np.maximum(out, local)
+    return np.clip(out, 0.0, 1.0)
+
+
 def open_water_fraction_from_nlcd(nlcd_class: np.ndarray) -> np.ndarray:
-    """Cell open-water fraction (1.0 for NLCD 11, else 0.0)."""
+    """Cell open-water fraction (1.0 for NLCD 11, else 0.0).
+
+    THE CELL'S OWN water, not the water upwind of it - see
+    :func:`upwind_open_water_fraction`, which exists because a source
+    term was reading this one.
+    """
     arr = np.asarray(nlcd_class)
     out = np.zeros(arr.shape, dtype=np.float64)
     for i, c in enumerate(arr):

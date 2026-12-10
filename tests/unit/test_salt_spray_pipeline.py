@@ -348,17 +348,27 @@ class TestTheSurfaceLoadCap:
 
     Calibrating the DRY arm against NADP TDep then cut ``max_dry_flux`` 12.7x,
     and the cap stopped binding again - this time correctly. Measured on
-    sustained 180-day forcing at 0.5 km from the coast, the load now
-    equilibrates at 1300 mg/m2 at 14 m/s and only 1588 at 40 m/s, against a
-    cap of 2000. So the cap is no longer a limit the model reaches; it is a
-    guard on the recursion.
+    sustained 180-day forcing at 0.5 km from the coast, the load
+    equilibrated at 1300 mg/m2 at 14 m/s and only 1588 at 40 m/s, against a
+    cap of 2000. So the cap was no longer a limit the model reaches; it was
+    a guard on the recursion.
 
     That reclassification matters beyond this test: **every surface load
     previously reported AT the cap was an artefact of the uncalibrated dry
     flux, not a physical saturation.**
 
-    The guard still has to be live rather than dead code, so the third test
-    forces it.
+    THE THIRD CHANGE IS THE UPWIND WATER FIX. The source term's necessary
+    open-water factor was the WITHIN-CELL NLCD fraction, which this
+    fixture sets to 0.7, so every number above was 0.7 of the generation
+    the model should have had - and on a real cell with no pond in it, 0.0
+    of it. With the measured ocean distance supplying the factor instead
+    the fixture's upwind water is 1.0, generation rises by exactly
+    1 / 0.7, and the loads move with it: 1857 at 14 m/s and the cap AT
+    2000 by 40 m/s. So the cap binds again under extreme forcing, and this
+    time it is neither an uncalibrated-flux artefact nor dead code.
+
+    The guard still has to be live rather than dead code at ORDINARY
+    forcing too, so the last test forces it with a large flux.
     """
 
     def test_sustained_forcing_equilibrates_below_the_cap(self) -> None:
@@ -367,25 +377,33 @@ class TestTheSurfaceLoadCap:
         )
         cap = SaltSprayHazardModelConfig().deposition.max_surface_load_mg_m2
         peak = gold["surface_salt_load_mg_m2"].max()
-        assert peak == pytest.approx(1300.0, abs=25.0), (
-            "the equilibrium load moved; if max_dry_flux was recalibrated "
-            "this number moves with it"
+        assert peak == pytest.approx(1857.0, abs=25.0), (
+            "the equilibrium load moved; it moves with max_dry_flux and "
+            "with the upwind open-water factor, which is 1.0 here because "
+            "the fixture gives a finite distance_to_coast_km"
         )
         assert peak < cap
 
-    def test_even_extreme_wind_does_not_reach_the_cap(self) -> None:
+    def test_extreme_wind_reaches_the_cap(self) -> None:
         """40 m/s sustained for half a year is past any real forcing.
 
-        The source saturates because it is normalised by the whitecap
-        fraction at the reference wind, so beyond that only the deposition
-        velocity still rises - which is why the load is so insensitive to
-        wind up here.
+        It used to stop at 1588 against a 2000 cap, and that was with the
+        source term throttled to 0.7 by a within-cell water fraction it
+        should never have been reading. With the upwind factor at 1.0 the
+        load reaches the cap here - so the ordering this class really
+        pins is: ordinary forcing well below, sustained storm forcing
+        near, and only unphysical forcing at it.
+
+        The source still saturates in WIND because it is normalised by
+        the whitecap fraction at the reference speed, so beyond 10 m/s
+        only the deposition velocity rises - which is why 40 m/s is not
+        far above 14 m/s rather than three times it.
         """
         gold = SaltSprayHazardPipeline().run(
             _met(n_days=180, wind=40.0), _support(distance_to_coast_km=0.5),
         )
         cap = SaltSprayHazardModelConfig().deposition.max_surface_load_mg_m2
-        assert gold["surface_salt_load_mg_m2"].max() < cap
+        assert gold["surface_salt_load_mg_m2"].max() == pytest.approx(cap)
 
     def test_ordinary_forcing_stays_well_below_the_cap(self) -> None:
         """...and a breeze must not approach it, or it is a constant."""

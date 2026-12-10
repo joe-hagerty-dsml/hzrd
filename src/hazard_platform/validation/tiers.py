@@ -27,6 +27,14 @@ T3     measured            beats its best rival on a MEASURED physical label
 T4     calibrated          T3, plus absolute magnitude inside a stated tolerance
 =====  ==================  ====================================================
 
+**T4 is checked, not asserted.** The magnitude branch used to return
+``T4_CALIBRATED`` the moment its artefact parsed, so the rung measured
+whether a validation had been RUN rather than whether it had passed. Salt
+spray held T4 with the reason "absolute flux calibrated against measured
+deposition" while its total flux sat at 0.028 of TDep's - 36x low, after
+an upstream wind fix invalidated a calibration nobody re-ran. The ratio
+is read now and compared against ``magnitude_tolerance``.
+
 Three deliberate choices in that ladder.
 
 **An absent artefact is not the bottom rung, it is off the ladder.** TX and
@@ -257,6 +265,15 @@ EVIDENCE: tuple[Evidence, ...] = (
     Evidence(
         "salt_spray", "salt_spray_tdep_validation/scores.csv",
         LabelKind.MEASURED, kind="magnitude",
+        # THE TOTAL, not the dry arm. Either flux maximum can be solved to
+        # match its own arm while the other is wrong, and the partition is
+        # the test for that; the total is what ISO 9223 asks for and what a
+        # claim of calibration should rest on.
+        magnitude_col="total_median_ratio",
+        # A factor of two, which is generous against a deposition field
+        # whose own dry surface is partly CMAQ output - and still 18x
+        # tighter than the drift it caught.
+        magnitude_tolerance=2.0,
         note="NADP wet and TDep dry chloride, absolute flux",
     ),
     Evidence(
@@ -629,10 +646,44 @@ def compute_tier(
         )
 
     if evidence.kind == "magnitude":
+        # READ THE RATIO, do not just find the file. This branch returned
+        # T4_CALIBRATED unconditionally, so "calibrated" was awarded for
+        # the artefact EXISTING - the same failure as a checklist that
+        # cannot tell "gate passed" from "never run", one rung higher.
+        # Measured 2026-12-10: salt spray's dry flux had drifted to 0.0273
+        # of observed, 36x low, and it still reported T4 with the reason
+        # "absolute flux calibrated against measured deposition".
+        column = evidence.magnitude_col
+        if column is None or column not in frame.columns:
+            return TierResult(
+                evidence.hazard, Tier.T0_UNVALIDATED,
+                f"magnitude evidence names no ratio column "
+                f"({column!r}); it has {sorted(frame.columns)}",
+                evidence.label, source=evidence.source,
+            )
+        ratio = float(frame[column].iloc[0])
+        tol = evidence.magnitude_tolerance
+        if not ratio > 0.0:
+            return TierResult(
+                evidence.hazard, Tier.T0_UNVALIDATED,
+                f"{column} is {ratio:.4g} - a model that produces nothing "
+                "cannot be calibrated against an observation",
+                evidence.label, ratio, source=evidence.source,
+            )
+        factor = max(ratio, 1.0 / ratio)
+        if factor > tol:
+            return TierResult(
+                evidence.hazard, Tier.T0_UNVALIDATED,
+                f"absolute magnitude is {factor:.1f}x off the measured "
+                f"deposition ({column} = {ratio:.4g}), outside the stated "
+                f"tolerance of {tol:.1f}x",
+                evidence.label, ratio, source=evidence.source,
+            )
         return TierResult(
             evidence.hazard, Tier.T4_CALIBRATED,
-            "absolute flux calibrated against measured deposition",
-            evidence.label, source=evidence.source,
+            f"absolute flux within {factor:.2f}x of measured deposition "
+            f"({column} = {ratio:.4g}, tolerance {tol:.1f}x)",
+            evidence.label, ratio, source=evidence.source,
         )
 
     if evidence.score_col not in frame.columns:
