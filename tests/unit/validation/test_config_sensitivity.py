@@ -87,3 +87,109 @@ class TestTheDeclaredParameters:
             if s.path == "sleeve.dry_collection_floor"
         )
         assert spec.lo == 0.0
+
+
+@pytest.mark.unit
+class TestTheGenericHazardSweep:
+    """The sweep reaches a hazard through its own shipped runner.
+
+    Every runner in ``generate_all_hazards`` constructs its pipeline with
+    NO config argument, so overriding the class is enough to reach any
+    hazard without a bespoke runner. That matters for honesty as much as
+    for brevity: it measures the shipped pipeline with the shipped support
+    frames and upstream gold, not a reimplementation of it.
+    """
+
+    def test_declared_hazards_resolve_their_config_paths(self) -> None:
+        """Every path must exist on a real config for every declared hazard."""
+        import importlib
+
+        assert C.HAZARD_PARAMS, "no hazards declared"
+        for hazard, specs in C.HAZARD_PARAMS.items():
+            camel = "".join(p.title() for p in hazard.split("_"))
+            cfg = getattr(
+                importlib.import_module(
+                    f"hazard_platform.hazards.{hazard}.config"
+                ),
+                f"{camel}HazardModelConfig",
+            )()
+            for spec in specs:
+                assert isinstance(C._get(cfg, spec.path), float), (
+                    hazard, spec.path,
+                )
+
+    def test_declared_defaults_lie_inside_their_ranges(self) -> None:
+        import importlib
+
+        for hazard, specs in C.HAZARD_PARAMS.items():
+            camel = "".join(p.title() for p in hazard.split("_"))
+            cfg = getattr(
+                importlib.import_module(
+                    f"hazard_platform.hazards.{hazard}.config"
+                ),
+                f"{camel}HazardModelConfig",
+            )()
+            for spec in specs:
+                default = C._get(cfg, spec.path)
+                assert spec.lo <= default <= spec.hi, (
+                    hazard, spec.path, spec.lo, default, spec.hi,
+                )
+
+    def test_the_patch_is_undone(self) -> None:
+        """A leaked patch would silently change every later run in the
+        process - including other tests."""
+        import importlib
+
+        mod = importlib.import_module(
+            "hazard_platform.hazards.frost_heave.pipeline"
+        )
+        before = mod.FrostHeaveHazardPipeline
+        state = C._patch_pipeline(
+            "frost_heave", {"segregation.optimal_rate_mm_day": 3.0},
+        )
+        assert mod.FrostHeaveHazardPipeline is not before
+        C._unpatch(state)
+        assert mod.FrostHeaveHazardPipeline is before
+
+    def test_the_patched_pipeline_actually_carries_the_override(self) -> None:
+        """Otherwise the sweep would report every constant as inert.
+
+        The most dangerous failure mode for this harness: a patch that does
+        not take effect reads as "nothing matters", which is exactly the
+        conclusion someone would want to hear.
+        """
+        import importlib
+
+        state = C._patch_pipeline(
+            "frost_heave", {"segregation.optimal_rate_mm_day": 3.0},
+        )
+        try:
+            mod = importlib.import_module(
+                "hazard_platform.hazards.frost_heave.pipeline"
+            )
+            built = mod.FrostHeaveHazardPipeline()
+            assert built.config.segregation.optimal_rate_mm_day == 3.0
+        finally:
+            C._unpatch(state)
+
+    def test_an_explicit_config_still_wins(self) -> None:
+        """The patch only supplies a DEFAULT; a caller passing its own
+        config must be unaffected."""
+        import importlib
+
+        from hazard_platform.hazards.frost_heave.config import (
+            FrostHeaveHazardModelConfig,
+        )
+
+        state = C._patch_pipeline(
+            "frost_heave", {"segregation.optimal_rate_mm_day": 3.0},
+        )
+        try:
+            mod = importlib.import_module(
+                "hazard_platform.hazards.frost_heave.pipeline"
+            )
+            explicit = FrostHeaveHazardModelConfig()
+            built = mod.FrostHeaveHazardPipeline(explicit)
+            assert built.config.segregation.optimal_rate_mm_day == 8.0
+        finally:
+            C._unpatch(state)

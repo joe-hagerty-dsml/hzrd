@@ -109,8 +109,33 @@ frost_heave_model:
   # frost-penetration rate at which lensing is most effective: faster and
   # pore water freezes in place before cryosuction can feed the lens, slower
   # and too little new soil freezes to matter. This is why the model's worst
-  # day is not its coldest, and it is the parameter most worth calibrating
-  # against local heave observations.
+  # day is not its coldest.
+  #
+  # IT IS NOT THE PARAMETER MOST WORTH CALIBRATING, and this comment used to
+  # say it was. Swept by examples/measure_config_sensitivity.py over the
+  # index, as a span across each range in per cent of the baseline index:
+  #
+  #   frost_depth.coefficient_m_per_sqrt_dd   312.5%
+  #   segregation.heave_scale_mm_per_day      263.3%
+  #   segregation.rate_sigma_mm_day           256.5%
+  #   segregation.max_cumulative_heave_mm     208.0%
+  #   segregation.optimal_rate_mm_day         199.1%   <- 5th
+  #   segregation.heave_relaxation_mm_per_dd  104.8%
+  #   susceptibility.silt_weight               77.5%
+  #   susceptibility.clay_weight               52.0%
+  #   segregation.ice_richness_reference_mm    14.0%
+  #   thaw_weakening.ice_exponent               6.5%
+  #
+  # It ranks fifth, and the lumped Stefan/modified-Berggren constant -
+  # which the calibration note above already flags as not derived from
+  # measured soil thermal properties - matters 1.6x more. The WIDTH of the
+  # rate window also beats its centre, which is the more useful statement
+  # for anyone with heave observations to spend: fit sigma before the
+  # optimum.
+  #
+  # max_cumulative_heave_mm's 208% is a different kind of sensitivity and
+  # should not be read as physics: it is also the index's fixed reference
+  # for the heave term, so changing it rescales that term by definition.
   segregation:
     optimal_rate_mm_day: 8.0
     rate_sigma_mm_day: 6.0

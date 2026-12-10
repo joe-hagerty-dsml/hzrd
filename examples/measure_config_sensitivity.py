@@ -98,6 +98,122 @@ SLEEVE_PARAMS: tuple[ConfigParam, ...] = (
 )
 
 
+#: Hazards whose constants are declared below. Every pipeline here takes
+#: its model config as an optional first argument and every runner in
+#: ``generate_all_hazards`` constructs it with NO argument, so overriding
+#: the class is enough to reach any of them without a bespoke runner.
+#: FROST HEAVE's own config carries a CALIBRATION STATUS block naming its
+#: judgement calls, and claims ``optimal_rate_mm_day`` is "the parameter
+#: most worth calibrating against local heave observations". Sweeping it is
+#: how that claim gets checked rather than inherited.
+FROST_HEAVE_PARAMS: tuple[ConfigParam, ...] = (
+    ConfigParam("segregation.optimal_rate_mm_day", 2.0, 20.0, "mm/day",
+                "Frost-penetration rate at which lensing is most effective. "
+                "The config calls this the parameter most worth calibrating."),
+    ConfigParam("segregation.rate_sigma_mm_day", 2.0, 14.0, "mm/day",
+                "Width of that rate window."),
+    ConfigParam("segregation.heave_scale_mm_per_day", 2.0, 14.0, "mm/day",
+                "Converts segregation potential into a heave rate."),
+    ConfigParam("segregation.ice_richness_reference_mm", 5.0, 80.0, "mm",
+                "Accumulated heave at which the thaw arm's ice gate "
+                "saturates. Measured to bind on 13.75 % of the strongest "
+                "conformance regime's days."),
+    ConfigParam("segregation.heave_relaxation_mm_per_dd", 0.0, 0.6,
+                "mm/degree-day",
+                "Settling of accumulated heave as lenses melt. Zero makes a "
+                "cell read as permanently heaved from its first winter."),
+    ConfigParam("segregation.max_cumulative_heave_mm", 50.0, 300.0, "mm",
+                "Ceiling of the heave recursion, and the index's fixed "
+                "reference for it - so this sets the term's whole scale."),
+    ConfigParam("frost_depth.coefficient_m_per_sqrt_dd", 0.01, 0.08,
+                "m/sqrt(degree-day)",
+                "Lumped Stefan / modified-Berggren constant, NOT derived "
+                "from measured soil thermal properties."),
+    ConfigParam("susceptibility.silt_weight", 0.4, 1.0, "weight",
+                "Casagrande/Beskow ordering is standard; the config says "
+                "the exact value is a judgement call."),
+    ConfigParam("susceptibility.clay_weight", 0.0, 0.7, "weight",
+                "As above, for clay."),
+    ConfigParam("thaw_weakening.ice_exponent", 0.5, 3.0, "exponent",
+                "How sharply the thaw arm's ice gate closes; p > 1 demands "
+                "a genuinely ice-rich profile."),
+)
+
+HAZARD_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
+    "frost_heave": FROST_HEAVE_PARAMS,
+}
+
+
+def _patch_pipeline(hazard: str, overrides: dict) -> tuple:
+    """Make a no-argument pipeline construction pick up ``overrides``.
+
+    The pipeline class is replaced in BOTH its defining module and in
+    ``generate_all_hazards``, because the runners there use a mix of
+    top-level and function-level imports and a name bound at import time
+    would otherwise miss the patch. Returns what is needed to undo it.
+    """
+    import importlib
+
+    import generate_all_hazards as G
+
+    camel = "".join(part.title() for part in hazard.split("_"))
+    cls_name = f"{camel}HazardPipeline"
+    cfg_name = f"{camel}HazardModelConfig"
+    mod = importlib.import_module(f"hazard_platform.hazards.{hazard}.pipeline")
+    cfg_mod = importlib.import_module(f"hazard_platform.hazards.{hazard}.config")
+    original = getattr(mod, cls_name)
+    config = getattr(cfg_mod, cfg_name)()
+    for path, value in overrides.items():
+        _set(config, path, value)
+
+    class Patched(original):  # type: ignore[misc, valid-type]
+        def __init__(self, cfg: object = None) -> None:
+            super().__init__(cfg if cfg is not None else config)
+
+    setattr(mod, cls_name, Patched)
+    had_g = hasattr(G, cls_name)
+    g_original = getattr(G, cls_name, None)
+    if had_g:
+        setattr(G, cls_name, Patched)
+    return mod, cls_name, original, had_g, g_original
+
+
+def _unpatch(state: tuple) -> None:
+    import generate_all_hazards as G
+
+    mod, cls_name, original, had_g, g_original = state
+    setattr(mod, cls_name, original)
+    if had_g:
+        setattr(G, cls_name, g_original)
+
+
+def _run_hazard(hazard: str, overrides: dict, grid: object, met: object) -> float:
+    """Mean hazard index under ``overrides``, via the shared runner.
+
+    Uses ``generate_all_hazards``' own runner so the support frames,
+    upstream gold and column contracts are exactly the ones every other
+    harness sees - this measures the shipped pipeline, not a reimplemented
+    one.
+    """
+    import generate_all_hazards as G
+
+    state = _patch_pipeline(hazard, overrides)
+    try:
+        ctx = G.RunContext(
+            grid=grid, met=met,
+            domain=G.load_domain_config(G.DOMAIN_CONFIG),
+            start=START, end=START + datetime.timedelta(days=N_DAYS - 1),
+        )
+        gold = {s.key: s.runner for s in G.HAZARDS}[hazard](ctx)
+    finally:
+        _unpatch(state)
+    index = next(
+        c for c in gold.columns
+        if c.endswith("_hazard_index") or c.endswith("_support_index")
+    )
+    return float(gold[index].mean())
+
+
 def _get(obj: object, path: str) -> float:
     for part in path.split("."):
         obj = getattr(obj, part)
@@ -162,6 +278,41 @@ def _run_shedding(
     return float(gold["snow_shedding_support_index"].mean())
 
 
+def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
+    """One-at-a-time sweep of a hazard's declared model constants."""
+    import importlib
+
+    camel = "".join(part.title() for part in hazard.split("_"))
+    cfg_cls = getattr(
+        importlib.import_module(f"hazard_platform.hazards.{hazard}.config"),
+        f"{camel}HazardModelConfig",
+    )
+    grid, met = _fixture()
+    base = _run_hazard(hazard, {}, grid, met)
+    logger.info("%s baseline index %.6f", hazard, base)
+
+    rows = []
+    for spec in HAZARD_PARAMS[hazard]:
+        values = np.linspace(spec.lo, spec.hi, points)
+        seen = np.asarray(
+            [_run_hazard(hazard, {spec.path: float(v)}, grid, met)
+             for v in values],
+            dtype=float,
+        )
+        default = _get(cfg_cls(), spec.path)
+        span = float(seen.max() - seen.min())
+        rows.append({
+            "hazard": hazard, "parameter": spec.path, "default": default,
+            "lo": spec.lo, "hi": spec.hi, "units": spec.units,
+            "index_min": seen.min(), "index_max": seen.max(), "span": span,
+            "span_frac_of_base": span / base if base else float("nan"),
+            "note": spec.note,
+        })
+        logger.info("%-46s span %.6f (%.1f%% of base)", spec.path, span,
+                    100.0 * span / base if base else 0.0)
+    return pd.DataFrame(rows).sort_values("span", ascending=False)
+
+
 def sweep(points: int = 5) -> pd.DataFrame:
     """One-at-a-time sweep of every sleeve and bond constant."""
     from hazard_platform.features.snow_shedding_support.config import (
@@ -221,16 +372,19 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--points", type=int, default=5)
-    parser.add_argument("--hazard", default="snow_shedding",
-                        choices=("snow_shedding",),
-                        help="only snow shedding's constants are declared yet")
+    parser.add_argument(
+        "--hazard", default="snow_shedding",
+        choices=("snow_shedding", *sorted(HAZARD_PARAMS)),
+        help="which hazard's declared constants to sweep",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s",
                         stream=sys.stdout)
     for noisy in ("hazard_platform", "real_support", "footprint_terrain"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    table = sweep(points=args.points)
+    table = (sweep(points=args.points) if args.hazard == "snow_shedding"
+             else sweep_hazard(args.hazard, points=args.points))
     out = Path(__file__).parent / "demo_outputs" / "config_sensitivity"
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / f"{args.hazard}.csv", index=False)
@@ -238,11 +392,18 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{'=' * 92}")
     print(f"hand-set constant sensitivity: {args.hazard}")
     print("=" * 92)
-    print(f"  {'parameter':44}{'default':>10}{'span':>11}{'% of base':>11}"
-          f"{'elasticity':>12}")
+    has_elasticity = "elasticity" in table.columns
+    head = f"  {'parameter':44}{'default':>10}{'span':>11}{'% of base':>11}"
+    print(head + (f"{'elasticity':>12}" if has_elasticity else ""))
     for _, r in table.iterrows():
-        print(f"  {r['parameter']:44}{r['default']:>10.3f}{r['span']:>11.6f}"
-              f"{100 * r['span_frac_of_base']:>10.1f}%{r['elasticity']:>12.3f}")
+        line = (f"  {r['parameter']:44}{r['default']:>10.3f}"
+                f"{r['span']:>11.6f}{100 * r['span_frac_of_base']:>10.1f}%")
+        # Only printed where it is defined: the elasticity is a log
+        # derivative, so it is undefined for a constant whose default is
+        # 0.0 or which can be negative - several here are both.
+        if has_elasticity:
+            line += f"{r['elasticity']:>12.3f}"
+        print(line)
     print(f"\nwritten: {out}")
     return 0
 
