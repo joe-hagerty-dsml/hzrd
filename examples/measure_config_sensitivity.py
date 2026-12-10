@@ -237,10 +237,191 @@ WIND_FATIGUE_PARAMS: tuple[ConfigParam, ...] = (
                 "Softness of both band edges."),
 )
 
+#: The remaining hazards. Blend weights (``w_*``, ``c1_``..) are
+#: DELIBERATELY ABSENT: those are the composite-weight question, which has
+#: its own estimator in ``validation/fitting.py``, and sweeping them here
+#: would confuse "is this constant consequential" with "are these weights
+#: right". True physical constants are absent for the opposite reason -
+#: air density and Stefan-Boltzmann are not hand-set.
+REMAINING_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
+    "corrosion": (
+        ConfigParam("tow.rh_wet_threshold_pct", 65.0, 95.0, "%",
+                    "RH above which a surface counts as wet. ISO 9223 reasons in time of wetness,"
+                    "so this threshold sets the whole exposure."),
+        ConfigParam("tow.rh_dry_threshold_pct", 40.0, 75.0, "%",
+                    "RH below which it counts as dry; the hysteresis partner."),
+        ConfigParam("tow.frozen_penalty", 0.0, 1.0, "fraction",
+                    "How much freezing suppresses wetness. Zero says ice is as corrosive as"
+                    "liquid water."),
+        ConfigParam("tow.dew_boost", 0.0, 0.5, "fraction",
+                    "Added wetness from dew formation, which no input measures."),
+        ConfigParam("marine.alpha", 0.0, 2.0, "fraction",
+                    "Marine chloride amplification - but it CANNOT amplify "
+                    "the marine end. The index path divides by a reference "
+                    "of deposition_max * (1 + alpha), so a fully marine "
+                    "cell (M = 1) is alpha-free by construction and only a "
+                    "cell with M < 1 moves at all; raising alpha ATTENUATES "
+                    "the inland end rather than lifting the coastal one. "
+                    "Its effect on the ISO 9223 rate is zero whenever "
+                    "measured deposition is supplied, which is the "
+                    "configured path."),
+        ConfigParam("temperature.gamma", 0.0, 0.08, "1/K",
+                    "Arrhenius-shaped temperature acceleration of the rate."),
+    ),
+    "salt_spray": (
+        ConfigParam("generation.whitecap_exponent", 2.5, 4.5, "exponent",
+                    "Monahan & O'Muircheartaigh whitecap law, ~3.4 and the one number this config"
+                    "calls literature-anchored."),
+        ConfigParam("generation.whitecap_coefficient", 1e-06, 1e-05, "coefficient",
+                    "Its prefactor, which the same note calls nominal."),
+        ConfigParam("generation.whitecap_threshold_mps", 1.0, 6.0, "m/s",
+                    "Wind speed at which whitecaps start producing aerosol."),
+        ConfigParam("transport.coastal_lambda_per_km", 0.01, 0.2, "1/km",
+                    "Inland decay of airborne salt. Measured against NADP, the model was 12.7x"
+                    "high before the dry arm was calibrated."),
+        ConfigParam("deposition.max_dry_flux_mg_m2_day", 1.0, 60.0, "mg/m2/day",
+                    "CALIBRATED against NADP TDep from 60.0 to 4.73 - so this is a control: a"
+                    "calibrated constant should still matter, and if it does not then the"
+                    "calibration bought nothing."),
+        ConfigParam("deposition.max_wet_flux_mg_m2_day", 30.0, 200.0, "mg/m2/day",
+                    "The wet arm's ceiling, and part of the index's own reference."),
+        ConfigParam("chemistry.flashover_wetness_exponent", 0.5, 3.0, "exponent",
+                    "How sharply wetness converts surface salt into flashover risk."),
+    ),
+    "galloping": (
+        ConfigParam("ice_shape.lift_slope_gain", 1.0, 12.0, "gain",
+                    "Named by this config as not fitted; sets where Den Hartog instability peaks"
+                    "in ice load."),
+        ConfigParam("ice_shape.thickness_symmetry_scale", 0.2, 3.0, "scale",
+                    "The other named one: how asymmetric a deposit must be."),
+        ConfigParam("amplitude.amplitude_coefficient", 0.02, 1.0, "coefficient",
+                    "Named as setting metres of motion, which is why the output is a relative"
+                    "ranking rather than a predicted amplitude."),
+        ConfigParam("wind.low_mps", 2.0, 9.0, "m/s",
+                    "Lower edge of the galloping wind band."),
+        ConfigParam("wind.high_mps", 12.0, 30.0, "m/s",
+                    "Upper edge of that band."),
+    ),
+    "wet_dry": (
+        ConfigParam("damage.strain_per_unit_saturation", 0.01, 0.2, "strain",
+                    "Swell strain per unit saturation change - the quantity the whole Miner"
+                    "accumulation is built on."),
+        ConfigParam("damage.strain_reference", 0.005, 0.08, "strain",
+                    "Reference strain in the fatigue law; its partner, and the two together set"
+                    "whether damage reaches 1.0 at all."),
+        ConfigParam("damage.exponent", 1.5, 4.0, "exponent",
+                    "Fatigue exponent. eec7f5b recorded the Miner reference BINDING on 22.9 % of"
+                    "the conformance fixture and reaching 9.74, which is ten times the fatigue"
+                    "life - this is the likely cause."),
+        ConfigParam("susceptibility.clay_threshold", 0.1, 0.4, "fraction",
+                    "Clay fraction below which a soil does not shrink-swell."),
+        ConfigParam("crack.open_rate", 0.002, 0.05, "1/day",
+                    "How fast desiccation cracks open."),
+        ConfigParam("soil_water.k_drain", 0.05, 0.5, "1/day",
+                    "Drainage rate of the soil store."),
+    ),
+    "thermal": (
+        ConfigParam("threshold.hot_day_c", 27.0, 38.0, "deg C",
+                    "Hot-day threshold. 32.2 C is 90 F, a convention rather than a fitted value."),
+        ConfigParam("thermal_cycle.kappa", 1.0, 2.0, "exponent",
+                    "Cycle-damage exponent."),
+        ConfigParam("chronic.kappa_baseline", 1.0, 2.5, "exponent",
+                    "Chronic accumulation exponent; the chronic term carries weight in the"
+                    "combined index but not in the split arms."),
+    ),
+    "ice": (
+        ConfigParam("freezing.sigma_c", 1.0, 5.0, "deg C",
+                    "Width of the freezing transition. Narrow makes the hazard a near-threshold"
+                    "switch at 0 C."),
+        ConfigParam("phase.freezing_rain_min_c", -6.0, -1.0, "deg C",
+                    "Cold edge of the freezing-rain window. The accretion model cannot see"
+                    "freezing rain from surface met, so this window IS the discrimination."),
+        ConfigParam("phase.freezing_rain_max_c", 0.0, 3.0, "deg C",
+                    "Warm edge of the same window."),
+        ConfigParam("efficiency.optimal_temp_c", -4.0, 0.0, "deg C",
+                    "Temperature of peak accretion efficiency."),
+        ConfigParam("efficiency.temp_sigma_c", 0.5, 5.0, "deg C",
+                    "Width of that peak."),
+    ),
+    "snow": (
+        ConfigParam("wet_snow_band.t_wet_c", -1.0, 2.0, "deg C",
+                    "Centre of the wet-snow adhesion band."),
+        ConfigParam("wet_snow_band.sigma_c", 0.5, 4.0, "deg C",
+                    "Its width. At 1.5 the band is 0.0012 at -5 C, which is what made the"
+                    "composite near-blind to the 28 % of snow events below -5 C until load"
+                    "stopped being multiplied by it."),
+        ConfigParam("sticking.wind_optimal_mps", 1.0, 10.0, "m/s",
+                    "Wind at which snow sticks best - the bell this hazard and the conductor"
+                    "sleeve both read."),
+        ConfigParam("sticking.rh_threshold_pct", 50.0, 90.0, "%",
+                    "RH above which sticking is significant."),
+        ConfigParam("phase.snow_water_ratio", 0.05, 0.2, "ratio",
+                    "Snow depth to water equivalent."),
+    ),
+    "wind": (
+        ConfigParam("terrain.gamma", 0.2, 1.0, "exponent",
+                    "Topographic speed-up exponent. 582c281 found this chain had a GAIN where a"
+                    "correction belonged, so its scale is load-bearing."),
+        ConfigParam("terrain.f_s_max", 1.0, 3.0, "factor",
+                    "Cap on topographic amplification - the one that was doing the physics when"
+                    "the roughness factor was a gain."),
+        ConfigParam("coastal.alpha", 0.0, 1.0, "fraction",
+                    "Coastal exposure amplification."),
+        ConfigParam("coastal.lambda_decay", 0.02, 0.4, "1/km",
+                    "Inland decay of that amplification."),
+        ConfigParam("gust.g_max", 1.3, 3.0, "factor",
+                    "Cap on the gust factor. The index is now a single pressure term, so anything"
+                    "touching pressure is the whole model."),
+    ),
+    "soil": (
+        ConfigParam("et.hargreaves_coeff", 0.0015, 0.0035, "coefficient",
+                    "Hargreaves reference-ET constant, 0.0023 and standard."),
+        ConfigParam("threshold.field_capacity_fraction", 0.5, 0.8, "fraction",
+                    "Field capacity as a fraction of storage."),
+        ConfigParam("threshold.wilting_point_fraction", 0.1, 0.35, "fraction",
+                    "Wilting point; the lower end of the usable range."),
+        ConfigParam("water_balance.k_drain", 0.05, 0.5, "1/day",
+                    "Drainage rate. Soil's index is now its anomaly term alone, so anything"
+                    "shaping the store shapes everything."),
+    ),
+    "drought": (
+        ConfigParam("shrink_swell.clay_threshold", 0.1, 0.3, "fraction",
+                    "Clay fraction below which shrink-swell is negligible."),
+        ConfigParam("shrink_swell.clay_scale", 0.2, 0.8, "scale",
+                    "How fast susceptibility rises above it."),
+        ConfigParam("chronic.kappa", 1.0, 2.5, "exponent",
+                    "Chronic exponent. Drought is the one composite here whose weights were"
+                    "FITTED and improved, 0.770 to 0.802, so its constants deserve the same"
+                    "scrutiny."),
+    ),
+    "flood": (
+        ConfigParam("antecedent.saturating_precip_mm", 25.0, 150.0, "mm",
+                    "Antecedent rainfall at which the wetness term saturates."),
+        ConfigParam("terrain.twi_reference", 6.0, 20.0, "TWI",
+                    "Reference topographic wetness index. Measured TWI sat at the 92nd percentile"
+                    "against this 12.0, so it was never saturating."),
+        ConfigParam("terrain.groundwater_alpha", 0.02, 0.4, "1/day",
+                    "Shallow groundwater response rate."),
+        ConfigParam("runoff.k_drain", 0.05, 0.5, "1/day",
+                    "Soil store drainage."),
+        ConfigParam("phase.slope", 0.5, 5.0, "1/K",
+                    "Sharpness of the rain-snow phase split."),
+    ),
+    "tropical_cyclone": (
+        ConfigParam("surge.reach_km", 2.0, 30.0, "km",
+                    "Inland reach of surge. Its input was once CONSTANT, which made three"
+                    "measurements give three answers, so its scale matters."),
+        ConfigParam("wind.duration_threshold_mps", 12.0, 25.0, "m/s",
+                    "Sustained wind counted as damaging duration. 17.49 m/s is 34 knots, a"
+                    "convention."),
+    ),
+}
+
 HAZARD_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
     "frost_heave": FROST_HEAVE_PARAMS,
     "thermal_sag": THERMAL_SAG_PARAMS,
     "wind_fatigue": WIND_FATIGUE_PARAMS,
+    **REMAINING_PARAMS,
 }
 
 
@@ -293,8 +474,13 @@ def _run_hazard(
     grid: object,
     met: object,
     support: dict | None = None,
+    frame: bool = False,
 ) -> float:
     """Mean hazard index under ``overrides``, via the shared runner.
+
+    With ``frame=True`` the whole gold frame comes back instead of the
+    mean index, which is what tells an INERT constant apart from an
+    UNIDENTIFIABLE one.
 
     Uses ``generate_all_hazards``' own runner so the support frames,
     upstream gold and column contracts are exactly the ones every other
@@ -306,11 +492,19 @@ def _run_hazard(
     state = _patch_pipeline(hazard, overrides)
     builder_name = f"_{hazard}_support"
     builder = getattr(G, builder_name, None)
-    if support and builder is not None:
-        # The regime's own asset and soil overrides, on top of the pinned
-        # support row - the same flattening the conformance harness does,
-        # so a per-cell sweep in the demo builders cannot be mistaken for a
-        # sensitivity to the constant under test.
+    if builder is not None:
+        # ALWAYS, not only when the regime overrides something. Every
+        # support builder ends in ``_with_real()``, which overlays
+        # measured terrain and soils from a 1.7 GB cache, so an unpinned
+        # sweep reports a baseline - and with it every "% of base" - that
+        # belongs to this machine's cache on the day it ran. The span
+        # itself is a within-run difference and survives that; the
+        # fraction it is quoted as does not.
+        #
+        # The regime's own asset and soil overrides go on top of the
+        # pinned support row - the same flattening the conformance
+        # harness does, so a per-cell sweep in the demo builders cannot
+        # be mistaken for a sensitivity to the constant under test.
         import validate_physics_conformance as V
 
         def patched(grid_in: object, _orig: object = builder) -> object:
@@ -335,8 +529,10 @@ def _run_hazard(
         gold = {s.key: s.runner for s in G.HAZARDS}[hazard](ctx)
     finally:
         _unpatch(state)
-        if support and builder is not None:
+        if builder is not None:
             setattr(G, builder_name, builder)
+    if frame:
+        return gold
     index = next(
         c for c in gold.columns
         if c.endswith("_hazard_index") or c.endswith("_support_index")
@@ -355,6 +551,141 @@ def _set(obj: object, path: str, value: float) -> None:
     for part in parts[:-1]:
         obj = getattr(obj, part)
     setattr(obj, parts[-1], value)
+
+
+def _wet_then_burst(part: pd.DataFrame) -> pd.DataFrame:
+    """Antecedent wetting, then one heavy day - flood's own shape."""
+    part = part.copy()
+    part["precipitation_mm"] = 8.0
+    part.loc[part.index[-1], "precipitation_mm"] = 90.0
+    return part
+
+
+def _dry_spell(part: pd.DataFrame) -> pd.DataFrame:
+    """A rainless run after one wetting day, for the two dry hazards."""
+    part = part.copy()
+    part["precipitation_mm"] = 0.0
+    part.loc[part.index[0], "precipitation_mm"] = 20.0
+    return part
+
+
+def _sweep_regimes() -> dict:
+    """One regime per hazard that the conformance suite does not cover.
+
+    THE SHARED SNOW FIXTURE IS NOT A NEUTRAL DEFAULT. Ten of the
+    seventeen hazards have no conformance suite, so before this table
+    they all fell through to ``_fixture()`` - a snow-loading frame. On it
+    drought sees 15 mm/day of precipitation, so every drought constant
+    would have measured at or near 0.0 % span and the sweep would have
+    reported a dozen "inconsequential" parameters that are merely out of
+    season. That is the same failure the docstring below records for
+    ``wind_fatigue``, and it is silent in exactly the same way: a
+    parameter that cannot fire and a parameter that does not matter both
+    read zero.
+
+    So each entry states the conditions the hazard was built for. These
+    are NOT calibration targets and nothing is fitted to them; they are
+    the operating point at which a sensitivity is worth quoting, and
+    every number out of this sweep is a statement about that point only.
+    """
+    import validate_physics_conformance as V
+
+    return {
+        # ISO 9223 time of wetness needs warmth AND humidity together.
+        "corrosion": V.Regime(
+            name="warm_marine_humid",
+            met={"temperature_mean_c": 20.0, "temperature_min_c": 16.0,
+                 "temperature_max_c": 25.0, "relative_humidity_mean_pct": 88.0,
+                 "relative_humidity_max_pct": 97.0, "precipitation_mm": 2.0,
+                 "wind_speed_mps": 5.0},
+            # NOT 1.0, and the first run of this sweep is why. The demo
+            # support frame pins marine_exposure_index at exactly 1.000
+            # for every cell, and at M = 1 the marine amplification
+            # cancels EXACTLY against its own normalisation reference -
+            # the kernel multiplies by (1 + alpha*M) and the reference
+            # divides by (1 + alpha) - so alpha measured 0.0 % span on a
+            # saturated input, the same artefact that made the cyclone
+            # surge term read three different numbers. An interior value
+            # makes the constant identifiable at all.
+            support={"marine_exposure_index": 0.4},
+        ),
+        # Both deposition arms must be live, or sweeping either reads
+        # zero: whitecap generation needs wind, the wet arm needs rain.
+        "salt_spray": V.Regime(
+            name="coastal_blow",
+            met={"temperature_mean_c": 12.0, "temperature_min_c": 8.0,
+                 "temperature_max_c": 15.0, "wind_speed_mps": 14.0,
+                 "gust_speed_mps": 19.0, "relative_humidity_mean_pct": 80.0,
+                 "precipitation_mm": 3.0},
+        ),
+        # The hot arm. Thermal's cold arm is a SEPARATE operating point
+        # and these spans say nothing about it.
+        "thermal": V.Regime(
+            name="hot_spell",
+            met={"temperature_mean_c": 30.0, "temperature_min_c": 24.0,
+                 "temperature_max_c": 37.0, "radiation_wm2": 320.0,
+                 "wind_speed_mps": 1.5, "relative_humidity_mean_pct": 45.0,
+                 "precipitation_mm": 0.0, "vpd_kpa": 3.2},
+        ),
+        # Freezing rain: liquid precipitation just below zero.
+        "ice": V.Regime(
+            name="freezing_rain",
+            met={"temperature_mean_c": -2.0, "temperature_min_c": -4.0,
+                 "temperature_max_c": -0.5, "precipitation_mm": 8.0,
+                 "relative_humidity_mean_pct": 95.0,
+                 "relative_humidity_max_pct": 99.0, "wind_speed_mps": 6.0},
+        ),
+        # Wet snow at the adhesion band, which is where this hazard's
+        # sticking constants are meant to bite.
+        "snow": V.Regime(
+            name="wet_snowfall",
+            met={"temperature_mean_c": -0.5, "temperature_min_c": -2.0,
+                 "temperature_max_c": 0.5, "precipitation_mm": 15.0,
+                 "relative_humidity_mean_pct": 90.0, "wind_speed_mps": 4.0},
+        ),
+        # A gale. The index is a single pressure term now, so this is
+        # the only regime in which any wind constant can show at all.
+        "wind": V.Regime(
+            name="gale",
+            met={"wind_speed_mps": 26.0, "gust_speed_mps": 38.0,
+                 "temperature_mean_c": 10.0, "precipitation_mm": 5.0},
+        ),
+        # A drying soil column: the store has to move for k_drain and
+        # the capacity fractions to mean anything.
+        "soil": V.Regime(
+            name="drydown",
+            met={"temperature_mean_c": 26.0, "temperature_min_c": 18.0,
+                 "temperature_max_c": 34.0, "radiation_wm2": 300.0,
+                 "relative_humidity_mean_pct": 40.0, "vpd_kpa": 2.8,
+                 "wind_speed_mps": 3.0},
+            shape=_dry_spell,
+        ),
+        "drought": V.Regime(
+            name="dry_spell",
+            met={"temperature_mean_c": 28.0, "temperature_min_c": 19.0,
+                 "temperature_max_c": 36.0, "radiation_wm2": 310.0,
+                 "relative_humidity_mean_pct": 35.0, "vpd_kpa": 3.4,
+                 "wind_speed_mps": 3.0},
+            shape=_dry_spell,
+        ),
+        # Antecedent wetting then a burst - the two halves flood's
+        # composite actually multiplies together.
+        "flood": V.Regime(
+            name="wet_then_burst",
+            met={"temperature_mean_c": 14.0, "temperature_min_c": 10.0,
+                 "temperature_max_c": 18.0,
+                 "relative_humidity_mean_pct": 90.0, "wind_speed_mps": 4.0},
+            shape=_wet_then_burst,
+        ),
+        # Landfall conditions. The track inputs come from the support
+        # frame, so wind and rain here set only the met-driven terms.
+        "tropical_cyclone": V.Regime(
+            name="landfall",
+            met={"wind_speed_mps": 32.0, "gust_speed_mps": 45.0,
+                 "precipitation_mm": 110.0, "temperature_mean_c": 24.0,
+                 "relative_humidity_mean_pct": 95.0},
+        ),
+    }
 
 
 def _hazard_fixture(hazard: str) -> tuple:
@@ -381,9 +712,12 @@ def _hazard_fixture(hazard: str) -> tuple:
     import validate_physics_conformance as V
 
     suite = next((s for s in V.SUITES if s.hazard == hazard), None)
-    if suite is None:
+    if suite is not None:
+        regime = suite.regimes[0]
+    else:
+        regime = _sweep_regimes().get(hazard)
+    if regime is None:
         return _fixture()
-    regime = suite.regimes[0]
     grid = G.build_h3_grid(2)
     met = G.synthesize_met(grid, N_DAYS)
     parts = []
@@ -450,6 +784,79 @@ def _run_shedding(
     return float(gold["snow_shedding_support_index"].mean())
 
 
+#: Span below which an index is treated as unmoved. Floating-point
+#: round-off in a mean over thousands of rows is far below this.
+INERT_SPAN = 1e-9
+
+
+def _classify(
+    hazard: str,
+    spec: ConfigParam,
+    span: float,
+    grid: object,
+    met: object,
+    support: dict,
+    base_frame: object,
+) -> tuple:
+    """Why a constant did not move the index: inert, or unidentifiable.
+
+    A SPAN OF ZERO IS TWO DIFFERENT FINDINGS and the table cannot tell
+    them apart on its own:
+
+    * the constant gates a process this regime never reaches - a freezing
+      penalty in a 20 C frame - which says nothing about the constant;
+    * the constant moves the model's own intermediate columns and the
+      index absorbs all of it, which says the index CANNOT SEE IT.
+
+    The second is the serious one, and it is real: ``marine.alpha``
+    multiplies chloride loading by (1 + alpha*M) while the index
+    normalises by a reference of deposition_max * (1 + alpha), so on a
+    fully marine cell the two cancel exactly. Reported as a flat 0.0 %
+    that reads as "this constant does not matter" - when what it means is
+    that the constant is unidentifiable from the output by construction.
+
+    So on a zero span, the endpoint is re-run for its FRAME and compared
+    column by column. One extra pipeline run, and only for the constants
+    that measured zero.
+    """
+    if span > INERT_SPAN:
+        return "moves the index", -1
+    import numpy as _np
+    import pandas as _pd
+
+    far = spec.hi if abs(spec.hi - _get_default(hazard, spec.path)) >= abs(
+        spec.lo - _get_default(hazard, spec.path)) else spec.lo
+    other = _run_hazard(
+        hazard, {spec.path: float(far)}, grid, met, support, frame=True,
+    )
+    moved = 0
+    for column in base_frame.columns:
+        if column not in other.columns:
+            continue
+        if not _pd.api.types.is_numeric_dtype(base_frame[column]):
+            continue
+        a = base_frame[column].to_numpy(dtype=float)
+        b = other[column].to_numpy(dtype=float)
+        if a.shape != b.shape or not _np.allclose(
+            a, b, rtol=1e-12, atol=1e-15, equal_nan=True,
+        ):
+            moved += 1
+    verdict = ("inert in this regime" if moved == 0
+               else f"UNIDENTIFIABLE: moves {moved} columns, not the index")
+    return verdict, moved
+
+
+def _get_default(hazard: str, path: str) -> float:
+    import importlib
+
+    camel = "".join(part.title() for part in hazard.split("_"))
+    cfg_cls = getattr(
+        importlib.import_module(f"hazard_platform.hazards.{hazard}.config"),
+        f"{camel}HazardModelConfig",
+    )
+    return _get(cfg_cls(), path)
+
+
 def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
     """One-at-a-time sweep of a hazard's declared model constants."""
     import importlib
@@ -465,6 +872,8 @@ def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
     logger.info("%s baseline index %.6f (regime %s)", hazard, base,
                 regime.name if regime is not None else "shared snow fixture")
 
+    base_frame = _run_hazard(hazard, {}, grid, met, support, frame=True)
+
     rows = []
     for spec in HAZARD_PARAMS[hazard]:
         values = np.linspace(spec.lo, spec.hi, points)
@@ -475,15 +884,20 @@ def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
         )
         default = _get(cfg_cls(), spec.path)
         span = float(seen.max() - seen.min())
+        verdict, moved = _classify(
+            hazard, spec, span, grid, met, support, base_frame,
+        )
         rows.append({
             "hazard": hazard, "parameter": spec.path, "default": default,
             "lo": spec.lo, "hi": spec.hi, "units": spec.units,
             "index_min": seen.min(), "index_max": seen.max(), "span": span,
             "span_frac_of_base": span / base if base else float("nan"),
+            "verdict": verdict, "columns_moved": moved,
             "note": spec.note,
         })
-        logger.info("%-46s span %.6f (%.1f%% of base)", spec.path, span,
-                    100.0 * span / base if base else 0.0)
+        logger.info("%-46s span %.6f (%.1f%% of base)  %s",
+                    spec.path, span, 100.0 * span / base if base else 0.0,
+                    verdict)
     return pd.DataFrame(rows).sort_values("span", ascending=False)
 
 
@@ -547,6 +961,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--points", type=int, default=5)
     parser.add_argument(
+        "--refresh-support-pin", action="store_true",
+        help="capture the frozen support row for any declared hazard the "
+             "pin does not cover yet. MERGE ONLY: entries already in the "
+             "file are left alone, so this cannot move a published "
+             "conformance ratio as a side effect.",
+    )
+    parser.add_argument(
         "--hazard", default="snow_shedding",
         choices=("snow_shedding", *sorted(HAZARD_PARAMS)),
         help="which hazard's declared constants to sweep",
@@ -556,6 +977,13 @@ def main(argv: list[str] | None = None) -> int:
                         stream=sys.stdout)
     for noisy in ("hazard_platform", "real_support", "footprint_terrain"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    if args.refresh_support_pin:
+        import validate_physics_conformance as V
+
+        added = V._add_support_pins(sorted(HAZARD_PARAMS))
+        print(f"pinned {len(added)} newly covered hazards: {added}")
+        return 0
 
     table = (sweep(points=args.points) if args.hazard == "snow_shedding"
              else sweep_hazard(args.hazard, points=args.points))
@@ -578,6 +1006,11 @@ def main(argv: list[str] | None = None) -> int:
         if has_elasticity:
             line += f"{r['elasticity']:>12.3f}"
         print(line)
+        # Printed BELOW the row and only where the index did not move, so
+        # a zero cannot be read as "measured and found not to matter"
+        # when it is either out of regime or absorbed by construction.
+        if "verdict" in table.columns and r["span"] <= INERT_SPAN:
+            print(f"      -> {r['verdict']}")
     print(f"\nwritten: {out}")
     return 0
 

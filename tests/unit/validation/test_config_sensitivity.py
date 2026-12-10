@@ -135,6 +135,146 @@ class TestTheGenericHazardSweep:
                     hazard, spec.path, spec.lo, default, spec.hi,
                 )
 
+    def test_every_declared_hazard_has_its_own_regime(self) -> None:
+        """A hazard with no regime falls back to the SNOW fixture, and on
+        that frame a dry-season constant reads near-zero span because it
+        is out of season, not because it is inert. The two are
+        indistinguishable in the output table, so the fallback must never
+        be reached by anything declared here.
+        """
+        import validate_physics_conformance as V
+
+        covered = {s.hazard for s in V.SUITES} | set(C._sweep_regimes())
+        missing = sorted(set(C.HAZARD_PARAMS) - covered)
+        assert not missing, (
+            "these hazards would be swept inside the snow fixture", missing,
+        )
+
+    def test_sweep_regimes_write_columns_the_met_frame_has(self) -> None:
+        """A regime override on a column nothing produces is silently a
+        no-op - the same class of defect as the humidity columns four
+        hazards read that nothing emitted.
+        """
+        import generate_all_hazards as G
+
+        grid = G.build_h3_grid(2)
+        columns = set(G.synthesize_met(grid, 3).columns)
+        for hazard, regime in C._sweep_regimes().items():
+            unknown = sorted(set(regime.met) - columns)
+            assert not unknown, (hazard, regime.name, unknown)
+
+    def test_a_moving_index_is_not_re_run(self) -> None:
+        """The classification costs one extra pipeline run, so it must only
+        happen for the constants that measured zero."""
+        calls = []
+        original = C._run_hazard
+        C._run_hazard = lambda *a, **k: calls.append(a) or 0.0
+        try:
+            verdict, moved = C._classify(
+                "frost_heave", C.FROST_HEAVE_PARAMS[0], 0.01,
+                None, None, {}, None,
+            )
+        finally:
+            C._run_hazard = original
+        assert verdict == "moves the index"
+        assert moved == -1
+        assert not calls
+
+    def test_zero_span_separates_inert_from_unidentifiable(self) -> None:
+        """The whole point of the verdict column.
+
+        An out-of-regime constant and one the index cancels by
+        construction both print 0.0 %, and only the second is a defect.
+        ``marine.alpha`` is the real instance: it doubles chloride
+        loading and the normalisation reference divides it straight back
+        out again.
+        """
+        import pandas as pd
+
+        base = pd.DataFrame({"loading": [1.0, 2.0], "idx": [0.5, 0.5]})
+        same = base.copy()
+        moved_frame = pd.DataFrame({"loading": [2.0, 4.0], "idx": [0.5, 0.5]})
+        spec = C.FROST_HEAVE_PARAMS[0]
+        original = C._run_hazard
+        try:
+            C._run_hazard = lambda *a, **k: same
+            verdict, moved = C._classify(
+                "frost_heave", spec, 0.0, None, None, {}, base,
+            )
+            assert moved == 0
+            assert verdict == "inert in this regime"
+
+            C._run_hazard = lambda *a, **k: moved_frame
+            verdict, moved = C._classify(
+                "frost_heave", spec, 0.0, None, None, {}, base,
+            )
+        finally:
+            C._run_hazard = original
+        assert moved == 1
+        assert verdict.startswith("UNIDENTIFIABLE")
+
+    def test_the_classification_probes_the_far_endpoint(self) -> None:
+        """Probing the endpoint NEAREST the default could move nothing
+        merely because it barely differs from it."""
+        seen = {}
+        original = C._run_hazard
+
+        def capture(hazard, overrides, *a, **k):
+            seen.update(overrides)
+            return None
+
+        C._run_hazard = capture
+        spec = C.ConfigParam("segregation.optimal_rate_mm_day", 0.1, 50.0, "x",
+                             "a range whose far end is the high one")
+        try:
+            C._classify("frost_heave", spec, 0.0, None, None, {}, None)
+        except AttributeError:
+            pass  # the stub returns None, which has no .columns
+        finally:
+            C._run_hazard = original
+        default = C._get_default("frost_heave", spec.path)
+        far = seen[spec.path]
+        assert abs(far - default) >= abs(
+            (spec.lo if far == spec.hi else spec.hi) - default,
+        )
+
+    def test_every_declared_hazard_is_pinned_or_takes_no_support(self) -> None:
+        """The sweep flattens support through the pin for EVERY hazard, so
+        a declared hazard with a support builder and no pin entry dies
+        several minutes into its run - which is how the first corrosion
+        sweep was lost.
+        """
+        import json
+
+        import generate_all_hazards as G
+        import validate_physics_conformance as V
+
+        pin = json.loads(V.SUPPORT_PIN.read_text())
+        for hazard in C.HAZARD_PARAMS:
+            builder = getattr(G, f"_{hazard}_support", None)
+            if builder is None:
+                continue
+            assert hazard in pin, (
+                f"{hazard} has a support builder but no pinned row; run "
+                "measure_config_sensitivity.py --refresh-support-pin",
+            )
+
+    def test_adding_pins_never_rewrites_an_existing_entry(self) -> None:
+        """Refreshing the pin for a newly declared hazard must not move a
+        published conformance ratio as a side effect.
+
+        The five suite entries were captured against one state of a 1.7 GB
+        cache. Recapturing them is a deliberate act with consequences the
+        conformance artefacts record, so the merge path must be incapable
+        of it.
+        """
+        import validate_physics_conformance as V
+
+        before = V.SUPPORT_PIN.read_bytes()
+        added = V._add_support_pins(["frost_heave", "galloping"])
+        assert added == []
+        assert V.SUPPORT_PIN.read_bytes() == before
+
     def test_the_patch_is_undone(self) -> None:
         """A leaked patch would silently change every later run in the
         process - including other tests."""
