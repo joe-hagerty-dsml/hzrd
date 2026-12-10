@@ -444,8 +444,19 @@ class SaltSprayHazardPipeline:
 
         # --- Section 4: Transport ------------------------------------
         tr = cfg.transport
+        # THE PATH'S WIND, not the receptor's. The decay length describes
+        # how far aerosol is carried from the coast to this cell, so it is
+        # a property of the journey; the receptor's own canopy roughness
+        # did not slow the air down over the eighty kilometres before it.
+        # Using the site wind made a sheltered cell have a SHORTER decay
+        # length, which is backwards - shelter already reduces what
+        # arrives, through the shelter factor below, so charging it twice
+        # steepened the gradient. Measured: modelled decay 62.0 km against
+        # an observed 103.5, with the open wind 65.9. The open-exposure
+        # wind is the same one generation reads, before the marine ratio,
+        # because this transport happens over land.
         decay_length = kernels.transport_decay_length_km(
-            wind_speed,
+            generation_wind,
             base_length_km=tr.base_length_km,
             wind_reference_mps=tr.wind_reference_mps,
         )

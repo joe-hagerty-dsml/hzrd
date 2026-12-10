@@ -66,11 +66,14 @@ ROSTER: tuple[tuple[str, str, str], ...] = (
      "measured at the RECEPTOR - the necessary open-water factor as the "
      "within-cell NLCD fraction, and the whitecap law fed the receptor's "
      "terrain-corrected wind, which drove the median whitecap fraction to "
-     "exactly zero. Fixing both took the total ratio to 0.304, an 11x "
-     "improvement, partition holding at 7.1 % vs 5.5 %, Spearman 0.504 -> "
-     "0.543, gradient log-fit r 0.664 -> 0.826. STILL 3.3x LOW, and it is a "
-     "gradient error not a scale one (decay 62.0 km vs observed 103.5), so "
-     "the deposition maxima were not re-solved"),
+     "exactly zero. The GRADIENT was wrong the same way - the decay length "
+     "read the receptor's sheltered wind rather than the transport path's, "
+     "and base_length_km was stale at 45.0 - so it was re-solved to 50.0 on "
+     "decay error alone: 83.9 km against NTN's observed 84.4, with the "
+     "unfitted contrast at 9.4x against 8.4x. Net total ratio 0.0279 -> "
+     "0.374, a 13x improvement, partition holding at 7.1 % vs 5.5 %. STILL "
+     "2.7x LOW, and the maxima are not re-solved because NTN and TDep "
+     "disagree on the gradient (84.4 vs 103.5 km)"),
 
     ("Thermal", "validated-with-caveats",
      "Storm Events heat AND cold scored separately: AUC 0.906 / 0.765, and "
