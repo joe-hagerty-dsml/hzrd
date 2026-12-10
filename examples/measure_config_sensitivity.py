@@ -270,15 +270,34 @@ REMAINING_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
     ),
     "salt_spray": (
         ConfigParam("generation.whitecap_exponent", 2.5, 4.5, "exponent",
-                    "Monahan & O'Muircheartaigh whitecap law, ~3.4 and the one number this config"
-                    "calls literature-anchored."),
-        ConfigParam("generation.whitecap_coefficient", 1e-06, 1e-05, "coefficient",
-                    "Its prefactor, which the same note calls nominal."),
+                    "Monahan & O'Muircheartaigh whitecap law, ~3.4 and the "
+                    "one number this config calls literature-anchored. It "
+                    "reaches the index only below 10 m/s of effective wind: "
+                    "source_strength clips W against W(10 m/s), so a windier "
+                    "day generates the same salt whatever this is set to. "
+                    "Measured 0.0 % at 11.14 m/s effective and 6.8 % at "
+                    "6.4 m/s - the same constant, two regimes, and only the "
+                    "second says anything about it."),
+        ConfigParam("generation.whitecap_coefficient", 1.0e-06, 1e-05,
+                    "coefficient",
+                    "Its prefactor, and EXACTLY unidentifiable from the "
+                    "index at any wind speed: it multiplies both W and the "
+                    "reference W(10 m/s), so it cancels identically in "
+                    "their ratio. The exponent does not cancel - the ratio "
+                    "keeps it as (U/10)^n - which is why that one measures "
+                    "6.8 % below the cap and this one measures zero. "
+                    "Calibrating it can only move the absolute whitecap "
+                    "column, never the hazard."),
         ConfigParam("generation.whitecap_threshold_mps", 1.0, 6.0, "m/s",
                     "Wind speed at which whitecaps start producing aerosol."),
         ConfigParam("transport.coastal_lambda_per_km", 0.01, 0.2, "1/km",
-                    "Inland decay of airborne salt. Measured against NADP, the model was 12.7x"
-                    "high before the dry arm was calibrated."),
+                    "Inland decay of airborne salt - except that nothing in "
+                    "this hazard consumes it. coastal_exposure is computed "
+                    "from it and PUBLISHED, while airborne_concentration "
+                    "uses transport_decay_length_km and the raw distance "
+                    "instead, so the knob moves a diagnostic column and "
+                    "never the index. Measured: moves 1 column, not the "
+                    "index."),
         ConfigParam("deposition.max_dry_flux_mg_m2_day", 1.0, 60.0, "mg/m2/day",
                     "CALIBRATED against NADP TDep from 60.0 to 4.73 - so this is a control: a"
                     "calibrated constant should still matter, and if it does not then the"
@@ -331,17 +350,23 @@ REMAINING_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
     ),
     "ice": (
         ConfigParam("freezing.sigma_c", 1.0, 5.0, "deg C",
-                    "Width of the freezing transition. Narrow makes the hazard a near-threshold"
-                    "switch at 0 C."),
-        ConfigParam("phase.freezing_rain_min_c", -6.0, -1.0, "deg C",
-                    "Cold edge of the freezing-rain window. The accretion model cannot see"
-                    "freezing rain from surface met, so this window IS the discrimination."),
-        ConfigParam("phase.freezing_rain_max_c", 0.0, 3.0, "deg C",
-                    "Warm edge of the same window."),
-        ConfigParam("efficiency.optimal_temp_c", -4.0, 0.0, "deg C",
-                    "Temperature of peak accretion efficiency."),
-        ConfigParam("efficiency.temp_sigma_c", 0.5, 5.0, "deg C",
-                    "Width of that peak."),
+                    "Width of the freezing transition. Narrow makes the "
+                    "hazard a near-threshold switch at 0 C."),
+        ConfigParam("phase.rain_threshold_c", 0.5, 4.0, "deg C",
+                    "Above this everything falls as rain. The accretion "
+                    "model cannot see freezing rain from surface met, so "
+                    "the phase thresholds ARE the discrimination."),
+        ConfigParam("phase.snow_threshold_c", -4.0, -0.5, "deg C",
+                    "Below this everything falls as snow; the partner "
+                    "threshold, and the pair set the mixed band."),
+        ConfigParam("efficiency.rh_threshold_pct", 50.0, 90.0, "%",
+                    "Minimum humidity for efficient accretion. Live, "
+                    "unlike the temperature Gaussian that used to be "
+                    "declared alongside it - see this hazard's config."),
+        ConfigParam("efficiency.wind_optimal_mps", 2.0, 12.0, "m/s",
+                    "Wind at which retention peaks."),
+        ConfigParam("efficiency.wind_max_mps", 10.0, 35.0, "m/s",
+                    "Wind above which shedding dominates."),
     ),
     "snow": (
         ConfigParam("wet_snow_band.t_wet_c", -1.0, 2.0, "deg C",
@@ -377,9 +402,13 @@ REMAINING_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
         ConfigParam("et.hargreaves_coeff", 0.0015, 0.0035, "coefficient",
                     "Hargreaves reference-ET constant, 0.0023 and standard."),
         ConfigParam("threshold.field_capacity_fraction", 0.5, 0.8, "fraction",
-                    "Field capacity as a fraction of storage."),
-        ConfigParam("threshold.wilting_point_fraction", 0.1, 0.35, "fraction",
-                    "Wilting point; the lower end of the usable range."),
+                    "Field capacity as a fraction of storage. The support "
+                    "builder hardcoded this same 0.65 as a literal, so "
+                    "retuning it here used to leave field_capacity_mm "
+                    "behind silently; now both read one config. "
+                    "wilting_point_fraction is NOT declared alongside it: "
+                    "the soil pipeline never reads that one, only its own "
+                    "ordering validator does."),
         ConfigParam("water_balance.k_drain", 0.05, 0.5, "1/day",
                     "Drainage rate. Soil's index is now its anomaly term alone, so anything"
                     "shaping the store shapes everything."),
@@ -533,11 +562,33 @@ def _run_hazard(
             setattr(G, builder_name, builder)
     if frame:
         return gold
-    index = next(
-        c for c in gold.columns
-        if c.endswith("_hazard_index") or c.endswith("_support_index")
+    return float(gold[_index_column(hazard, gold.columns)].mean())
+
+
+def _index_column(hazard: str, columns: object) -> str:
+    """The hazard's composite index column, by an ORDERED preference.
+
+    Not a pattern match. ``wind`` and ``soil`` name theirs plainly
+    ``hazard_index`` while the other fifteen prefix it, and a suffix test
+    for ``_hazard_index`` matched neither - both sweeps died on
+    StopIteration after the baseline run. A looser test would have been
+    worse: ``soil`` also publishes ``surface_wetness_index``, so
+    "something ending in _index" could have picked a TERM and reported
+    its sensitivity as the composite's.
+
+    Raises naming the candidates, because picking the wrong column is a
+    silent wrong answer and failing is not.
+    """
+    names = list(columns)
+    for candidate in (
+        f"{hazard}_hazard_index", f"{hazard}_support_index", "hazard_index",
+    ):
+        if candidate in names:
+            return candidate
+    raise KeyError(
+        f"{hazard}: no composite index column among "
+        f"{[c for c in names if c.endswith('_index')]}",
     )
-    return float(gold[index].mean())
 
 
 def _get(obj: object, path: str) -> float:
@@ -613,10 +664,35 @@ def _sweep_regimes() -> dict:
         # zero: whitecap generation needs wind, the wet arm needs rain.
         "salt_spray": V.Regime(
             name="coastal_blow",
+            # 8 m/s, NOT the 14 m/s this regime started at. The
+            # generation term is clip(W / W(whitecap_reference_mps), 0, 1)
+            # with the reference at 10 m/s, so it SATURATES at 10 m/s of
+            # effective wind: 14 m/s declared came out at 11.14 m/s after
+            # the wind pipeline's site adjustment, the ratio hit 1.44, and
+            # all four Monahan constants were absorbed by the clip -
+            # measured as four identical "moves 1 column, not the index"
+            # verdicts. Above 10 m/s the whitecap law cannot influence
+            # this hazard at all, which is worth knowing on its own.
             met={"temperature_mean_c": 12.0, "temperature_min_c": 8.0,
-                 "temperature_max_c": 15.0, "wind_speed_mps": 14.0,
-                 "gust_speed_mps": 19.0, "relative_humidity_mean_pct": 80.0,
+                 "temperature_max_c": 15.0, "wind_speed_mps": 8.0,
+                 "gust_speed_mps": 11.0, "relative_humidity_mean_pct": 80.0,
                  "precipitation_mm": 3.0},
+            # MEASURED 0.0 on the pinned cell, and every one of this
+            # hazard's seven constants read 0.0 % span because of it.
+            # ``source_strength`` takes open water as a NECESSARY
+            # multiplicative factor - its docstring says "there has to be
+            # water upwind to generate it" - but what the support frame
+            # supplies is the WITHIN-CELL water fraction from NLCD class
+            # 11, which is 0.0 for 73.3 % of 60 real Rhode Island cells
+            # (median 0.0), the pinned cell included even though it sits
+            # 1.67 km from the coast with 80 km of fetch. A cell with no
+            # pond inside it therefore generates no sea salt at all.
+            #
+            # That is a defect in the INPUT SEMANTICS, not in this sweep,
+            # and it is recorded in the salt_spray config rather than
+            # patched here. An interior value makes the seven constants
+            # measurable at all; it does not make the model right.
+            support={"open_water_fraction": 0.35},
         ),
         # The hot arm. Thermal's cold arm is a SEPARATE operating point
         # and these spans say nothing about it.
@@ -788,6 +864,19 @@ def _run_shedding(
 #: round-off in a mean over thousands of rows is far below this.
 INERT_SPAN = 1e-9
 
+#: Baseline index below which "% of base" stops meaning anything.
+#:
+#: SEVERAL INDICES REST THEIR WEIGHT ON AN ANOMALY TERM, and an anomaly is
+#: a value minus its own climatology. These regimes hold the weather
+#: constant, so the climatology equals the value and the anomaly is
+#: identically zero - measured: corrosion, snow, salt_spray and ice all
+#: report exactly 0.000000 for theirs. Soil, whose index is its anomaly
+#: term alone, baselines at 0.0104 and tropical_cyclone at 0.0113, so a
+#: span of 0.0002 prints as "2.3 % of base" while being 0.02 % of the
+#: index's actual range. The spans are still real; the fraction is not,
+#: and quoting it without saying so would overstate every one of them.
+DEGENERATE_BASE = 0.05
+
 
 def _classify(
     hazard: str,
@@ -873,6 +962,14 @@ def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
                 regime.name if regime is not None else "shared snow fixture")
 
     base_frame = _run_hazard(hazard, {}, grid, met, support, frame=True)
+    if base < DEGENERATE_BASE:
+        logger.warning(
+            "%s baseline is %.6f: an ANOMALY-weighted index collapses on a "
+            "constant fixture, because the climatology it is differenced "
+            "against is computed from the same constant data. Spans below "
+            "are real; the percentages are fractions of almost nothing.",
+            hazard, base,
+        )
 
     rows = []
     for spec in HAZARD_PARAMS[hazard]:
@@ -889,6 +986,7 @@ def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
         )
         rows.append({
             "hazard": hazard, "parameter": spec.path, "default": default,
+            "baseline_index": base,
             "lo": spec.lo, "hi": spec.hi, "units": spec.units,
             "index_min": seen.min(), "index_max": seen.max(), "span": span,
             "span_frac_of_base": span / base if base else float("nan"),
@@ -994,6 +1092,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{'=' * 92}")
     print(f"hand-set constant sensitivity: {args.hazard}")
     print("=" * 92)
+    # Read from the table, NEVER back-computed from span / span_frac: that
+    # ratio is 0/0 for a hazard whose every constant measured zero, and it
+    # printed "baseline index 0.000000 is degenerate" for snow, whose
+    # baseline is 0.300000 and whose index is not anomaly-weighted at all.
+    if "baseline_index" in table.columns and len(table):
+        base_index = float(table["baseline_index"].iloc[0])
+        if base_index < DEGENERATE_BASE:
+            print(f"  NOTE: baseline index {base_index:.6f} is degenerate - "
+                  "this index rests on an anomaly term that a constant\n"
+                  "        fixture forces to zero. Read the spans, not the "
+                  "percentages.")
     has_elasticity = "elasticity" in table.columns
     head = f"  {'parameter':44}{'default':>10}{'span':>11}{'% of base':>11}"
     print(head + (f"{'elasticity':>12}" if has_elasticity else ""))

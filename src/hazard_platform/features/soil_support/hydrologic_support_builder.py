@@ -224,17 +224,33 @@ def compute_lateral_redistribution(
 
 def compute_saturation_thresholds(
     storage_capacity_mm: pd.Series,
+    *,
+    saturation_fraction: float = 0.95,
+    field_capacity_fraction: float = 0.65,
+    wilting_point_fraction: float = 0.20,
 ) -> pd.DataFrame:
     """Compute saturation, field capacity, and wilting point thresholds.
 
+    The three fractions were LITERALS here, duplicating the hazard's own
+    :class:`hazards.soil.config.ThresholdConfig`. The soil pipeline reads
+    its config for the same quantities, so retuning one left the other
+    behind with no error - see
+    :class:`features.soil_support.config.SoilThresholdsConfig`.
+
     Args:
         storage_capacity_mm: Total storage capacity.
+        saturation_fraction: Saturation as a fraction of capacity.
+        field_capacity_fraction: Field capacity as a fraction of capacity.
+        wilting_point_fraction: Wilting point as a fraction of capacity.
 
     Returns:
         DataFrame with saturation_threshold_mm, field_capacity_mm, wilting_point_mm.
     """
     return pd.DataFrame({
-        "saturation_threshold_mm": (storage_capacity_mm * 0.95).round(2),
-        "field_capacity_mm": (storage_capacity_mm * 0.65).round(2),
-        "wilting_point_mm": (storage_capacity_mm * 0.20).round(2),
+        "saturation_threshold_mm":
+            (storage_capacity_mm * saturation_fraction).round(2),
+        "field_capacity_mm":
+            (storage_capacity_mm * field_capacity_fraction).round(2),
+        "wilting_point_mm":
+            (storage_capacity_mm * wilting_point_fraction).round(2),
     })

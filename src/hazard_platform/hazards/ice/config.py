@@ -24,27 +24,49 @@ class FreezingOpportunityConfig(BaseModel):
 
 
 class PhasePartitionConfig(BaseModel):
-    """Liquid-equivalent phase partition parameters (Section 5)."""
+    """Liquid-equivalent phase partition parameters (Section 5).
+
+    THE FREEZING-RAIN WINDOW IS NOT HERE. ``freezing_rain_min_c`` and
+    ``freezing_rain_max_c`` lived on this model and nothing in the
+    hazard pipeline read them - it passes only the three fields below -
+    while the window that does the work is
+    :class:`features.ice_support.config.PhasePartitionConfig`, read by
+    ``liquid_equivalent_builder``. Both copies carried -3.0 and 1.0, so
+    the duplicate looked authoritative and tuning it did nothing.
+
+    Found by sweeping it: the config-sensitivity harness measured both
+    at exactly 0.0 % span and the frame diff showed them moving NO
+    column at all, which is the signature of a field nothing reads.
+    """
 
     rain_threshold_c: float = Field(default=2.0)
     snow_threshold_c: float = Field(default=-2.0)
-    freezing_rain_min_c: float = Field(default=-3.0)
-    freezing_rain_max_c: float = Field(default=1.0)
     snow_water_ratio: float = Field(default=0.1, gt=0, le=1.0)
 
 
 class WetnessRetentionConfig(BaseModel):
-    """Wetness retention parameters (Section 6)."""
+    """Wetness retention parameters (Section 6).
+
+    ``kernels.wetness_retention`` takes an RH threshold and nothing
+    else, so the ``temp_sigma_c`` this model used to declare was dead in
+    the same way as the phase window above.
+    """
 
     rh_threshold_pct: float = Field(default=70.0, ge=0, le=100)
-    temp_sigma_c: float = Field(default=3.0, gt=0)
 
 
 class IcingEfficiencyConfig(BaseModel):
-    """Icing efficiency parameters (Section 7)."""
+    """Icing efficiency parameters (Section 7).
 
-    optimal_temp_c: float = Field(default=-1.0)
-    temp_sigma_c: float = Field(default=2.0, gt=0)
+    THE TEMPERATURE GAUSSIAN IS NOT HERE either. ``optimal_temp_c`` and
+    ``temp_sigma_c`` are read by ``icing_efficiency_builder`` off
+    :class:`features.ice_support.config.IcingEfficiencyConfig`; the
+    hazard's own ``icing_efficiency`` kernel is a function of freezing
+    opportunity, humidity and wind only. The duplicates here were set in
+    ``configs/hazards/ice_model.yaml`` to the same -1.0 and 2.0, which
+    is exactly how a dead knob survives review.
+    """
+
     rh_threshold_pct: float = Field(default=70.0, ge=0, le=100)
     wind_optimal_mps: float = Field(default=5.0, ge=0)
     wind_max_mps: float = Field(default=20.0, gt=0)

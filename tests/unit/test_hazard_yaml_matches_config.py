@@ -128,3 +128,30 @@ def test_yaml_hazard_index_matches_the_shipped_config(
         + "\nNothing loads this file, so it is documentation. Correct it to "
           "match the config defaults, or delete the key."
     )
+
+
+@pytest.mark.unit
+def test_soil_threshold_fractions_agree_across_the_two_configs() -> None:
+    """The support frame and the hazard must use ONE threshold triple.
+
+    ``compute_saturation_thresholds`` multiplied storage capacity by the
+    literals 0.95, 0.65 and 0.20 while the soil pipeline read
+    ``cfg.threshold`` for the same quantities. Retuning the hazard's
+    ``field_capacity_fraction`` therefore left ``field_capacity_mm``
+    built on the old number, with no error anywhere. Both now read a
+    config, and this asserts the defaults still match so they cannot
+    drift apart in silence.
+    """
+    from hazard_platform.features.soil_support.config import (
+        SoilThresholdsConfig,
+    )
+    from hazard_platform.hazards.soil.config import ThresholdConfig
+
+    feature = SoilThresholdsConfig()
+    hazard = ThresholdConfig()
+    for field in (
+        "saturation_fraction",
+        "field_capacity_fraction",
+        "wilting_point_fraction",
+    ):
+        assert getattr(feature, field) == getattr(hazard, field), field

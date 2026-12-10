@@ -190,8 +190,12 @@ class SoilSupportPipeline:
         })
 
         # Saturation thresholds
+        th_cfg = self.support.thresholds
         sat_thresh = compute_saturation_thresholds(
-            tables["storage_capacity"]["storage_capacity_mm"]
+            tables["storage_capacity"]["storage_capacity_mm"],
+            saturation_fraction=th_cfg.saturation_fraction,
+            field_capacity_fraction=th_cfg.field_capacity_fraction,
+            wilting_point_fraction=th_cfg.wilting_point_fraction,
         )
         tables["saturation_threshold"] = pd.DataFrame({
             "h3_index_res9": grid["h3_index_res9"],

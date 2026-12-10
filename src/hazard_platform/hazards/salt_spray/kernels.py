@@ -206,6 +206,19 @@ def source_strength(
     statistic cannot detect. With the division, ``S = 1`` means "a reference
     generation day" and ``max_*_flux_mg_m2_day`` becomes a calibratable
     physical quantity instead of an asymptote.
+
+    THE RATIO IS CLIPPED AT 1, SO GENERATION SATURATES AT
+    ``whitecap_reference_mps`` - 10 m/s. Above that the whitecap law has
+    no influence whatever: the coefficient, the exponent and the
+    threshold are all absorbed by the clip, and two days at 11 and 25 m/s
+    generate identically. Measured by the config-sensitivity sweep, which
+    first ran this hazard at 14 m/s declared (11.14 m/s effective after
+    the wind pipeline's site adjustment, ratio 1.44) and reported all
+    four generation constants as moving the whitecap column and nothing
+    else. That is the intended shape of a reference-day normalisation,
+    not a defect - but it does mean the literature-anchored 3.41 exponent
+    is inert on exactly the windy days a sea-salt model exists for, and
+    anyone calibrating it should sweep below 10 m/s to see any effect.
     """
     if fetch_reference_km <= 0:
         raise ValueError("fetch_reference_km must be positive")

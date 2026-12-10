@@ -1,0 +1,7 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+wet_dry,damage.strain_per_unit_saturation,0.06,0.01,0.2,strain,0.14576715277777777,0.5905685416666667,0.444801388888889,0.7654978250417371,moves the index,-1,Swell strain per unit saturation change - the quantity the whole Mineraccumulation is built on.
+wet_dry,damage.strain_reference,0.02,0.005,0.08,strain,0.19390881944444444,0.5905685416666667,0.3966597222222223,0.6826465973976991,moves the index,-1,"Reference strain in the fatigue law; its partner, and the two together setwhether damage reaches 1.0 at all."
+wet_dry,susceptibility.clay_threshold,0.2,0.1,0.4,fraction,0.44806147222222215,0.5810615972222222,0.13300012500000002,0.22889161086502716,moves the index,-1,Clay fraction below which a soil does not shrink-swell.
+wet_dry,soil_water.k_drain,0.2,0.05,0.5,1/day,0.5073806083333333,0.5902252472222222,0.08284463888888893,0.14257462424797915,moves the index,-1,Drainage rate of the soil store.
+wet_dry,damage.exponent,2.5,1.5,4.0,exponent,0.5791629861111111,0.5843310416666666,0.005168055555555551,0.008894161273540627,moves the index,-1,"Fatigue exponent. eec7f5b recorded the Miner reference BINDING on 22.9 % ofthe conformance fixture and reaching 9.74, which is ten times the fatiguelife - this is the likely cause."
+wet_dry,crack.open_rate,0.012,0.002,0.05,1/day,0.5810615972222222,0.5810615972222222,0.0,0.0,inert in this regime,0,How fast desiccation cracks open.
