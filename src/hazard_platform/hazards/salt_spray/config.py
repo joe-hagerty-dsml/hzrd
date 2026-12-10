@@ -89,19 +89,38 @@ class TransportConfig(BaseModel):
     It is **calibrated against NADP**, not chosen. Measured on 180 New England
     cells spanning 0 to 250 km inland, observed wet chloride deposition decays
     with a length of 84.4 km (log-fit r = 0.84) and falls 8.4x from the coast
-    to 150 km inland. The shipped 2.0 km reproduced neither: an effective decay
-    of 4.4 km and a coast-to-inland contrast of 10^11. At 45.0 km the model
-    gives 84.6 km and 8.4x - both, and the contrast was not fitted, which is
-    what makes it evidence rather than a tautology.
+    to 150 km inland. The original 2.0 km reproduced neither: an effective
+    decay of 4.4 km and a coast-to-inland contrast of 10^11.
 
-    Worth recording why the rank statistic did not catch this. Spearman against
-    the observed field is 0.747 at the old 2.0 km and 0.732 at the calibrated
-    45.0 km, so ranking very slightly PREFERS the setting whose gradient is
-    wrong by ten orders of magnitude. A scale-free statistic cannot see a scale
-    error; only the absolute comparison can.
+    RE-SOLVED 45.0 -> 50.0 ON 2026-12-10, because the 45.0 was stale in the
+    same way salt spray's deposition maxima were. It had been fitted when
+    wind's roughness factor was a 2.39x GAIN rather than a correction, and
+    ``L = L_0 * (1 + U / U_ref)`` reads that wind directly: with the
+    corrected wind the model's decay fell to 62.0 km against an observed
+    103.5 on TDep, so the inland gradient had become too steep. Two changes
+    put it back. The decay length now reads the PATH's wind rather than the
+    receptor's - it describes a journey from the coast, and the receptor's
+    own canopy did not slow the air over the eighty kilometres before it,
+    so charging shelter here as well as in the shelter factor steepened the
+    gradient twice. And the base length was re-fitted: at 50.0 the model
+    gives 83.9 km against the observed 84.4.
+
+    The contrast is the corroboration and it was NOT fitted: at the
+    decay-selected 50.0 it reads 9.4x against an observed 8.4x. The sweep
+    is ranked on decay error alone, so tuning to the contrast instead -
+    52.0 would give 8.7x - would turn the check into part of the objective
+    and leave nothing independent to check against.
+
+    Worth recording why the rank statistic did not catch either version.
+    Spearman against the observed field is 0.747 at the old 2.0 km, 0.742
+    at the stale 45.0 and 0.720 at the re-solved 50.0 - so ranking
+    PREFERS, slightly, both the setting whose gradient is wrong by ten
+    orders of magnitude and the one whose contrast is 12.0x against an
+    observed 8.4x. A scale-free statistic cannot see a scale error; only
+    the absolute comparison can.
     """
 
-    base_length_km: float = Field(default=45.0, gt=0)
+    base_length_km: float = Field(default=50.0, gt=0)
     wind_reference_mps: float = Field(default=10.0, gt=0)
     shelter_weight: float = Field(default=0.5, ge=0, le=1.0)
     coastal_lambda_per_km: float = Field(default=0.05, gt=0)
@@ -164,13 +183,20 @@ class DepositionConfig(BaseModel):
     #: 0.304, an 11x improvement, with the partition holding at 7.1 %
     #: against an observed 5.5 % and the Spearman rising 0.504 -> 0.543.
     #:
-    #: 3.3x LOW REMAINS, and it is not a pure scale error - which is the
-    #: argument for leaving both maxima alone. The modelled decay length is
-    #: 62.0 km against an observed 103.5, so the model's inland gradient is
-    #: still too steep; scaling these two constants up uniformly would
-    #: overshoot at the coast and undershoot inland, buying a median ratio
-    #: while making the gradient worse. The gradient is the next thing to
-    #: fix, then these.
+    #: THE GRADIENT HAS SINCE BEEN FIXED TOO (``base_length_km`` 45 -> 50,
+    #: and the decay length now reads the path's wind), which took the
+    #: total ratio to 0.374 - 2.7x low - and the decay to 83.9 km against
+    #: NTN's observed 84.4. So the shape argument for leaving these alone
+    #: is weaker than it was, and what remains is closer to a true scale
+    #: error.
+    #:
+    #: STILL NOT RE-SOLVED, for a different reason: the two observations
+    #: disagree about the gradient. NTN wet puts the decay at 84.4 km and
+    #: TDep total at 103.5, and the model now sits at 83.9 - right against
+    #: one and 1.4x short against the other. Scaling these maxima to close
+    #: a 2.7x median against TDep would be fitting to whichever dataset
+    #: was picked, and the 2.1x shortfall against NTN says the answer is
+    #: not the same either way. Reconcile the two observations first.
     #:
     #: And note what ``--calibrate`` did when the chain was broken: it
     #: returned 173.06, matching the dry magnitude while destroying the

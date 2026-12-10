@@ -304,7 +304,9 @@ def report(comparison: Comparison) -> pd.DataFrame:
 #: Candidate inland decay lengths, km. The shipped 2.0 km gives an effective
 #: decay of a few km against an observed 84 km, so the sweep reaches well past
 #: it rather than bracketing it.
-BASE_LENGTH_CANDIDATES = (2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0)
+BASE_LENGTH_CANDIDATES = (
+    2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0, 110.0, 130.0,
+)
 
 #: Candidate reference winds for the whitecap normalisation. Too low and the
 #: ratio saturates at 1 on ordinary storm days, which flattens away exactly the
