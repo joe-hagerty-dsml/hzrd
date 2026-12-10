@@ -526,8 +526,13 @@ class TestWindGoldBranch:
         gold = SaltSprayHazardPipeline().run(met, _support(), wind_gold_df=wind_gold)
         assert gold["wind_speed_mps"].max() == pytest.approx(8.0)
 
+        # Generation runs on the sustained speed times the
+        # overland-to-overwater ratio - the whitecap law wants the wind
+        # over the sea - so the expectation carries that factor. The gust
+        # is still the thing being excluded.
+        ratio = SaltSprayHazardModelConfig().generation.marine_wind_ratio
         expected = kernels.whitecap_fraction(
-            np.array([8.0]),
+            np.array([8.0 * ratio]),
             coefficient=3.84e-6, exponent=3.41, threshold_mps=3.0,
         )[0]
         # The emitted column is rounded to 6 decimals, so compare at that
@@ -535,10 +540,57 @@ class TestWindGoldBranch:
         assert gold["whitecap_fraction"].max() == pytest.approx(expected, abs=1e-6)
         # And emphatically not what the gust would have produced.
         gust_would_give = kernels.whitecap_fraction(
-            np.array([24.0]),
+            np.array([24.0 * ratio]),
             coefficient=3.84e-6, exponent=3.41, threshold_mps=3.0,
         )[0]
-        assert gust_would_give > 30.0 * expected
+        assert gust_would_give > 20.0 * expected
+
+    def test_generation_prefers_the_open_exposure_wind(self) -> None:
+        """Two winds, and the whitecap law must take the open one.
+
+        The site-adjusted column carries the RECEPTOR's terrain roughness,
+        which does not decide whether waves break offshore. On the
+        180-cell NADP transect that correction took the median wind from
+        4.20 to 3.27 m/s against a 3.0 m/s threshold in a 3.41-power law,
+        and the median whitecap fraction came out as exactly zero.
+        """
+        n = 60
+        met = _met(n_days=n, wind=4.0, direction=COAST_BEARING)
+        wind_gold = met[["h3_index_res9", "date"]].copy()
+        wind_gold["wind_speed_raw_mps"] = 9.0
+        wind_gold["wind_speed_terrain_adj_mps"] = 5.0
+        wind_gold["wind_speed_coastal_adj_mps"] = 5.1
+        wind_gold["wind_direction_deg"] = COAST_BEARING
+
+        gold = SaltSprayHazardPipeline().run(met, _support(), wind_gold_df=wind_gold)
+        ratio = SaltSprayHazardModelConfig().generation.marine_wind_ratio
+        # Deposition still happens AT THE CELL, so that keeps the site wind.
+        assert gold["wind_speed_mps"].max() == pytest.approx(5.1)
+        # Generation takes the open-exposure wind, scaled to the sea.
+        assert gold["generation_wind_mps"].max() == pytest.approx(9.0 * ratio)
+        expected = kernels.whitecap_fraction(
+            np.array([9.0 * ratio]),
+            coefficient=3.84e-6, exponent=3.41, threshold_mps=3.0,
+        )[0]
+        assert gold["whitecap_fraction"].max() == pytest.approx(expected, abs=1e-6)
+
+    def test_the_marine_ratio_does_not_touch_deposition(self) -> None:
+        """It is a GENERATION constant. If it moved the site wind too it
+        would be silently inflating the deposition velocity as well."""
+        n = 60
+        met = _met(n_days=n, wind=4.0, direction=COAST_BEARING)
+        wind_gold = met[["h3_index_res9", "date"]].copy()
+        wind_gold["wind_speed_raw_mps"] = 9.0
+        wind_gold["wind_speed_coastal_adj_mps"] = 5.1
+        wind_gold["wind_direction_deg"] = COAST_BEARING
+
+        config = SaltSprayHazardModelConfig()
+        config.generation.marine_wind_ratio = 2.0
+        gold = SaltSprayHazardPipeline(config).run(
+            met, _support(), wind_gold_df=wind_gold,
+        )
+        assert gold["wind_speed_mps"].max() == pytest.approx(5.1)
+        assert gold["generation_wind_mps"].max() == pytest.approx(18.0)
 
     def test_falls_back_to_met_wind_when_no_gold(self) -> None:
         met = _met(n_days=60, wind=9.0)

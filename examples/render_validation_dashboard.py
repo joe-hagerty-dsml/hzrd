@@ -61,14 +61,16 @@ ROSTER: tuple[tuple[str, str, str], ...] = (
      "US Drought Monitor D2+ onset, 169 events"),
     ("Salt Spray", "validated-with-caveats",
      "NADP wet AND TDep dry chloride, ABSOLUTE flux. IT LEFT THE "
-     "'validated' bucket on 2026-12-10: re-scored against TDep after the "
-     "upwind open-water fix, the total flux is 0.0279 of observed - 35.9x "
-     "LOW - where it had been calibrated to 1.00. Both arms are low by the "
-     "same factor and the partition is nearly right (7.0 % dry against "
-     "5.5 %), so the deficit is in the shared source chain, not in either "
-     "flux maximum; solving the dry maximum anyway returns 173.06 and "
-     "wrecks the partition to 73.4 %. Probable cause 582c281, which removed "
-     "a 2.39x wind gain that the whitecap law raises to the 3.41 power"),
+     "'validated' bucket on 2026-12-10 at a measured 35.9x LOW, where it "
+     "had been calibrated to 1.00. Two source-region quantities were being "
+     "measured at the RECEPTOR - the necessary open-water factor as the "
+     "within-cell NLCD fraction, and the whitecap law fed the receptor's "
+     "terrain-corrected wind, which drove the median whitecap fraction to "
+     "exactly zero. Fixing both took the total ratio to 0.304, an 11x "
+     "improvement, partition holding at 7.1 % vs 5.5 %, Spearman 0.504 -> "
+     "0.543, gradient log-fit r 0.664 -> 0.826. STILL 3.3x LOW, and it is a "
+     "gradient error not a scale one (decay 62.0 km vs observed 103.5), so "
+     "the deposition maxima were not re-solved"),
 
     ("Thermal", "validated-with-caveats",
      "Storm Events heat AND cold scored separately: AUC 0.906 / 0.765, and "
