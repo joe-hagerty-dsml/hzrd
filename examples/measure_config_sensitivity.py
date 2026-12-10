@@ -204,11 +204,33 @@ THERMAL_SAG_PARAMS: tuple[ConfigParam, ...] = (
 #: the S-N anchor. Both sides are swept so the claim can be compared
 #: rather than taken.
 WIND_FATIGUE_PARAMS: tuple[ConfigParam, ...] = (
-    ConfigParam("bending.scale", 100.0, 1500.0, "microstrain-scale",
-                "Lumps the Poffenberger-Swart material and geometric terms "
-                "into one constant, which is why bending_strain_ue is a "
-                "RELATIVE magnitude. Named by the config as uncalibrated."),
-    ConfigParam("damage.endurance_limit_microstrain", 50.0, 400.0,
+    ConfigParam("bending.strand_diameter_m", 2.0e-3, 8.0e-3, "m",
+                    "Outer strand diameter in the Poffenberger-Swart "
+                    "strain. NOT bending.scale, which this and the four "
+                    "below now derive: that became a read-only property "
+                    "when the lumped 500.0 was replaced by the P-S "
+                    "geometry, so sweeping it raised rather than measured."),
+        ConfigParam("bending.flexural_rigidity_nm2", 400.0, 4000.0, "N m2",
+                    "Conductor EI, and the one P-S input this index CANNOT "
+                    "see: measured span 1.1e-08 across a 10x range. P-S is "
+                    "genuinely sensitive to it - the scale runs 1509 to "
+                    "1291 - but the strain term normalises by a reference "
+                    "built from the same scale, so it cancels there, and "
+                    "the only other path is the ABSOLUTE 150 microstrain "
+                    "endurance limit. At 400 N m2 strain reaches ~132, "
+                    "still under the limit, so EI can never cross it "
+                    "within any plausible range. The four inputs that do "
+                    "register are the four whose ranges can."),
+        ConfigParam("bending.tension_n", 10000.0, 60000.0, "N",
+                    "Everyday tension. Raising it LOWERS the strain scale - "
+                    "1842 at 14 kN against 1000 at 56 kN - because a "
+                    "tighter conductor bends less at the clamp."),
+        ConfigParam("bending.mass_per_length_kg_m", 0.5, 4.0, "kg/m",
+                    "Unit mass, which sets the natural frequency."),
+        ConfigParam("bending.measurement_offset_m", 0.03, 0.2, "m",
+                    "The 89 mm standard offset from the clamp at which "
+                    "P-S strain is defined."),
+        ConfigParam("damage.endurance_limit_microstrain", 50.0, 400.0,
                 "microstrain",
                 "The S-N endurance limit, and ALSO the index's fixed "
                 "reference for the strain term - so its sensitivity "
@@ -864,6 +886,22 @@ def _run_shedding(
 #: round-off in a mean over thousands of rows is far below this.
 INERT_SPAN = 1e-9
 
+#: WIND FATIGUE'S INDEX IS ONE-SIDED AROUND ITS DEFAULT, and the table
+#: shows it: ``index_min`` equals the baseline exactly for ten of its
+#: fourteen constants. Baseline ``bending_strain_ue`` is 117.95
+#: microstrain against a 150 microstrain endurance limit, so
+#: ``cumulative_fatigue_damage`` and ``endurance_exceedance_days_30d``
+#: are IDENTICALLY ZERO - and they carry ``c1_damage`` 0.30, the largest
+#: weight, plus ``c4_exceedance`` 0.12. Forty-two per cent of the index
+#: weight is dormant in the aeolian band this hazard exists to describe,
+#: leaving favorability and strain to carry it.
+#:
+#: Below the limit that is PHYSICS, not a defect - an endurance limit
+#: means exactly "no damage accumulates here". What it does mean is that
+#: a constant only registers if it pushes strain ABOVE 150, which is why
+#: every span here is a one-sided measurement and why lowering tension
+#: to 10 kN moves the index while raising it to 60 kN does not.
+#:
 #: Baseline index below which "% of base" stops meaning anything.
 #:
 #: SEVERAL INDICES REST THEIR WEIGHT ON AN ANOMALY TERM, and an anomaly is

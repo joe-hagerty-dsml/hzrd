@@ -224,6 +224,21 @@ class HazardIndexConfig(BaseModel):
     #: bumped this weight to absorb the freed amount, which was
     #: gratuitous hand-weighting: it altered the relative balance for
     #: no reason and had no justification beyond keeping a sum at 1.0.
+    #: MEASURED DORMANT IN THE AEOLIAN BAND. On the conformance ``band``
+    #: regime (1-7 m/s) ``bending_strain_ue`` is 117.95 microstrain
+    #: against the 150 microstrain endurance limit, so
+    #: ``cumulative_fatigue_damage`` is identically zero and this
+    #: weight - the largest of the six - contributes nothing. With
+    #: ``c4_exceedance`` 0.12 resting on the same threshold, 42 % of the
+    #: index weight is inactive in the band, and favorability plus
+    #: strain carry the whole index there.
+    #:
+    #: That is what an endurance limit MEANS and the physics is right;
+    #: the open question is the weighting, and it belongs to
+    #: ``validation/fitting.py`` rather than to a hand adjustment here.
+    #: Found by ``examples/measure_config_sensitivity.py``, which
+    #: reported ``index_min`` equal to the baseline for ten of this
+    #: hazard's fourteen constants - the signature of a one-sided index.
     c1_damage: float = Field(default=0.30, ge=0)
     c2_favorability: float = Field(default=0.18, ge=0)
     c3_strain: float = Field(default=0.22, ge=0)
