@@ -1,4 +1,19 @@
 {
+  "corrosion": {
+    "marine_exposure_index": 1.0
+  },
+  "drought": {
+    "clay_fraction": 0.012345679012,
+    "ra_mj_m2_day": 25.0
+  },
+  "flood": {
+    "awc_mm": 82.5999999046,
+    "elevation_m": 9.1668378832615,
+    "flow_accumulation": 180.0,
+    "hsg": "A",
+    "reference_elevation_m": 90.0,
+    "slope_deg": 3.025737760136438
+  },
   "frost_heave": {
     "awc_mm": 82.5999999046,
     "clay_fraction": 0.012345679012,
@@ -17,6 +32,22 @@
     "span_m": 120.0,
     "wind_exposure": 0.8
   },
+  "salt_spray": {
+    "canopy_fraction": 0.255,
+    "coast_bearing_deg": 125.27134417553842,
+    "distance_to_coast_km": 1.6682415267294721,
+    "fetch_km": 80.0,
+    "open_water_fraction": 0.0,
+    "wind_exposure": 0.8
+  },
+  "soil": {
+    "drainage_factor": 0.5,
+    "infiltration_capacity_mm_hr": 10.0,
+    "lateral_redistribution_factor": 0.2,
+    "runoff_coefficient": 0.0,
+    "storage_capacity_mm": 120.0,
+    "surface_wetness_index": 0.4
+  },
   "thermal_sag": {
     "attachment_height_m": 14.6,
     "conductor_diameter_m": 0.028,
@@ -25,11 +56,27 @@
     "line_bearing_deg": 90.0,
     "span_m": 120.0
   },
+  "tropical_cyclone": {
+    "coast_bearing_deg": 125.27134417553842,
+    "distance_to_coast_km": 1.6682415267294721,
+    "elevation_m": 9.1668378832615
+  },
   "wet_dry": {
     "awc_mm": 82.5999999046,
     "canopy_fraction": 0.255,
     "clay_fraction": 0.012345679012,
     "ra_mj_m2_day": 22.0
+  },
+  "wind": {
+    "distance_to_coast_km": 1.6682415267294721,
+    "elevation_m": 9.1668378832615,
+    "gust_factor": 1.7,
+    "marine_exposure": 0.8463484263609736,
+    "nearest_coast_bearing_deg": 125.27134417553842,
+    "roughness_m": 0.8556125664018374,
+    "slope_deg": 3.025737760136438,
+    "tpi_500m": 1.0949628918310133,
+    "z0_m": 0.8
   },
   "wind_fatigue": {
     "conductor_diameter_m": 0.028,

@@ -139,7 +139,7 @@ import datetime
 import json
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -340,6 +340,47 @@ def _pinned_template(hazard: str, frame: pd.DataFrame) -> dict:
             f"the live readers."
         )
     return values
+
+
+def _add_support_pins(hazards: Iterable[str]) -> list[str]:
+    """Pin any hazard in ``hazards`` the file does not already cover.
+
+    MERGE, never overwrite. The config-sensitivity sweep needs the same
+    frozen support the conformance suites get - its baseline and its
+    "% of base" are otherwise statements about a 1.7 GB cache - but it
+    covers twelve hazards the suites do not, and rewriting the five
+    existing entries would move every published conformance ratio as a
+    side effect of adding a sixth. So entries already present are left
+    exactly as they are and only the new ones are captured.
+
+    Returns the hazards actually added.
+    """
+    import generate_all_hazards as G
+
+    pin = json.loads(SUPPORT_PIN.read_text()) if SUPPORT_PIN.exists() else {}
+    added = []
+    for hazard in hazards:
+        if hazard in pin:
+            continue
+        builder = getattr(G, f"_{hazard}_support", None)
+        if builder is None:
+            continue  # takes no support frame
+        frame = builder(G.build_h3_grid(2))
+        row = frame.iloc[0]
+        pin[hazard] = {
+            column: (
+                None if pd.isna(row[column])
+                else row[column].item() if hasattr(row[column], "item")
+                else row[column]
+            )
+            for column in frame.columns if column not in IDENTITY
+        }
+        added.append(hazard)
+        print(f"  {hazard}: pinned {len(pin[hazard])} columns")
+    if added:
+        SUPPORT_PIN.write_text(json.dumps(pin, indent=2, sort_keys=True) + "\n")
+        print(f"  wrote {SUPPORT_PIN}")
+    return added
 
 
 def _write_support_pin() -> None:
