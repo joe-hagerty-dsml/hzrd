@@ -14,9 +14,9 @@ snow_shedding_model:
   # Baseline recombination. Default is pass-through of the precursor value.
   baseline:
     recompute: false
-    a1_temperature: 0.30
-    a2_radiation: 0.25
-    a3_wind: 0.25
+    a1_temperature: 0.25
+    a2_radiation: 0.20
+    a3_wind: 0.20
     a4_load_instability: 0.20
     a5_retention_loss: 0.0
 
@@ -60,9 +60,9 @@ snow_shedding_model:
   # Final hazard / support index (Section 14).
   # Weights are renormalized internally if they do not sum to 1.
   hazard_index:
-    b1_probability: 0.55
+    b1_probability: 0.3
     b2_intensity: 0.25
-    b3_cumulative: 0.20
+    b3_cumulative: 0.2
     b4_chronic: 0.0
     b5_anomaly: 0.0
 

@@ -395,7 +395,10 @@ CASES = [
     ),
     HazardCase("soil", SoilHazardPipeline, (), index_column="hazard_index", support=_soil_support),
     HazardCase(
-        "corrosion", CorrosionHazardPipeline, ("corrosion_hazard_index",),
+        # EMPTY: cell-set INDEPENDENT since its terms moved to fixed
+        # references, so declaring it dependent went stale.
+        "corrosion", CorrosionHazardPipeline, (),
+        index_column="corrosion_hazard_index",
         support=_corrosion_support, runner=_run_corrosion,
     ),
     # WIND DECLARES NOTHING, as of 2026-10-22. Its index used to be min-max
@@ -430,12 +433,24 @@ CASES = [
     ),
     HazardCase(
         "wind_fatigue", WindFatigueHazardPipeline,
-        ("wind_fatigue_hazard_index",),
+        # EMPTY, and that is the positive assertion: this index is
+        # cell-set INDEPENDENT since its terms moved to fixed
+        # references, so declaring it dependent went stale - the
+        # same test fired for frost heave, wet-dry and galloping
+        # when eec7f5b did this for them.
+        (),
+        index_column="wind_fatigue_hazard_index",
         support=_wind_fatigue_support, runner=_run_wind_fatigue,
     ),
     HazardCase(
         "thermal_sag", ThermalSagHazardPipeline,
-        ("thermal_sag_hazard_index",),
+        # EMPTY, and that is the positive assertion: this index is
+        # cell-set INDEPENDENT since its terms moved to fixed
+        # references, so declaring it dependent went stale - the
+        # same test fired for frost heave, wet-dry and galloping
+        # when eec7f5b did this for them.
+        (),
+        index_column="thermal_sag_hazard_index",
         support=_thermal_sag_support, runner=_run_thermal_sag,
     ),
     HazardCase(

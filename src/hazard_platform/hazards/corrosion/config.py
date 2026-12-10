@@ -113,13 +113,26 @@ class ClimatologyConfig(BaseModel):
 class HazardIndexConfig(BaseModel):
     """Hazard index component weights (Section 14)."""
 
+    #: UNCHANGED when chronic and anomaly were zeroed. The index now
+    #: divides by the weight TOTAL - added in the same change, so it
+    #: matches its siblings - which means removing a term renormalises
+    #: the rest proportionally and preserves the declared balance. An
+    #: earlier version bumped this to 0.45 to absorb the freed weight,
+    #: which was gratuitous hand-weighting.
     c1_tow: float = Field(default=0.25, description="TOW weight")
     c2_chloride: float = Field(default=0.20, description="Chloride loading weight")
     c3_sulfur: float = Field(default=0.10, description="Sulfur loading weight")
     c4_wet_dry: float = Field(default=0.10, description="Wet-dry cycling weight")
     c5_cumulative: float = Field(default=0.15, description="Cumulative exposure weight")
-    c6_chronic: float = Field(default=0.10, description="Chronic functional weight")
-    c7_anomaly: float = Field(default=0.10, description="Anomaly weight")
+    #: ZEROED, structurally: ``chronic_corrosion_functional`` is an
+    #: unbounded running cumsum, monotone in the length of the record, with
+    #: no fixed reference to divide by. Min-max hid that by rescaling it
+    #: per run.
+    c6_chronic: float = Field(default=0.0, description="Chronic functional weight")
+    #: ZEROED: an anomaly is a value minus its own climatology, so a
+    #: permanently severe cell scores zero while a mild cell having a
+    #: less-mild day scores positive - against an absolute-severity index.
+    c7_anomaly: float = Field(default=0.0, description="Anomaly weight")
     sigmoid_scale: float = Field(default=6.0, gt=0)
     sigmoid_center: float = Field(default=0.5)
 

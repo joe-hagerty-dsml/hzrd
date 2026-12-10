@@ -17,6 +17,7 @@ from hazard_platform.foundation.corrosivity import kernels as _corrosivity_kerne
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.temporal import rolling as _temporal_rolling
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.hazards.corrosion import kernels
 from hazard_platform.hazards.corrosion.config import CorrosionHazardModelConfig
 
@@ -458,19 +459,44 @@ class CorrosionHazardPipeline:
         })
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
-        """Apply min-max normalization across all cells/times."""
-        for col, alias in [
-            ("time_of_wetness", "_tow_norm"),
-            ("marine_chloride_loading", "_cl_norm"),
-            ("sulfur_loading", "_s_norm"),
-            ("wet_dry_cycles", "_wd_norm"),
-            ("cumulative_corrosion_exposure_30d", "_cum_norm"),
-            ("chronic_corrosion_functional", "_chronic_norm"),
-            ("corrosion_anomaly", "_anom_norm"),
+        """Fixed references, each anchored on a quantity this model declares."""
+        cfg = self.config
+        v = cfg.validation
+        # FIXED REFERENCES, each anchored on a quantity this model already
+        # declares, replacing min-max against the run's own extremes. That
+        # made the index a statement about whichever cells and days were in
+        # the call - the comparability defect corrected for seven other
+        # hazards and not for this one.
+        for col, alias, reference in [
+            # Time of wetness is a FRACTION of the window already.
+            ("time_of_wetness", "_tow_norm", 1.0),
+            # A deposition flux cannot exceed the ceiling the validation
+            # block declares for its own input, times the marine
+            # amplification the model declares it may apply.
+            ("marine_chloride_loading", "_cl_norm",
+             v.deposition_max_mg_m2_day * (1.0 + cfg.marine.alpha)),
+            # A weighted mean of two fluxes, weights summing to one.
+            ("sulfur_loading", "_s_norm", v.deposition_max_mg_m2_day),
+            # A count of cycles in a k-day window cannot exceed the window.
+            ("wet_dry_cycles", "_wd_norm", float(cfg.wet_dry.cycle_window_days)),
+            # A k-day sum of a [0, 1] quantity cannot exceed k.
+            ("cumulative_corrosion_exposure_30d", "_cum_norm",
+             float(cfg.wet_dry.cycle_window_days)),
         ]:
-            result[alias] = kernels.min_max_normalize(
-                result[col].values.astype(np.float64),
+            result[alias] = _numerics.normalize_to_reference(
+                result[col].values.astype(np.float64), reference,
+                label=f"corrosion {col}",
             )
+        # chronic and anomaly carry weight 0.0 and are left unnormalised:
+        # the chronic functional is an unbounded running cumsum with no
+        # fixed reference to divide by, and an anomaly is a value minus its
+        # own climatology, which works against an absolute-severity index.
+        result["_chronic_norm"] = result[
+            "chronic_corrosion_functional"
+        ].values.astype(np.float64)
+        result["_anom_norm"] = result["corrosion_anomaly"].values.astype(
+            np.float64,
+        )
         return result
 
     def _compute_hazard_index(self, result: pd.DataFrame) -> pd.DataFrame:
@@ -487,7 +513,6 @@ class CorrosionHazardPipeline:
             c1=hi.c1_tow, c2=hi.c2_chloride, c3=hi.c3_sulfur,
             c4=hi.c4_wet_dry, c5=hi.c5_cumulative, c6=hi.c6_chronic,
             c7=hi.c7_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
 
         result = result.drop(columns=[

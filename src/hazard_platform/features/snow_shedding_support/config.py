@@ -177,9 +177,14 @@ class SheddingBaselineConfig(BaseModel):
     # defaults to False - so these are the ones that run. The two are kept
     # equal and a test asserts it, because two sets of weights for one
     # quantity is how one of them silently stops mattering.
-    w_temperature_trigger: float = 0.30
-    w_radiation_trigger: float = 0.25
-    w_wind_trigger: float = 0.25
+    # UNCHANGED when ``w_retention_loss`` was retired. This baseline
+    # divides by the weight total, so removing a term already
+    # renormalises the rest and preserves the declared balance. An
+    # earlier version added +0.05 to each of these to absorb the freed
+    # weight, which was gratuitous hand-weighting.
+    w_temperature_trigger: float = 0.25
+    w_radiation_trigger: float = 0.20
+    w_wind_trigger: float = 0.20
     #: Kept: the only term here that knows whether the sleeve can let go.
     w_load_instability: float = 0.20
     #: RETIRED: ``compute_retention_loss_support`` is

@@ -52,6 +52,7 @@ import pandas as pd
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.gold_cadence import assert_daily_gold
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.hazards.wind_fatigue import kernels
 from hazard_platform.hazards.wind_fatigue.config import WindFatigueHazardModelConfig
 from hazard_platform.hazards.wind_fatigue.schemas import HAZARD_DAILY_WIND_FATIGUE
@@ -440,21 +441,49 @@ class WindFatigueHazardPipeline:
     # ------------------------------------------------------- domain scoring
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
-        """Min-max across the whole result frame (deliberately domain-wide)."""
-        result["_damage_n"] = kernels.min_max_normalize(
+        """Fixed references, each anchored on a quantity this model declares.
+
+        Min-max against the run's own extremes made this index a statement
+        about whichever cells and days happened to be in the call: two
+        regimes scored in separate runs each had their own narrow spread
+        stretched across [0, 1] and could not be compared at all. Measured
+        for frost heave, wet-dry and galloping, that artefact alone turned
+        six holding orderings into failures. Corrected for wind, ice, snow
+        and soil by dcb7f9c and for those three by eec7f5b; this hazard
+        never received it.
+        """
+        cfg = self.config
+        # MINER'S RULE: damage 1.0 IS failure, so the index term reads as
+        # the fraction of fatigue life consumed. The same reference
+        # wet-dry uses for its own Miner accumulation.
+        result["_damage_n"] = _numerics.normalize_to_reference(
             result["cumulative_fatigue_damage"].to_numpy(dtype=np.float64),
+            1.0, label="wind_fatigue cumulative_fatigue_damage",
         )
-        result["_strain_n"] = kernels.min_max_normalize(
+        # The endurance limit is the model's own statement of the strain at
+        # which cycling starts consuming life - "what makes the model
+        # discriminate at all", per its config.
+        result["_strain_n"] = _numerics.normalize_to_reference(
             result["bending_strain_ue"].to_numpy(dtype=np.float64),
+            cfg.damage.endurance_limit_microstrain,
+            label="wind_fatigue bending_strain_ue",
         )
-        result["_exc_n"] = kernels.min_max_normalize(
+        # A count of days in a k-day window cannot exceed the window.
+        result["_exc_n"] = _numerics.normalize_to_reference(
             result["endurance_exceedance_days_30d"].to_numpy(dtype=np.float64),
+            float(cfg.damage.exceedance_window_days),
+            label="wind_fatigue endurance_exceedance_days_30d",
         )
-        result["_chronic_n"] = kernels.min_max_normalize(
-            result["chronic_fatigue_functional"].to_numpy(dtype=np.float64),
-        )
-        result["_anom_n"] = kernels.min_max_normalize(
-            result["wind_fatigue_anomaly"].to_numpy(dtype=np.float64),
+        # chronic and anomaly carry weight 0.0 and are left unnormalised:
+        # the chronic functional is an unbounded running cumsum with no
+        # fixed reference to divide by, and the anomaly is a value minus
+        # its own climatology, which works against an absolute-severity
+        # index. See ``config.HazardIndexConfig``.
+        result["_chronic_n"] = result[
+            "chronic_fatigue_functional"
+        ].to_numpy(dtype=np.float64)
+        result["_anom_n"] = result["wind_fatigue_anomaly"].to_numpy(
+            dtype=np.float64,
         )
         return result
 
@@ -470,7 +499,6 @@ class WindFatigueHazardPipeline:
             result["_anom_n"].to_numpy(),
             c1=hi.c1_damage, c2=hi.c2_favorability, c3=hi.c3_strain,
             c4=hi.c4_exceedance, c5=hi.c5_chronic, c6=hi.c6_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(
             columns=["_damage_n", "_strain_n", "_exc_n", "_chronic_n", "_anom_n"],

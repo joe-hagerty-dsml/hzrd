@@ -704,8 +704,6 @@ def corrosion_hazard_index(
     c5: float = 0.15,
     c6: float = 0.10,
     c7: float = 0.10,
-    scale: float = 6.0,
-    center: float = 0.5,
 ) -> NDArray[np.float64]:
     """Compute composite atmospheric corrosion hazard index.
 
@@ -733,8 +731,8 @@ def corrosion_hazard_index(
         + c5 * safe(cum_norm)
         + c6 * safe(chronic_norm)
         + c7 * safe(anom_norm)
-    )
-    return sigmoid(scale * (z - center))
+    ) / max(c1 + c2 + c3 + c4 + c5 + c6 + c7, 1e-10)
+    return np.clip(z, 0.0, 1.0)
 
 
 # ===========================================================================
