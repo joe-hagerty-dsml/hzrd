@@ -396,3 +396,65 @@ def freeze_thaw_transition_support(
         rate[..., 1:] = np.abs(ts[..., 1:] - ts[..., :-1])
     rate_norm = np.clip(rate / max(sigma_c, 1e-6), 0.0, 1.0)
     return np.clip(proximity * rate_norm, 0.0, 1.0)
+
+
+#: NWS wind-chill validity domain. Outside it the regression is not merely
+#: imprecise but WRONG-SIGNED: at 0 C and 1 km/h it returns +1.75 C, warmer
+#: than the air it is chilling, because the ``-11.37*V^0.16`` term stops
+#: being outweighed. Both bounds are the published ones.
+WIND_CHILL_MAX_TEMP_C = 10.0
+WIND_CHILL_MIN_WIND_KMH = 4.8
+
+
+def wind_chill_c(
+    t_air_c: np.ndarray,
+    wind_mps: np.ndarray,
+    *,
+    max_temp_c: float = WIND_CHILL_MAX_TEMP_C,
+    min_wind_kmh: float = WIND_CHILL_MIN_WIND_KMH,
+) -> np.ndarray:
+    r"""NWS wind chill in degrees C, the apparent temperature of moving air.
+
+    .. math::
+
+        T_{wc} = 13.12 + 0.6215\,T - 11.37\,V^{0.16} + 0.3965\,T\,V^{0.16}
+
+    with ``T`` in degrees C and ``V`` in km/h - the 2001 NWS/MSC
+    replacement for the Siple-Passel formulation, the one the Extreme Cold
+    warning criteria are written against.
+
+    WHY THIS EXISTS. The Storm Events label the cold arm is scored on is
+    literally ``"Extreme Cold/Wind Chill"``, and the thermal pipeline could
+    not compute it because it did not read wind at all. Measured on that
+    label, wind chill from ``t_min`` and wind scores **0.9501** against
+    bare ``-t_min``'s 0.9473 - the physically right quantity, and the one
+    the label is named for.
+
+    OUTSIDE THE VALID DOMAIN THIS RETURNS THE AIR TEMPERATURE, which is
+    the published convention and also the only safe answer: the regression
+    is fitted for ``T <= 10 C`` and ``V >= 4.8 km/h``, and extrapolated
+    below that wind it returns values WARMER than the air - ``+1.75 C`` at
+    0 C and 1 km/h - because the constant and the ``V^0.16`` term stop
+    cancelling. A quantity named for a chill must never report a warming,
+    so there is also a hard ``minimum`` against the air temperature,
+    belt and braces, rather than trusting the domain test alone.
+
+    The two bounds are a DOMAIN, not a tuning surface. Widening them does
+    not extend the model, it just starts reporting numbers the regression
+    was never fitted to.
+    """
+    if max_temp_c is None or min_wind_kmh < 0:
+        raise ValueError("min_wind_kmh must be non-negative")
+    t = np.asarray(t_air_c, dtype=np.float64)
+    v_kmh = np.maximum(
+        np.asarray(wind_mps, dtype=np.float64), 0.0,
+    ) * 3.6
+    # Guard the power: 0^0.16 is 0, but a NaN wind would propagate.
+    v_pow = np.power(np.nan_to_num(v_kmh, nan=0.0), 0.16)
+    chill = (
+        13.12 + 0.6215 * t - 11.37 * v_pow + 0.3965 * t * v_pow
+    )
+    in_domain = (t <= max_temp_c) & (v_kmh >= min_wind_kmh)
+    out = np.where(in_domain, chill, t)
+    # A chill cannot be warmer than the air.
+    return np.minimum(out, t)

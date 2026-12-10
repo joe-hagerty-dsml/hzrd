@@ -261,8 +261,11 @@ TARGETS: tuple[Target, ...] = (
     Target(
         key="thermal", label="Thermal (cold)",
         event_types=("Extreme Cold/Wind Chill", "Cold/Wind Chill"),
-        predictors=("thermal_cold_hazard_index", "thermal_hazard_index"),
-        baselines=("neg_temperature_min_c", "temperature_extremity"),
+        predictors=("thermal_cold_hazard_index",
+                    "thermal_cold_hazard_index_tmean",
+                    "thermal_hazard_index"),
+        baselines=("neg_temperature_min_c", "temperature_extremity",
+                   "neg_wind_chill_c"),
         score_key="thermal_cold",
     ),
     # NOT A TARGET, and the measurement is why. Frost/Freeze looked like the
@@ -349,6 +352,20 @@ def _add_derived(frame: pd.DataFrame) -> pd.DataFrame:
         out["precipitation"] = out["precipitation_mm"]
     if "temperature_min_c" in out:
         out["neg_temperature_min_c"] = -out["temperature_min_c"]
+    if {"temperature_min_c", "wind_speed_mps"} <= set(out.columns):
+        # THE RAW QUANTITY THE COLD ARM IS NOW BUILT FROM, declared as its
+        # own rival. A composite that cannot beat its own best single input
+        # has not earned itself, and five composites here have already been
+        # rejected on exactly that test - so the arm is held against the
+        # NWS wind chill it is made of, not only against bare -t_min.
+        from hazard_platform.foundation.energy_balance.kernels import (
+            wind_chill_c,
+        )
+
+        out["neg_wind_chill_c"] = -wind_chill_c(
+            out["temperature_min_c"].to_numpy(dtype=float),
+            out["wind_speed_mps"].to_numpy(dtype=float),
+        )
     if {"temperature_max_c", "temperature_min_c"} <= set(out.columns):
         # Distance from a comfortable 18 C in either direction: the simplest
         # possible statement of "thermally extreme". Declared as a baseline

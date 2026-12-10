@@ -364,6 +364,10 @@ CASES = [
         "thermal_hazard_index",
         "thermal_heat_hazard_index",
         "thermal_cold_hazard_index",
+        # The pre-wind-chill cold arm, retained so the before/after of
+        # building that arm on NWS wind chill sits on ONE footprint. Same
+        # min-max, so same cell-set dependence.
+        "thermal_cold_hazard_index_tmean",
     )),
     HazardCase("ice", IceHazardPipeline, (), index_column="ice_hazard_index"),
     HazardCase("snow", SnowHazardPipeline, (), index_column="snow_hazard_index"),

@@ -438,14 +438,45 @@ def thermal_cold_index_score(
     the combined index's 0.847 either way. Reported as a split verdict
     rather than rounded into a victory.
 
-    Two things measured here and not yet shipped, recorded so the next
-    attempt does not have to rediscover them. The label is literally
-    "Extreme Cold/WIND CHILL", and NWS wind chill computed from
-    ``t_min`` and wind scores **0.9501** against bare ``-t_min``'s 0.9473 -
-    the physically right quantity, and the thermal pipeline does not read
-    wind at all. And the only cold term the model offers besides
-    temperature is a THIRTY-DAY freeze count, which is far too slow for a
-    daily event label; there is no same-day cold magnitude in the term set.
+    ``neg_tmean_n`` IS NOW NEGATED WIND CHILL, not negated mean
+    temperature. The label is literally "Extreme Cold/Wind Chill" and this
+    arm was scored on a quantity that ignored the wind half of its own
+    name, because the pipeline did not read wind at all.
+
+    MEASURED BOTH WAYS ON ONE FOOTPRINT, with the old form retained as
+    ``thermal_cold_hazard_index_tmean`` so the delta is attributable -
+    49 events, and every column is the same run::
+
+        predictor                         AUC      AP   by_year  by_state
+        neg_wind_chill_c   (baseline)   0.904  0.0502     0.913     0.954
+        neg_temperature_min_c (base)    0.899  0.0345     0.910     0.953
+        cold arm, wind chill            0.892  0.0550     0.913     0.943
+        temperature_extremity (base)    0.881  0.0345     0.885     0.930
+        cold arm, mean temperature      0.874  0.0422     0.906     0.939
+
+    Wind chill improves the arm on EVERY statistic - AUC +0.018, average
+    precision +0.0128 which is nearly a third, by-year +0.007, by-state
+    +0.004 - and it confirms the raw quantity is the better one, beating
+    bare ``-t_min`` by +0.005 AUC and +0.0157 AP.
+
+    THE ARM STILL DOES NOT EARN ITSELF, and that is the verdict. On the
+    blocked statistic the tier is computed from it reaches 0.943 against
+    the 0.954 of the wind chill it is BUILT FROM - behind by 0.011 - so
+    thermal stays T0. The sixth composite in this repository to lose to
+    its own best single input.
+
+    The one place it leads is average precision, where its 0.0550 is the
+    best of all six predictors including both baselines. With 49 events in
+    the frame that is the statistic that notices the rare cases, and the
+    split is reported as a split rather than rounded into a victory -
+    exactly as the previous measurement of this arm was.
+
+    STILL NOT ADDRESSED: the only cold term besides the magnitude is a
+    THIRTY-DAY freeze count, far too slow for a daily event label, so
+    there is still no same-day cold term other than the magnitude itself.
+    And this arm min-maxes its input over the run, so its absolute values
+    are not comparable across calls - the comparability defect fixed for
+    seven other hazards and still live here.
     """
     def safe(a: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.where(np.isnan(a), 0.0, a)
