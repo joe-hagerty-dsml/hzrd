@@ -46,6 +46,7 @@ HAZARD_DAILY_SALT_SPRAY = register(
         StructField("wind_speed_mps", DoubleType(), True),
         StructField("wind_direction_deg", DoubleType(), True),
         # Generation
+        StructField("generation_wind_mps", DoubleType(), True),
         StructField("whitecap_fraction", DoubleType(), True),
         StructField("onshore_alignment", DoubleType(), True),
         StructField("source_strength", DoubleType(), True),

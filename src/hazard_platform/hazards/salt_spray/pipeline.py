@@ -86,6 +86,28 @@ _WIND_SPEED_COLUMNS = (
     "wind_speed_raw_mps",
 )
 
+#: The wind the WHITECAP LAW sees, which is a different wind.
+#:
+#: Monahan's relation describes breaking waves on the open sea. The columns
+#: above are the wind AT THE RECEPTOR CELL, carrying that cell's terrain
+#: roughness - and on the 180-cell NADP transect, whose median cell is 78 km
+#: inland, that correction takes the median wind from 4.20 m/s to 3.27 m/s.
+#: The whitecap threshold is 3.0 m/s and generation goes as U^3.41, so the
+#: shipped chain produced a median ``whitecap_fraction`` of EXACTLY ZERO:
+#: more than half of all cell-days generated no salt at all, and the
+#: measured total flux sat at 0.028 of TDep's.
+#:
+#: Forest roughness has no bearing on whether waves break a hundred
+#: kilometres offshore. This is the same error as feeding the source term
+#: the within-cell water fraction: a source-region quantity measured at the
+#: receptor. Generation reads the OPEN-EXPOSURE wind; deposition velocity
+#: and transport still read the site wind, because those do act at the cell.
+_GENERATION_WIND_COLUMNS = (
+    "wind_speed_raw_mps",
+    "wind_speed_terrain_adj_mps",
+    "wind_speed_coastal_adj_mps",
+)
+
 
 class SaltSprayHazardPipeline:
     """Orchestrates the Salt Spray model on per-cell daily data."""
@@ -240,13 +262,20 @@ class SaltSprayHazardPipeline:
         speed_col = next(
             (c for c in _WIND_SPEED_COLUMNS if c in wind_gold_df.columns), None,
         )
+        gen_col = next(
+            (c for c in _GENERATION_WIND_COLUMNS if c in wind_gold_df.columns),
+            None,
+        )
         if speed_col is None:
             logger.warning(
                 "Wind gold has none of %s; falling back to met wind",
                 list(_WIND_SPEED_COLUMNS),
             )
             return None
-        logger.info("Using wind hazard gold column %r", speed_col)
+        logger.info(
+            "Using wind hazard gold column %r at the cell, %r for generation",
+            speed_col, gen_col,
+        )
 
         # The wind hazard can now be run at sub-daily cadence, and the
         # join below keeps one row per cell-day - whichever sorts first.
@@ -271,8 +300,16 @@ class SaltSprayHazardPipeline:
             if "wind_direction_deg" in joined.columns
             else np.zeros(n, dtype=np.float64)
         )
+        generation = (
+            np.nan_to_num(
+                joined[gen_col].to_numpy(dtype=np.float64), nan=0.0,
+            )
+            if gen_col is not None
+            else speed
+        )
         return {
             "speed": speed,
+            "generation_speed": generation,
             "direction": direction,
             "cells": set(wind["h3_index_res9"].unique()),
         }
@@ -339,6 +376,7 @@ class SaltSprayHazardPipeline:
         met_direction = np.nan_to_num(_met("wind_direction_deg", 180.0), nan=180.0)
         if wind is None:
             wind_speed, wind_direction = met_speed, met_direction
+            generation_wind = met_speed
         else:
             has_gold = np.array(
                 [c in wind["cells"] for c in panel.cells], dtype=bool,
@@ -350,11 +388,23 @@ class SaltSprayHazardPipeline:
             wind_direction = np.where(
                 has_gold, panel.gather(wind["direction"]), met_direction,
             )
+            # The OPEN-EXPOSURE wind, for the whitecap law only. See
+            # ``_GENERATION_WIND_COLUMNS``: the receptor's terrain
+            # roughness does not decide whether waves break offshore, and
+            # applying it drove the median whitecap fraction to zero.
+            generation_wind = np.clip(
+                np.where(
+                    has_gold,
+                    panel.gather(wind["generation_speed"]),
+                    met_speed,
+                ),
+                0.0, v.wind_max_mps,
+            )
 
         # --- Section 3: Generation ------------------------------------
         gen = cfg.generation
         whitecap = kernels.whitecap_fraction(
-            wind_speed,
+            generation_wind * gen.marine_wind_ratio,
             coefficient=gen.whitecap_coefficient,
             exponent=gen.whitecap_exponent,
             threshold_mps=gen.whitecap_threshold_mps,
@@ -514,6 +564,12 @@ class SaltSprayHazardPipeline:
             "precipitation": np.round(flat(precip), 2),
             "relative_humidity_pct": np.round(flat(rh), 1),
             "wind_speed_mps": np.round(flat(wind_speed), 3),
+            # PUBLISHED because its absence is what hid the defect: the
+            # whitecap law was reading the site wind and nothing in the
+            # output said which wind it had used.
+            "generation_wind_mps": np.round(
+                flat(generation_wind * gen.marine_wind_ratio), 3,
+            ),
             "wind_direction_deg": np.round(flat(wind_direction), 1),
             "whitecap_fraction": np.round(flat(whitecap), 6),
             "onshore_alignment": np.round(flat(alignment), 4),

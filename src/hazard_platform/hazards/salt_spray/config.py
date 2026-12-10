@@ -44,6 +44,32 @@ class GenerationConfig(BaseModel):
     #: deposition maxima mean the flux on such a day rather than the flux at
     #: an unreachable 100 % whitecap coverage.
     whitecap_reference_mps: float = Field(default=10.0, gt=0)
+    #: Overland-to-overwater wind conversion for the GENERATION term only.
+    #:
+    #: Even the open-exposure wind in the gold frame is a wind measured
+    #: over land, and the whitecap law needs the wind over the sea. The two
+    #: differ because the surface under them differs: open water has a
+    #: roughness length around 2e-4 m against 0.03-1.0 m for land, so the
+    #: same pressure gradient drives a faster surface wind offshore. Wave
+    #: hindcasting has used an overland-to-overwater ratio for this since
+    #: the Shore Protection Manual; the quoted range is about 1.2-1.5 at
+    #: these speeds, and 1.25 is taken from the lower-middle of it.
+    #:
+    #: SET FROM THE LITERATURE, NOT SOLVED, and the difference is the point.
+    #: Swept against TDep total chloride the model wants 1.90 to reach a
+    #: ratio of 1.0 - outside the physical range - and even 1.50 leaves it
+    #: 2.2x low. Setting it to 1.90 would make the magnitude agree by
+    #: putting an unphysical wind in a 3.41-power law, so the shortfall is
+    #: left visible instead. What the sweep does corroborate is that the
+    #: term is not distorting anything: across 1.0 to 1.5 the dry
+    #: partition holds at 7.0-7.2 % against an observed 5.5 %, and the
+    #: Spearman against observed dry chloride rises monotonically from
+    #: 0.534 to 0.572.
+    #:
+    #: The reference wind is NOT scaled by it. ``whitecap_reference_mps``
+    #: defines a reference generation day as 10 m/s of MARINE wind, so
+    #: scaling both would cancel and the constant would do nothing.
+    marine_wind_ratio: float = Field(default=1.25, ge=1.0, le=2.0)
     # Above 1 this narrows the onshore acceptance lobe, reflecting that
     # aerosol transport concentrates downwind rather than spreading over a
     # half-plane.
@@ -128,29 +154,30 @@ class DepositionConfig(BaseModel):
     #: The wet arm is untouched by this and stays bitwise identical; what does
     #: change is everything fed by ``total_flux`` - surface salt load and ESDD
     #: fall 2.6x and the index reorders at Spearman 0.89 against the old one.
-    #: THIS VALUE IS STALE AND MEASURED SO, 2026-12-10. Re-scored against
-    #: TDep 2019 on 176 cells after the upwind open-water fix, the dry
-    #: median is 0.0017 against an observed 0.0619 - model/observed 0.0273,
-    #: so the model now runs 36x LOW where this constant was solved to make
-    #: it match. The shortfall is NOT the water fix, which can only raise
-    #: the source (it takes a maximum); it predates it. The likely cause is
-    #: 582c281, which removed a 2.39x GAIN from wind's roughness factor:
-    #: whitecap fraction goes as U^3.41, so that correction alone is a ~19x
-    #: reduction in generation, and nothing re-ran this calibration after it.
+    #: STILL NOT RE-SOLVED, and the reason has changed. This value was
+    #: measured stale on 2026-12-10 - the model ran 35.9x LOW against TDep
+    #: 2019 on 176 cells where the constant had been solved to match - and
+    #: the cause was two source-chain defects, both since fixed: the
+    #: necessary open-water factor was the within-cell NLCD fraction, and
+    #: the whitecap law was reading the wind at the RECEPTOR rather than
+    #: over the sea. Repairing those took the total ratio from 0.0279 to
+    #: 0.304, an 11x improvement, with the partition holding at 7.1 %
+    #: against an observed 5.5 % and the Spearman rising 0.504 -> 0.543.
     #:
-    #: NOT RE-SOLVED HERE, deliberately. ``--calibrate`` returns 173.06,
-    #: which matches the dry magnitude and destroys the partition: 73.4 %
-    #: dry against an observed 5.5 %, where the shipped value sits at 7.0 %.
-    #: That is the failure ``cl_dwpct`` exists to catch - a magnitude fit
-    #: that gets the physics backwards.
+    #: 3.3x LOW REMAINS, and it is not a pure scale error - which is the
+    #: argument for leaving both maxima alone. The modelled decay length is
+    #: 62.0 km against an observed 103.5, so the model's inland gradient is
+    #: still too steep; scaling these two constants up uniformly would
+    #: overshoot at the coast and undershoot inland, buying a median ratio
+    #: while making the gradient worse. The gradient is the next thing to
+    #: fix, then these.
     #:
-    #: And the partition says plainly that this constant is the wrong lever:
-    #: at the shipped value the split is 7.0 % dry against an observed
-    #: 5.5 %, nearly right, while the dry ratio is 0.0273 and the TOTAL
-    #: ratio 0.0279 - both arms low by the same factor. A uniform shortfall
-    #: in both arms cannot come from either arm's own maximum; it comes from
-    #: what they share, which is the source and concentration chain. Fix
-    #: that, then re-solve these two maxima against TDep, in that order.
+    #: And note what ``--calibrate`` did when the chain was broken: it
+    #: returned 173.06, matching the dry magnitude while destroying the
+    #: partition to 73.4 % dry against 5.5 %. That is the failure
+    #: ``cl_dwpct`` exists to catch - a magnitude fit that gets the physics
+    #: backwards - and it is what solving a shared-chain deficit through
+    #: one arm's maximum looks like.
     max_dry_flux_mg_m2_day: float = Field(default=4.73, gt=0)
     max_wet_flux_mg_m2_day: float = Field(default=90.0, gt=0)
     dry_wind_reference_mps: float = Field(default=10.0, gt=0)
