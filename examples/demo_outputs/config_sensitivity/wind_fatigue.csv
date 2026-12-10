@@ -1,0 +1,11 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,note
+wind_fatigue,flow.reference_ti,0.15,0.05,0.35,fraction,0.14922157222222224,0.3869937388888889,0.23777216666666665,0.9452807253495698,Turbulence intensity at which the steadiness term is centred; aeolian vibration needs smooth flow.
+wind_fatigue,bending.scale,500.0,100.0,1500.0,microstrain-scale,0.18892688333333332,0.4080589305555555,0.21913204722222215,0.8711755604092644,"Lumps the Poffenberger-Swart material and geometric terms into one constant, which is why bending_strain_ue is a RELATIVE magnitude. Named by the config as uncalibrated."
+wind_fatigue,damage.endurance_limit_microstrain,150.0,50.0,400.0,microstrain,0.2026226416666667,0.40805895,0.2054363083333333,0.8167271437901877,"The S-N endurance limit, and ALSO the index's fixed reference for the strain term - so its sensitivity conflates physics with normalisation, like frost heave's max_cumulative_heave_mm."
+wind_fatigue,conductor.max_amplitude_ratio,0.5,0.1,1.0,Y/d,0.18892688333333332,0.3297975444444444,0.1408706611111111,0.5600416675441457,Cap on antinode amplitude over diameter.
+wind_fatigue,conductor.strouhal,0.185,0.12,0.26,dimensionless,0.22403874722222225,0.2832636777777778,0.05922493055555553,0.2354530645835338,"Vortex-shedding number, ~0.185 and literature-anchored - so a LARGE sensitivity here would be reassuring and a small one would mean the model barely uses it."
+wind_fatigue,flow.ti_exponent,3.0,1.0,6.0,exponent,0.22591714166666665,0.26997655,0.04405940833333333,0.1751614162905507,How sharply turbulence suppresses vibration.
+wind_fatigue,flow.low_mps,1.0,0.3,2.5,m/s,0.24805990277777776,0.2515360361111111,0.0034761333333333255,0.013819623569951672,"Lower edge of the aeolian wind band, ~1 m/s and standard."
+wind_fatigue,damage.reference_strain_microstrain,200.0,100.0,400.0,microstrain,0.2515360361111111,0.2515360361111111,0.0,0.0,The other half of the S-N anchor the config says must be calibrated against measured conductor strain.
+wind_fatigue,flow.high_mps,7.0,4.0,12.0,m/s,0.2515360361111111,0.2515360361111111,0.0,0.0,"Upper edge of that band, ~7 m/s and standard."
+wind_fatigue,flow.edge_sigma_mps,1.5,0.5,4.0,m/s,0.2515360361111111,0.2515360361111111,0.0,0.0,Softness of both band edges.

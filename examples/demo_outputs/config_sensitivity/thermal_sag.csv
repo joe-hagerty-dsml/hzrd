@@ -1,0 +1,10 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,note
+thermal_sag,geometry.reference_sag_fraction,0.025,0.01,0.06,fraction,0.481896086111111,0.7416716055555556,0.25977551944444455,0.5314827166279618,Sag at the reference condition as a fraction of span.
+thermal_sag,heat_balance.emissivity,0.5,0.2,0.95,fraction,0.42848912500000014,0.627547077777778,0.19905795277777782,0.40725878148560235,"Radiative loss. Weathered conductor runs high, bright new conductor low; a real value is a surface condition."
+thermal_sag,heat_balance.natural_coefficient,3.6,1.5,7.0,W/m2/K,0.44176918055555553,0.5542630805555555,0.11249389999999998,0.2301547262957571,"Natural-convection coefficient. The config says the convection pair is NOT calibrated and that it sets the absolute conductor temperature, which sag follows."
+thermal_sag,geometry.violation_scale_m,0.5,0.1,2.0,m,0.46880163888888887,0.5740356666666668,0.10523402777777796,0.21530153066250338,"Softness of the clearance-violation term, which carries the largest index weight."
+thermal_sag,heat_balance.absorptivity,0.5,0.2,0.95,fraction,0.4611510999999999,0.5409175555555555,0.07976645555555562,0.16319664218212346,"Solar gain, and physically correlated with emissivity - which a one-at-a-time sweep cannot see."
+thermal_sag,geometry.sag_exceedance_threshold_m,0.5,0.1,1.5,m,0.41028578611111105,0.48877510277777775,0.0784893166666667,0.16058370449026732,Sag increase counted as an exceedance day.
+thermal_sag,heat_balance.forced_exponent,0.6,0.3,0.9,exponent,0.48877510277777775,0.48877510277777775,0.0,0.0,Wind-speed exponent on forced convection.
+thermal_sag,heat_balance.forced_coefficient,2.1,1.0,4.5,W/m2/K,0.48877510277777775,0.48877510277777775,0.0,0.0,Forced-convection coefficient; the other half of the uncalibrated pair.
+thermal_sag,heat_balance.parallel_wind_floor,0.35,0.1,1.0,fraction,0.48877510277777775,0.48877510277777775,0.0,0.0,"Floor on the wind-direction factor, so a wind blowing along the span still cools it somewhat."

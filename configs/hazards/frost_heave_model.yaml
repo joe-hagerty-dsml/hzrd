@@ -112,26 +112,33 @@ frost_heave_model:
   # day is not its coldest.
   #
   # IT IS NOT THE PARAMETER MOST WORTH CALIBRATING, and this comment used to
-  # say it was. Swept by examples/measure_config_sensitivity.py over the
-  # index, as a span across each range in per cent of the baseline index:
+  # say it was. Swept by examples/measure_config_sensitivity.py in this
+  # hazard's OWN conformance regime (silt_freeze_water), as a span across
+  # each declared range in per cent of the baseline index:
   #
-  #   frost_depth.coefficient_m_per_sqrt_dd   312.5%
-  #   segregation.heave_scale_mm_per_day      263.3%
-  #   segregation.rate_sigma_mm_day           256.5%
-  #   segregation.max_cumulative_heave_mm     208.0%
-  #   segregation.optimal_rate_mm_day         199.1%   <- 5th
-  #   segregation.heave_relaxation_mm_per_dd  104.8%
-  #   susceptibility.silt_weight               77.5%
-  #   susceptibility.clay_weight               52.0%
-  #   segregation.ice_richness_reference_mm    14.0%
-  #   thaw_weakening.ice_exponent               6.5%
+  #   frost_depth.coefficient_m_per_sqrt_dd  1264.9%
+  #   segregation.heave_relaxation_mm_per_dd  254.9%
+  #   segregation.heave_scale_mm_per_day      206.9%
+  #   segregation.max_cumulative_heave_mm     153.8%
+  #   segregation.rate_sigma_mm_day           143.2%
+  #   susceptibility.silt_weight               77.3%
+  #   segregation.optimal_rate_mm_day          70.4%   <- 7th
+  #   segregation.ice_richness_reference_mm    25.4%
+  #   thaw_weakening.ice_exponent              15.6%
+  #   susceptibility.clay_weight               14.8%
   #
-  # It ranks fifth, and the lumped Stefan/modified-Berggren constant -
+  # It ranks SEVENTH OF TEN. The lumped Stefan/modified-Berggren constant -
   # which the calibration note above already flags as not derived from
-  # measured soil thermal properties - matters 1.6x more. The WIDTH of the
-  # rate window also beats its centre, which is the more useful statement
-  # for anyone with heave observations to spend: fit sigma before the
-  # optimum.
+  # measured soil thermal properties - matters 18x more, and the thaw
+  # RELAXATION rate is second. The WIDTH of the rate window also beats its
+  # centre, 143.2% against 70.4%, which is the useful statement for anyone
+  # with heave observations to spend: fit sigma before the optimum.
+  #
+  # An earlier version of this note quoted 312.5% and 199.1% with the
+  # optimum fifth. Those came from a shared snow-loading fixture rather
+  # than this hazard's own freezing regime, and the ordering moved when the
+  # regime was corrected - which is the warning to carry: a sensitivity is
+  # a statement about a REGIME, not about a model.
   #
   # max_cumulative_heave_mm's 208% is a different kind of sensitivity and
   # should not be read as physics: it is also the index's fixed reference
