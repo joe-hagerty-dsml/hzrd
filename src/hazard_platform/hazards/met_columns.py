@@ -44,6 +44,19 @@ MEAN_TEMPERATURE: tuple[str, ...] = (
     "temperature_c",
 )
 
+#: Near-surface wind speed in m/s, canonical first. Added when thermal's
+#: cold arm needed wind for NWS wind chill - the label it is scored on is
+#: literally "Extreme Cold/Wind Chill" and the pipeline did not read wind
+#: at all. The adjusted and harmonized names are DELIBERATELY ABSENT:
+#: ``wind_speed_terrain_adj_mps`` and friends are wind's own exposure
+#: chain, and silently falling back to one of those would make a thermal
+#: index depend on a correction applied for a different hazard.
+WIND_SPEED: tuple[str, ...] = (
+    "wind_speed_mps",
+    "wind_speed",
+    "wind_speed_10m_mps",
+)
+
 #: Downward shortwave radiation, canonical first. Flood read the legacy name
 #: and so ran its SNOWMELT on a constant 200 W/m2 - the same defect as the
 #: humidity one above, in a different variable.

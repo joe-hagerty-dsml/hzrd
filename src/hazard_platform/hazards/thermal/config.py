@@ -131,14 +131,25 @@ class HazardIndexConfig(BaseModel):
     #: weight. They remain emitted as gold: diurnal range, solar loading
     #: and the 30-day counts are real descriptions of the thermal regime.
     #:
-    #: TWO THINGS MEASURED AND NOT YET SHIPPED, recorded so the next
-    #: attempt need not rediscover them. The cold label is literally
-    #: "Extreme Cold/WIND CHILL" and NWS wind chill from ``t_min`` and wind
-    #: scores **0.9501** against bare ``-t_min``'s 0.9473 - the physically
-    #: right quantity, which this pipeline cannot compute because it does
-    #: not read wind. And the only cold term besides temperature is a
-    #: THIRTY-DAY freeze count, far too slow for a daily event label; there
-    #: is no same-day cold magnitude in the term set at all.
+    #: THE COLD MAGNITUDE IS NOW NWS WIND CHILL, shipped after being
+    #: measured both ways on one footprint. The pipeline reads wind for the
+    #: first time to compute it; the label is "Extreme Cold/Wind Chill" and
+    #: the arm had been scored on a quantity ignoring the wind half of its
+    #: own name. Wind chill improves the arm on every statistic - AUC
+    #: 0.874 -> 0.892, average precision 0.0422 -> 0.0550, by-state 0.939
+    #: -> 0.943 - and gives it the BEST average precision of all six
+    #: predictors scored.
+    #:
+    #: It does not change the verdict. On the blocked statistic the arm
+    #: reaches 0.943 against the 0.954 of the wind chill it is built from,
+    #: so thermal stays T0 and this is the sixth composite here to lose to
+    #: its own best single input. See ``kernels.thermal_cold_index_score``.
+    #:
+    #: STILL OPEN: the only cold term besides the magnitude is a THIRTY-DAY
+    #: freeze count, far too slow for a daily event label, so there is
+    #: still no same-day cold term other than the magnitude itself. And
+    #: both arms min-max over the run, the comparability defect fixed for
+    #: seven other hazards and still live here.
     h1_heat_magnitude: float = Field(default=1.00)
     h2_solar: float = Field(default=0.0)
     h3_hot_days: float = Field(default=0.0)

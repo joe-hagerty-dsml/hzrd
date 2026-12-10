@@ -32,6 +32,8 @@ HAZARD_DAILY_THERMAL = register(
         StructField("max_temperature", DoubleType(), True),
         StructField("mean_temperature", DoubleType(), True),
         StructField("diurnal_temperature_range", DoubleType(), True),
+        StructField("wind_speed", DoubleType(), True),
+        StructField("wind_chill_c", DoubleType(), True),
         StructField("heating_degree_support", DoubleType(), True),
         StructField("cooling_degree_support", DoubleType(), True),
         StructField("hot_day_indicator", BooleanType(), True),
@@ -55,6 +57,7 @@ HAZARD_DAILY_THERMAL = register(
         StructField("thermal_hazard_index", DoubleType(), True),
         StructField("thermal_heat_hazard_index", DoubleType(), True),
         StructField("thermal_cold_hazard_index", DoubleType(), True),
+        StructField("thermal_cold_hazard_index_tmean", DoubleType(), True),
         # Coverage
         StructField("coverage_flag", BooleanType(), True),
         # Metadata

@@ -344,3 +344,91 @@ class TestTimeDifferencingOnPanels:
         got = kernels.warming_rate(np.array([[4.0], [9.0]]))
         assert got.shape == (2, 1)
         assert np.all(got == 0.0)
+
+
+@pytest.mark.unit
+class TestWindChill:
+    """NWS wind chill, the quantity the cold label is named for.
+
+    Added because thermal's cold arm is scored against
+    ``"Extreme Cold/Wind Chill"`` and the pipeline did not read wind at
+    all, so it could not compute the thing the label names. Expected
+    values come from the published 2001 NWS/MSC formulation and its table,
+    not from this implementation.
+    """
+
+    def test_it_matches_the_published_table(self) -> None:
+        """-5 C at 30 km/h is -13 C in the NWS table.
+
+        The anchor for the whole function: a value quoted from outside this
+        codebase, so a transcription error in the coefficients cannot pass.
+        """
+        got = kernels.wind_chill_c(np.array([-5.0]), np.array([30.0 / 3.6]))
+        assert got[0] == pytest.approx(-13.0, abs=0.05)
+
+    def test_a_second_point_against_the_formula(self) -> None:
+        """-20 C at 50 km/h is -35.40 C.
+
+        Unlike the table anchor above this is the formula evaluated by
+        hand, so it guards the arithmetic rather than the coefficients. It
+        is here because my first guess at this value was -33 and the TEST
+        was wrong, not the kernel - worth keeping the real number written
+        down next to the one that can actually catch a transcription
+        error.
+        """
+        got = kernels.wind_chill_c(np.array([-20.0]), np.array([50.0 / 3.6]))
+        assert got[0] == pytest.approx(-35.40, abs=0.01)
+
+    def test_wind_makes_it_colder_not_warmer(self) -> None:
+        got = kernels.wind_chill_c(
+            np.array([-10.0, -10.0, -10.0]),
+            np.array([2.0, 6.0, 15.0]),
+        )
+        assert np.all(np.diff(got) < 0)
+
+    def test_calm_air_returns_the_air_temperature(self) -> None:
+        """OUTSIDE THE DOMAIN THE REGRESSION IS WRONG-SIGNED.
+
+        At 0 C and 1 km/h the formula gives +1.75 C - warmer than the air
+        it is chilling - because the constant stops being outweighed by
+        the ``-11.37*V^0.16`` term. The published convention is to report
+        the air temperature there, which is also the only safe answer.
+        """
+        got = kernels.wind_chill_c(
+            np.array([0.0, -10.0]), np.array([0.0, 0.2]),
+        )
+        assert got.tolist() == [0.0, -10.0]
+
+    def test_mild_air_returns_the_air_temperature(self) -> None:
+        """The formula is fitted for T <= 10 C."""
+        got = kernels.wind_chill_c(np.array([15.0, 25.0]), np.full(2, 10.0))
+        assert got.tolist() == [15.0, 25.0]
+
+    def test_it_never_reports_a_warming_anywhere(self) -> None:
+        """Belt and braces over the domain test.
+
+        A quantity named for a chill must not report a warming, so there
+        is a hard ``minimum`` against the air temperature as well as the
+        domain guard - swept here across the whole plausible range rather
+        than trusting the two bounds to be exhaustive.
+        """
+        t = np.linspace(-45.0, 40.0, 60)
+        for v in (0.0, 0.5, 1.3, 3.0, 10.0, 30.0):
+            got = kernels.wind_chill_c(t, np.full_like(t, v))
+            assert np.all(got <= t + 1e-9), v
+
+    def test_a_nan_wind_does_not_propagate(self) -> None:
+        """A missing wind must read as calm, not poison the column."""
+        got = kernels.wind_chill_c(
+            np.array([-10.0]), np.array([np.nan]),
+        )
+        assert got[0] == pytest.approx(-10.0)
+
+    def test_the_bounds_are_a_domain_not_a_tuning_surface(self) -> None:
+        """Recorded as an assertion so the intent survives.
+
+        Widening them does not extend the model; it starts reporting
+        numbers the regression was never fitted to.
+        """
+        assert kernels.WIND_CHILL_MAX_TEMP_C == 10.0
+        assert kernels.WIND_CHILL_MIN_WIND_KMH == pytest.approx(4.8)

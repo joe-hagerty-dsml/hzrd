@@ -12,8 +12,10 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from hazard_platform.foundation.energy_balance import kernels as _eb_kernels
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
+from hazard_platform.hazards import met_columns
 from hazard_platform.hazards.thermal import kernels
 from hazard_platform.hazards.thermal.config import ThermalHazardModelConfig
 
@@ -157,6 +159,28 @@ class ThermalHazardPipeline:
         t_max = _met("temperature_max_c", 15.0)
         rad = _met("radiation_wm2", 150.0)
         vpd = _met("vpd_kpa", 1.0)
+        # WIND, read for the first time here. The cold arm is scored
+        # against "Extreme Cold/Wind Chill" and could not compute the
+        # quantity the label is named for. Resolved through the canonical
+        # alias table so a renamed column fails loudly rather than
+        # silently defaulting - the defect that ran four hazards on a
+        # constant 75 % humidity.
+        wind_col = met_columns.first_present(
+            met_columns.WIND_SPEED, met.columns,
+        )
+        if wind_col is None:
+            logger.warning(
+                "met frame has none of %s, so wind chill falls back to the "
+                "air temperature and the cold arm loses the quantity its "
+                "label is named for", list(met_columns.WIND_SPEED),
+            )
+            wind = np.zeros(shape, dtype=np.float64)
+        else:
+            wind = panel.gather(met[wind_col].to_numpy(dtype=np.float64))
+        # From t_min, not t_mean: the coldest moment of the day is what an
+        # Extreme Cold warning is issued for, and it is what the 0.9501
+        # measurement used.
+        chill = _eb_kernels.wind_chill_c(t_min, wind)
 
         # Coverage reflects the *raw* observation, before validation
         # substitutes anything, so it is read straight off the frame.
@@ -267,6 +291,8 @@ class ThermalHazardPipeline:
             "max_temperature": np.round(flat(t_max), 2),
             "mean_temperature": np.round(flat(t_mean), 2),
             "diurnal_temperature_range": np.round(flat(delta_t), 2),
+            "wind_speed": np.round(flat(wind), 2),
+            "wind_chill_c": np.round(flat(chill), 2),
             "heating_degree_support": np.round(flat(hdd), 2),
             "cooling_degree_support": np.round(flat(cdd), 2),
             "hot_day_indicator": flat(i_hot),
@@ -360,6 +386,17 @@ class ThermalHazardPipeline:
         # temperature, cold rising as it falls.
         temperature = result["mean_temperature"].values.astype(np.float64)
         result["_tmean_heat_n"] = kernels.min_max_normalize(temperature)
+        # THE COLD MAGNITUDE IS NOW WIND CHILL, not the mean temperature.
+        # The label is "Extreme Cold/Wind Chill" and the arm was scored on
+        # a quantity that ignored the wind half of its own name: measured,
+        # chill from t_min reaches 0.9501 on that label against bare
+        # -t_min's 0.9473, while the arm built on the mean reached 0.936
+        # against -temperature_min_c's 0.947. Outside the NWS validity
+        # domain the kernel returns the air temperature, so on a calm or
+        # mild day this is the old quantity evaluated at t_min.
+        result["_chill_cold_n"] = kernels.min_max_normalize(
+            -result["wind_chill_c"].to_numpy(dtype=np.float64),
+        )
         result["_tmean_cold_n"] = kernels.min_max_normalize(-temperature)
         return result
 
@@ -396,9 +433,29 @@ class ThermalHazardPipeline:
                 scale=hi.sigmoid_scale, center=hi.sigmoid_center,
             ), 6,
         )
-        result["thermal_cold_hazard_index"] = np.round(
+        # THE OLD FORM, kept alongside so the change is attributable. Built
+        # on the negated MEAN temperature, which is what the cold arm used
+        # before wind chill. Scored as a rival in the Storm Events harness:
+        # without it the before/after sits on two different footprints, and
+        # a delta across footprints is the error this repository's own
+        # method note exists to prevent - the recorded 0.936 was measured
+        # against a baseline reading 0.947, while the same baseline reads
+        # 0.899 on the current one.
+        #
+        # It cannot be recovered by rank-equivalence either: the sigmoid is
+        # applied BEFORE the cell average, so a monotone transform of the
+        # input does not give the same ordering after averaging.
+        result["thermal_cold_hazard_index_tmean"] = np.round(
             kernels.thermal_cold_index_score(
                 result["_tmean_cold_n"].values,
+                result["_freeze_n"].values,
+                c1=hc.k1_cold_magnitude, c2=hc.k2_freeze_days,
+                scale=hi.sigmoid_scale, center=hi.sigmoid_center,
+            ), 6,
+        )
+        result["thermal_cold_hazard_index"] = np.round(
+            kernels.thermal_cold_index_score(
+                result["_chill_cold_n"].values,
                 result["_freeze_n"].values,
                 c1=hc.k1_cold_magnitude, c2=hc.k2_freeze_days,
                 scale=hi.sigmoid_scale, center=hi.sigmoid_center,
@@ -407,7 +464,7 @@ class ThermalHazardPipeline:
         result = result.drop(columns=[
             "_tmean_n", "_diurnal_n", "_solar_n", "_hot_n",
             "_freeze_n", "_cum_n", "_chronic_n", "_anom_n",
-            "_tmean_heat_n", "_tmean_cold_n",
+            "_tmean_heat_n", "_tmean_cold_n", "_chill_cold_n",
         ])
         result["thermal_hazard_index"] = np.round(result["thermal_hazard_index"], 6)
         return result
