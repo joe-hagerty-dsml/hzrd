@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -131,17 +133,33 @@ class TestTheWindInversion:
         assert by_speed[12] == pytest.approx(0.0)
         assert by_speed[25] == pytest.approx(0.0)
 
-    def test_very_light_wind_is_also_harmless(self) -> None:
-        """Below the endurance limit even with the window wide open.
+    def test_wind_below_the_band_is_harmless(self) -> None:
+        """Below the excitation band there is no coherent shedding.
 
-        At 1-3 m/s the shedding frequency and hence the bending strain are
-        too small to exceed the limit, so the window being open is not
-        sufficient - which is what stops the model scoring every calm day.
+        THIS USED TO PROBE 2.0 m/s and assert the same thing, which was
+        true only because the strain scale was 2.70x too low. 2 m/s is
+        INSIDE the model's own declared 1-7 m/s band - ``aeolian_wind_
+        window(2.0)`` is 1.0 - so asserting it is harmless contradicted
+        the band definition, and a steady low wind on a badly damped span
+        is the classic damaging aeolian condition rather than a benign one.
+        With the Poffenberger-Swart scale derived rather than chosen,
+        2 m/s reaches 169.7 microstrain against a 150 endurance limit on
+        every day of the fixture.
+
+        So the claim is now made where it is actually true, and for the
+        right reason. The shedding FREQUENCY scales with wind speed, so at
+        0.2 m/s it is 1.3 Hz and the strain the span could reach even at
+        its amplitude cap is far below the endurance limit. It is the
+        frequency that makes a very light wind harmless here, NOT a closed
+        excitation window: measured, the window is still 0.867 at 0.2 m/s
+        because the band's low edge is soft - ``low_mps`` 1.0 against an
+        ``edge_sigma_mps`` of 1.5 - which is worth knowing and is a
+        separate question from this one.
         """
         gold = WindFatigueHazardPipeline().run(
-            _met(n_days=365, wind=2.0), _support(),
+            _met(n_days=365, wind=0.2), _support(),
         )
-        assert gold["aeolian_wind_window"].min() == pytest.approx(1.0)
+        assert gold["vortex_shedding_frequency_hz"].max() < 2.0
         assert not gold["above_endurance_limit"].any()
         assert gold["cumulative_fatigue_damage"].max() == pytest.approx(0.0)
 
@@ -411,3 +429,116 @@ class TestConfigValidation:
         config.execution.max_cells_per_panel = 0
         gold = WindFatigueHazardPipeline(config).run(_met(n_days=90), _support())
         assert len(gold) == 90
+
+
+@pytest.mark.unit
+class TestPoffenbergerSwartScale:
+    """The strain coefficient, derived rather than hand-set.
+
+    ``BendingStrainConfig.scale`` was a single 500.0 that the config itself
+    called "the single most important number to calibrate" - a parameter
+    with no independent measurement and no literature value, which is to
+    say one nobody could check. It is now five conductor properties, each
+    of which has one.
+    """
+
+    REFERENCE: ClassVar[dict[str, float]] = {
+        "strand_diameter_m": 4.44e-3,
+        "flexural_rigidity_nm2": 1600.0,
+        "tension_n": 28000.0,
+        "mass_per_length_kg_m": 1.628,
+        "measurement_offset_m": 0.089,
+    }
+
+    def test_it_reproduces_the_hand_computed_value(self) -> None:
+        """Checked against the formula evaluated by hand, not this code."""
+        got = kernels.poffenberger_swart_scale(**self.REFERENCE)
+        assert got == pytest.approx(1347.9, rel=1e-3)
+
+    def test_the_shipped_config_uses_the_derived_value(self) -> None:
+        from hazard_platform.hazards.wind_fatigue.config import (
+            BendingStrainConfig,
+        )
+
+        assert BendingStrainConfig().scale == pytest.approx(1347.9, rel=1e-3)
+
+    def test_it_is_2_7x_the_hand_set_constant_it_replaced(self) -> None:
+        """The number that mattered: 500.0 put the strain at a quarter of
+        the range aeolian fatigue occupies."""
+        from hazard_platform.hazards.wind_fatigue.config import (
+            BendingStrainConfig,
+        )
+
+        assert BendingStrainConfig().scale / 500.0 == pytest.approx(2.70, abs=0.02)
+
+    def test_a_slacker_conductor_has_the_HIGHER_strain_coefficient(
+        self,
+    ) -> None:
+        """Tension is the strongest lever AND it runs the way you would
+        not guess, which is the reason to pin it in a test.
+
+        Measured: 1842 at 14 kN, 1348 at 28 kN, 1000 at 56 kN - roughly
+        ``T**-0.4``. I assumed the opposite when writing this test and the
+        assertion failed. The mechanism is the mode shape: a slacker
+        conductor has a slower wave speed, so at a given frequency the
+        wavelength is shorter and the curvature at the clamp is sharper.
+        """
+        scales = [
+            kernels.poffenberger_swart_scale(
+                **{**self.REFERENCE, "tension_n": t},
+            )
+            for t in (14000.0, 28000.0, 56000.0)
+        ]
+        assert scales[0] > scales[1] > scales[2]
+        assert scales[0] == pytest.approx(1841.6, rel=1e-3)
+        assert scales[2] == pytest.approx(999.6, rel=1e-3)
+
+    def test_the_full_denominator_is_used_not_its_asymptote(self) -> None:
+        """``px`` is 0.37 for the reference conductor, so ``e^-px`` is 0.69
+        and dropping it - the large-px simplification - would overstate the
+        denominator about fourfold and understate the scale to match.
+        """
+        import math
+
+        r = self.REFERENCE
+        p = math.sqrt(r["tension_n"] / r["flexural_rigidity_nm2"])
+        px = p * r["measurement_offset_m"]
+        assert px < 1.0, "the asymptotic form would be valid, invalidating this test"
+        full = 4.0 * (math.exp(-px) - 1.0 + px)
+        asymptotic = 4.0 * px
+        assert asymptotic / full > 3.0
+
+    def test_degenerate_inputs_raise(self) -> None:
+        for field in self.REFERENCE:
+            with pytest.raises(ValueError, match=field):
+                kernels.poffenberger_swart_scale(
+                    **{**self.REFERENCE, field: 0.0},
+                )
+
+    def test_the_strain_reference_cancels_the_diameter(self) -> None:
+        """The index normalises strain by the model's credible maximum -
+        the amplitude cap at the top of the band - and the diameter drops
+        out of it, so no new constant is introduced.
+        """
+        from hazard_platform.hazards.wind_fatigue.config import (
+            WindFatigueHazardModelConfig,
+        )
+
+        cfg = WindFatigueHazardModelConfig()
+        reference = (
+            cfg.bending.scale * cfg.conductor.max_amplitude_ratio
+            * cfg.conductor.strouhal * cfg.flow.high_mps
+        )
+        strain_at_cap = kernels.bending_strain_microstrain(
+            np.array([cfg.conductor.max_amplitude_ratio]),
+            np.array([cfg.conductor.strouhal * cfg.flow.high_mps
+                      / cfg.conductor.default_diameter_m]),
+            np.array([cfg.conductor.default_diameter_m]),
+            scale=cfg.bending.scale,
+        )
+        assert strain_at_cap[0] == pytest.approx(reference, rel=1e-9)
+        assert reference > cfg.damage.endurance_limit_microstrain, (
+            "the reference must sit ABOVE the endurance limit or the strain "
+            "term saturates on every damaging row, which is what using the "
+            "limit itself as the reference did"
+        )

@@ -460,12 +460,30 @@ class WindFatigueHazardPipeline:
             result["cumulative_fatigue_damage"].to_numpy(dtype=np.float64),
             1.0, label="wind_fatigue cumulative_fatigue_damage",
         )
-        # The endurance limit is the model's own statement of the strain at
-        # which cycling starts consuming life - "what makes the model
-        # discriminate at all", per its config.
+        # THE MODEL'S OWN CREDIBLE MAXIMUM, not the endurance limit. The
+        # limit was used first and the cap guard was right to object: once
+        # the strain scale was derived from Poffenberger-Swart rather than
+        # hand-set, strain exceeded 150 on 100 % of a light-wind fixture
+        # (max 169.7), so the reference saturated everywhere and destroyed
+        # the ordering among exactly the rows that matter.
+        #
+        # The worst this model can produce is the amplitude cap at the top
+        # of the aeolian band, and the diameter CANCELS:
+        #
+        #   scale * (r_max * d) * (S * v_high / d) = scale * r_max * S * v_high
+        #
+        # so the reference is a property of the model's declared limits
+        # alone - 873 microstrain for the shipped values - and no new
+        # constant is introduced.
+        strain_reference = (
+            cfg.bending.scale
+            * cfg.conductor.max_amplitude_ratio
+            * cfg.conductor.strouhal
+            * cfg.flow.high_mps
+        )
         result["_strain_n"] = _numerics.normalize_to_reference(
             result["bending_strain_ue"].to_numpy(dtype=np.float64),
-            cfg.damage.endurance_limit_microstrain,
+            strain_reference,
             label="wind_fatigue bending_strain_ue",
         )
         # A count of days in a k-day window cannot exceed the window.

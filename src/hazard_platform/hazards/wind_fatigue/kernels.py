@@ -326,6 +326,73 @@ def vibration_amplitude_ratio(
     )
 
 
+def poffenberger_swart_scale(
+    *,
+    strand_diameter_m: float,
+    flexural_rigidity_nm2: float,
+    tension_n: float,
+    mass_per_length_kg_m: float,
+    measurement_offset_m: float,
+) -> float:
+    r"""Poffenberger-Swart strain coefficient, microstrain per (m . Hz).
+
+    .. math::
+
+        \mathrm{scale} = \frac{d_s\,p^2}{4\left(e^{-px}-1+px\right)}
+                         \cdot \frac{2\pi x}{c} \cdot 10^{6}
+
+    REPLACES A LUMPED CONSTANT WITH FIVE IDENTIFIABLE ONES. ``scale`` was
+    a single hand-set 500.0 that the config itself described as lumping
+    "the Poffenberger-Swart material and geometric terms", which is
+    precisely a parameter nobody can check: it has no independent
+    measurement and no literature value. Each argument here does - strand
+    diameter and flexural rigidity are conductor datasheet quantities,
+    tension is a design choice usually quoted as a fraction of rated
+    strength, mass per length is a datasheet quantity, and the 89 mm
+    offset is fixed by IEEE 1368 / CIGRE practice.
+
+    WHAT THIS MEASURABLY FIXED. At the shipped 500.0 the damage mechanism
+    could never engage: in wind fatigue's own conformance regime the strain
+    reached 49.6 microstrain against a 150.0 endurance limit, so zero of
+    360 cell-days accrued damage and ``cumulative_fatigue_damage`` was
+    identically 0.0 while carrying the LARGEST weight in the index. The
+    derived value for the reference conductor is 1348, a factor of 2.70
+    higher, which is the scale the physics asks for rather than one chosen
+    to make a term fire.
+
+    The defaults describe a reference ACSR Drake - 28.1 mm, which is also
+    the diameter the conductor config defaults to - and are literature
+    values, not fitted. A user with a real conductor should replace all
+    five; that is the point of them being separate.
+    """
+    import math
+
+    for name, value in (
+        ("strand_diameter_m", strand_diameter_m),
+        ("flexural_rigidity_nm2", flexural_rigidity_nm2),
+        ("tension_n", tension_n),
+        ("mass_per_length_kg_m", mass_per_length_kg_m),
+        ("measurement_offset_m", measurement_offset_m),
+    ):
+        if value <= 0:
+            raise ValueError(f"{name} must be positive")
+    p = math.sqrt(tension_n / flexural_rigidity_nm2)
+    px = p * measurement_offset_m
+    # The full P-S denominator, NOT its large-px asymptote: px is 0.37 for
+    # the reference conductor, so ``e^{-px}`` is 0.69 and dropping it
+    # would overstate the denominator by a factor of four.
+    denominator = 4.0 * (math.exp(-px) - 1.0 + px)
+    if denominator <= 0:
+        raise ValueError(
+            "degenerate Poffenberger-Swart denominator; check tension and "
+            "flexural rigidity"
+        )
+    wave_speed = math.sqrt(tension_n / mass_per_length_kg_m)
+    curvature = strand_diameter_m * p**2 / denominator
+    mode_shape = 2.0 * math.pi * measurement_offset_m / wave_speed
+    return curvature * mode_shape * 1.0e6
+
+
 def bending_strain_microstrain(
     amplitude_ratio: NDArray[np.float64],
     shedding_frequency_hz: NDArray[np.float64],
@@ -333,20 +400,34 @@ def bending_strain_microstrain(
     *,
     scale: float,
 ) -> NDArray[np.float64]:
-    """Peak-to-peak bending strain at the clamp, in microstrain.
+    r"""Peak-to-peak bending strain at the clamp, in microstrain.
 
-    ``eps_pp = scale * (Y/d) * d * f_v``
+    ``eps_pp = scale * (Y/d) * d * f_v``, with ``scale`` DERIVED rather
+    than chosen - see :func:`poffenberger_swart_scale`.
 
-    A Poffenberger-Swart-*shaped* proxy: the real relation maps antinode
-    amplitude to clamp bending strain through the conductor's flexural
-    rigidity and the wave number, and reduces to a product of amplitude and
-    frequency for a given conductor. The ``scale`` constant lumps the
-    material and geometric terms, which is why the output is a relative
-    strain rather than a measured one until calibrated.
+    This is the Poffenberger-Swart relation, evaluated at the standard
+    89 mm measurement point:
 
-    The frequency factor matters: the same amplitude at a higher frequency
-    bends the strands more sharply per cycle *and* delivers more cycles per
-    day, so fast, small vibration is worse than slow, large vibration.
+    .. math::
+
+        \varepsilon_{pp} = \frac{d_s\,p^2}
+                                {4\left(e^{-px} - 1 + px\right)}
+                           \cdot \frac{2\pi x}{c}
+                           \cdot Y_{pp} f_v
+
+    with :math:`p=\sqrt{T/EI}` and :math:`c=\sqrt{T/\mu}`.
+
+    WHY THE FREQUENCY FACTOR IS NOT A DOUBLE COUNT. P-S itself has no
+    frequency in it: clamp strain goes as amplitude times
+    :math:`\sqrt{T/EI}`, and the cycle COUNT is handled separately by
+    :func:`cycles_per_day`, so including ``f_v`` here looks like counting
+    it twice. It is not. P-S is defined on :math:`Y_b`, the amplitude at
+    89 mm from the clamp, while this model carries the ANTINODE amplitude;
+    converting between them through the mode shape
+    :math:`Y_b \approx Y\sin(kx)` with :math:`k = 2\pi f/c` reintroduces
+    frequency, linearly, for :math:`kx \ll 1`. The ``Y f`` form is right
+    and the reason it is right is the measurement point, not the strand
+    curvature.
     """
     if scale <= 0:
         raise ValueError("scale must be positive")
