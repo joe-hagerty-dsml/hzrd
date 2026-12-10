@@ -93,14 +93,14 @@ wind_fatigue_model:
     kappa: 1.5
 
   hazard_index:
-    c1_damage: 0.30
+    c1_damage: 0.3
     c2_favorability: 0.18
     c3_strain: 0.22
     c4_exceedance: 0.12
-    c5_chronic: 0.10
-    c6_anomaly: 0.08
+    c5_chronic: 0.0
+    c6_anomaly: 0.0
     sigmoid_scale: 0.18
-    sigmoid_center: 0.40
+    sigmoid_center: 0.4
 
   climatology:
     min_obs_for_std: 2

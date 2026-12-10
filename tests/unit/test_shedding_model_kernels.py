@@ -332,11 +332,26 @@ class TestHazardIndexComposition:
         hi = HazardIndexConfig()
         assert hi.b4_chronic == 0.0
         assert hi.b5_anomaly == 0.0
-        # The freed weight moved to the physical term, not out of the model.
-        weights = [hi.b1_probability, hi.b2_intensity, hi.b3_cumulative,
-                   hi.b4_chronic, hi.b5_anomaly]
-        assert sum(weights) == pytest.approx(1.0)
-        assert hi.b1_probability == pytest.approx(0.55)
+        # THE SUM NEED NOT BE 1.0, and asserting that it must was the
+        # error. ``shedding_hazard_index`` divides by the weight total, so
+        # zeroing a term renormalises the rest proportionally and the
+        # declared RELATIVE balance is what matters. An earlier version of
+        # this test required a sum of 1.0, which forced a weight to be
+        # bumped by hand to absorb the freed amount - gratuitous
+        # hand-weighting that altered the balance for no reason.
+        assert hi.b1_probability == pytest.approx(0.30)
+        assert hi.b2_intensity == pytest.approx(0.25)
+        assert hi.b3_cumulative == pytest.approx(0.20)
+        z = kernels.shedding_hazard_index(
+            np.ones(1), np.ones(1), np.ones(1), np.zeros(1), np.zeros(1),
+            b1=hi.b1_probability, b2=hi.b2_intensity, b3=hi.b3_cumulative,
+            b4=hi.b4_chronic, b5=hi.b5_anomaly,
+        )
+        assert z[0] == pytest.approx(1.0), (
+            "the index must still reach 1.0 at full forcing, which is what "
+            "the internal renormalisation guarantees without any weight "
+            "being adjusted by hand"
+        )
 
     def test_an_unbounded_chronic_value_cannot_reach_the_index(self):
         """Its weight is zero, so even a value of 50 changes nothing.
@@ -364,11 +379,20 @@ class TestBaselineWeights:
         )
         return SheddingBaselineConfig()
 
-    def test_the_weights_sum_to_one(self):
+    def test_the_declared_balance_is_preserved_not_the_sum(self):
+        """The baseline divides by its weight total, so the SUM is free.
+
+        Requiring a sum of 1.0 is what forced three weights to be bumped by
+        hand when ``retention_loss`` was retired. The invariant that
+        actually matters is the relative balance: temperature leading,
+        radiation and wind equal behind it.
+        """
         c = self._cfg()
-        total = (c.a1_temperature + c.a2_radiation + c.a3_wind
-                 + c.a4_load_instability + c.a5_retention_loss)
-        assert total == pytest.approx(1.0)
+        assert c.a1_temperature == pytest.approx(0.25)
+        assert c.a2_radiation == pytest.approx(0.20)
+        assert c.a3_wind == pytest.approx(0.20)
+        assert c.a1_temperature > c.a2_radiation
+        assert c.a2_radiation == pytest.approx(c.a3_wind)
 
     def test_retention_loss_carries_no_weight(self):
         """It is a FUNCTION of two terms already in the same sum.

@@ -510,8 +510,6 @@ def wind_fatigue_index(
     c4: float,
     c5: float,
     c6: float,
-    scale: float,
-    center: float,
 ) -> NDArray[np.float64]:
     """Composite wind-fatigue hazard index in ``[0, 1]``.
 
@@ -537,7 +535,7 @@ def wind_fatigue_index(
         + c5 * _u(chronic_norm)
         + c6 * _u(anomaly_norm)
     ) / total
-    return np.clip(sigmoid((z - center) / scale), 0.0, 1.0)
+    return np.clip(z, 0.0, 1.0)
 
 
 def sigmoid(z: NDArray[np.float64]) -> NDArray[np.float64]:

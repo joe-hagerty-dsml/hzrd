@@ -59,12 +59,12 @@ corrosion_model:
 
   hazard_index:
     c1_tow: 0.25
-    c2_chloride: 0.20
-    c3_sulfur: 0.10
-    c4_wet_dry: 0.10
+    c2_chloride: 0.2
+    c3_sulfur: 0.1
+    c4_wet_dry: 0.1
     c5_cumulative: 0.15
-    c6_chronic: 0.10
-    c7_anomaly: 0.10
+    c6_chronic: 0.0
+    c7_anomaly: 0.0
     sigmoid_scale: 6.0
     sigmoid_center: 0.5
 

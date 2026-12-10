@@ -137,12 +137,33 @@ class HazardIndexConfig(BaseModel):
     having accumulated much history yet.
     """
 
+    #: UNCHANGED when the chronic and anomaly terms were zeroed. The
+    #: index divides by the weight TOTAL, so removing a term already
+    #: renormalises the rest proportionally and preserves the relative
+    #: balance the model declared. An earlier version of this change
+    #: bumped this weight to absorb the freed amount, which was
+    #: gratuitous hand-weighting: it altered the relative balance for
+    #: no reason and had no justification beyond keeping a sum at 1.0.
     c1_damage: float = Field(default=0.30, ge=0)
     c2_favorability: float = Field(default=0.18, ge=0)
     c3_strain: float = Field(default=0.22, ge=0)
     c4_exceedance: float = Field(default=0.12, ge=0)
-    c5_chronic: float = Field(default=0.10, ge=0)
-    c6_anomaly: float = Field(default=0.08, ge=0)
+    #: ZEROED, structurally. ``chronic_fatigue_functional`` is an
+    #: UNBOUNDED running cumsum, so it is monotone in the length of the
+    #: record and has no fixed reference to normalise against: its scale is
+    #: set by how many days were asked for, not by any physical quantity.
+    #: Min-max hid that by rescaling it per run. Wind's ``fatigue_damage``
+    #: was dropped for exactly this after being measured as "time since
+    #: record start", and frost heave, galloping and wet-dry lost the same
+    #: term to eec7f5b.
+    c5_chronic: float = Field(default=0.0, ge=0)
+    #: ZEROED. An anomaly is a value minus its OWN climatology, so a cell
+    #: that is permanently severe scores zero while a mild cell having a
+    #: less-mild day scores positive - which works directly against an
+    #: index meant to read as absolute severity. Measured, the
+    #: ``*_anomaly`` term INVERTED every ordering claim in all three
+    #: hazards tested for it.
+    c6_anomaly: float = Field(default=0.0, ge=0)
     sigmoid_scale: float = Field(default=0.18, gt=0)
     sigmoid_center: float = Field(default=0.40)
 

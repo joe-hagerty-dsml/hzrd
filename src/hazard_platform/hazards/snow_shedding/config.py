@@ -43,11 +43,9 @@ class SheddingBaselineConfig(BaseModel):
     """
 
     recompute: bool = False
-    #: +0.05 each from retiring ``a5_retention_loss``, which keeps the
-    #: three independent release mechanisms in their existing balance.
-    a1_temperature: float = 0.30
-    a2_radiation: float = 0.25
-    a3_wind: float = 0.25
+    a1_temperature: float = 0.25
+    a2_radiation: float = 0.20
+    a3_wind: float = 0.20
     #: UNCHANGED at 0.20, deliberately, against an earlier objection of
     #: mine that it could not be earning its weight. Measured, its p95 is
     #: 0.00000 in all three conformance regimes - but that is now a
@@ -198,9 +196,14 @@ class HazardIndexConfig(BaseModel):
     Weights are normalized internally if they do not sum to 1.0.
     """
 
-    #: Carries the 0.25 freed by zeroing the chronic and anomaly terms, so
-    #: the weights still sum to 1.0.
-    b1_probability: float = 0.55
+    #: UNCHANGED when the chronic and anomaly terms were zeroed. The
+    #: index divides by the weight TOTAL, so removing a term already
+    #: renormalises the rest proportionally and preserves the relative
+    #: balance the model declared. An earlier version of this change
+    #: bumped this weight to absorb the freed amount, which was
+    #: gratuitous hand-weighting: it altered the relative balance for
+    #: no reason and had no justification beyond keeping a sum at 1.0.
+    b1_probability: float = 0.30
     b2_intensity: float = 0.25
     b3_cumulative: float = 0.20
     #: ZEROED, structurally. ``chronic_shedding_functional`` is

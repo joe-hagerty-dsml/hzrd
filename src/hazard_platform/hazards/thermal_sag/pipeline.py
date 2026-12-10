@@ -50,6 +50,7 @@ import pandas as pd
 from hazard_platform.foundation.temporal import panels as _panels
 from hazard_platform.foundation.uncertainty.confidence import default_hazard_confidence
 from hazard_platform.hazards.gold_cadence import assert_daily_gold
+from hazard_platform.foundation.numerics import kernels as _numerics
 from hazard_platform.hazards.thermal_sag import kernels
 from hazard_platform.hazards.thermal_sag.config import ThermalSagHazardModelConfig
 from hazard_platform.hazards.thermal_sag.schemas import HAZARD_DAILY_THERMAL_SAG
@@ -494,18 +495,42 @@ class ThermalSagHazardPipeline:
     # ------------------------------------------------------- domain scoring
 
     def _apply_global_normalization(self, result: pd.DataFrame) -> pd.DataFrame:
-        """Min-max across the whole result frame (deliberately domain-wide)."""
-        result["_sag_n"] = kernels.min_max_normalize(
-            result["sag_increase_m"].to_numpy(dtype=np.float64),
+        """Fixed references, each anchored on a quantity this model declares.
+
+        Min-max against the run's own extremes made this index a statement
+        about whichever cells and days were in the call, so two regimes
+        scored separately could not be compared at all - the comparability
+        defect corrected for seven other hazards and not for this one.
+        """
+        cfg = self.config
+        # PER-SPAN, not a domain extreme: a sag increase matters in
+        # proportion to the clearance it eats into, and that clearance is a
+        # static attribute of the span already emitted beside it. So this
+        # is the fraction of ITS OWN clearance each span has given up -
+        # physically meaningful, and independent of which other spans
+        # happen to be in the call.
+        clearance = result["design_clearance_m"].to_numpy(dtype=np.float64)
+        clearance = np.where(
+            np.isfinite(clearance) & (clearance > 0.0),
+            clearance, cfg.geometry.default_design_clearance_m,
         )
-        result["_exc_n"] = kernels.min_max_normalize(
+        result["_sag_n"] = np.clip(
+            result["sag_increase_m"].to_numpy(dtype=np.float64) / clearance,
+            0.0, 1.0,
+        )
+        # A count of days in a k-day window cannot exceed the window.
+        result["_exc_n"] = _numerics.normalize_to_reference(
             result["sag_exceedance_days_30d"].to_numpy(dtype=np.float64),
+            float(cfg.geometry.exceedance_window_days),
+            label="thermal_sag sag_exceedance_days_30d",
         )
-        result["_chronic_n"] = kernels.min_max_normalize(
-            result["chronic_sag_functional"].to_numpy(dtype=np.float64),
+        # chronic and anomaly carry weight 0.0 and are left unnormalised;
+        # see ``config.HazardIndexConfig``.
+        result["_chronic_n"] = result["chronic_sag_functional"].to_numpy(
+            dtype=np.float64,
         )
-        result["_anom_n"] = kernels.min_max_normalize(
-            result["thermal_sag_anomaly"].to_numpy(dtype=np.float64),
+        result["_anom_n"] = result["thermal_sag_anomaly"].to_numpy(
+            dtype=np.float64,
         )
         return result
 
@@ -521,7 +546,6 @@ class ThermalSagHazardPipeline:
             result["_anom_n"].to_numpy(),
             c1=hi.c1_violation, c2=hi.c2_favorability, c3=hi.c3_sag,
             c4=hi.c4_exceedance, c5=hi.c5_chronic, c6=hi.c6_anomaly,
-            scale=hi.sigmoid_scale, center=hi.sigmoid_center,
         )
         result = result.drop(
             columns=["_sag_n", "_exc_n", "_chronic_n", "_anom_n"],
