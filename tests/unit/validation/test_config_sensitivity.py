@@ -345,6 +345,34 @@ class TestTheGenericHazardSweep:
         })
         assert float(table["baseline_index"].iloc[0]) >= C.DEGENERATE_BASE
 
+    def test_every_declared_parameter_is_settable(self) -> None:
+        """A read-only property cannot be swept, and finding that out
+        costs a whole run.
+
+        ``bending.scale`` became a ``@property`` derived from five
+        Poffenberger-Swart inputs when the lumped 500.0 was replaced.
+        The sweep still declared it and died with "property 'scale' of
+        'BendingStrainConfig' object has no setter" partway through -
+        after the baseline and the first parameter had already run.
+        """
+        import importlib
+
+        for hazard, specs in C.HAZARD_PARAMS.items():
+            camel = "".join(p.title() for p in hazard.split("_"))
+            cfg = getattr(
+                importlib.import_module(
+                    f"hazard_platform.hazards.{hazard}.config"
+                ),
+                f"{camel}HazardModelConfig",
+            )()
+            for spec in specs:
+                before = C._get(cfg, spec.path)
+                C._set(cfg, spec.path, spec.lo)
+                assert C._get(cfg, spec.path) == pytest.approx(spec.lo), (
+                    hazard, spec.path,
+                )
+                C._set(cfg, spec.path, before)
+
     def test_the_patch_is_undone(self) -> None:
         """A leaked patch would silently change every later run in the
         process - including other tests."""
