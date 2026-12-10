@@ -14,26 +14,38 @@ measured microstrain or a real remaining-life estimate. Do not read
 ``remaining_life_fraction`` as a maintenance forecast until that scale and
 the S-N anchor are calibrated against measured conductor strain.
 
-**The damage mechanism never engages at the shipped constants.** Measured in
-this hazard's own conformance regime - a steady 3 m/s aeolian band, which is
-the condition the model exists for - ``bending_strain_ue`` reaches 49.6
-microstrain with a mean of 43.8, against an
-``endurance_limit_microstrain`` of 150.0. Zero of 360 cell-days exceed the
-limit, so ``cumulative_fatigue_damage`` is identically 0.0 and
-``remaining_life_fraction`` never moves. The strain scale and the S-N
-anchor are inconsistent with each other by roughly a factor of three.
+**The strain scale is now DERIVED, and it was a factor of 2.70 too low.**
+``BendingStrainConfig.scale`` was a hand-set 500.0 lumping the
+Poffenberger-Swart material and geometric terms. It is now computed from
+five conductor properties, each with an independent datasheet or standards
+value - see :func:`kernels.poffenberger_swart_scale`. The derived value for
+the reference conductor is 1348.
 
-That has three consequences worth stating plainly. ``c1_damage`` carries
-the LARGEST weight in the index and contributes nothing. ``bending.scale``
-(87.1 % of the baseline index) and ``endurance_limit_microstrain`` (81.7 %)
-are consequential only through the separate STRAIN term, which normalises
-by that same limit - not through damage at all. And
-``reference_strain_microstrain`` measures exactly 0.0 %, because an S-N
-anchor has nothing to scale when no cycle ever exceeds the limit.
+What that was costing, measured in this hazard's own conformance regime - a
+steady 3 m/s aeolian band with a damping index of 0.05::
 
-Calibrating ``scale`` against measured conductor strain is therefore not a
-refinement, it is what would make the damage half of this model do
-anything.
+    bending_strain_ue       before    after    endurance limit
+      max                     49.6    133.8              150.0
+      mean                    43.8    118.0
+
+So the strain is now in the range aeolian fatigue actually occupies rather
+than a quarter of it, and the old comment's own stated target - "a badly
+damped span in the worst part of the band lands around 200-250
+microstrain" - is approached instead of missed by 4x.
+
+**It does NOT make damage engage at 3 m/s, and that is left alone.** No
+cell-day in the band regime exceeds the limit either way: at 3 m/s the
+shedding frequency is 19.8 Hz, so even at the amplitude cap the strain
+cannot reach 150. Damage does engage elsewhere and always did -
+``test_damage_peaks_inside_the_band_not_above_it`` asserts it is nonzero
+at 5 and 7 m/s, and a 2 m/s low-damping fixture now reaches 169.7. An
+earlier version of this note said the mechanism "never engages at the
+shipped constants", which was measured in ONE regime and overstated:
+it never engages at 3 m/s.
+
+Pushing 3 m/s over the limit would need a lower endurance limit or a
+higher amplitude cap, and neither follows from the physics. A conductor
+that fatigues at 5-7 m/s and not at 3 is a result, not a shortfall.
 """
 
 from __future__ import annotations
@@ -97,20 +109,67 @@ class ConductorConfig(BaseModel):
 
 
 class BendingStrainConfig(BaseModel):
-    """Clamp bending strain, Poffenberger-Swart *shaped*.
+    """Clamp bending strain, Poffenberger-Swart DERIVED.
 
-    ``scale`` lumps the flexural rigidity and wave-number terms of the real
-    relation into one constant, which is why the emitted strain is relative
-    rather than measured. It is the single most important number to
-    calibrate before any output is read as engineering microstrain.
+    ``scale`` used to be a single hand-set 500.0 lumping "the flexural
+    rigidity and wave-number terms of the real relation", described here as
+    "the single most important number to calibrate". It is now computed
+    from five conductor properties by
+    :func:`kernels.poffenberger_swart_scale`, every one of which has an
+    independent datasheet or standards value - which is the difference
+    between a parameter that can be checked and one that cannot.
+
+    IT ALSO DID NOT MEET ITS OWN STATED TARGET. The old comment said 500.0
+    was "set so that a badly damped span in the worst part of the band
+    lands around 200-250 microstrain peak-to-peak". Measured in this
+    hazard's own conformance regime, with the pinned damping index of 0.05
+    and a steady 3 m/s band, it reached 49.6 - a quarter of the low end.
+    The consequence was that the damage mechanism never engaged at all: no
+    cell-day exceeded the 150 endurance limit, so
+    ``cumulative_fatigue_damage`` was identically zero while carrying the
+    largest weight in the index.
+
+    The derived value for the reference conductor is 1348, 2.70x the
+    shipped constant, which brings the same regime to 134 microstrain. That
+    is below the endurance limit and deliberately not nudged over it: 134
+    against a 150 limit is the physics landing where it lands, and a
+    conductor that fatigues only in conditions worse than a moderate band
+    is the correct behaviour rather than a disappointing one.
+
+    The defaults describe a reference ACSR Drake, 28.1 mm - the same
+    conductor the diameter default already assumes. They are literature
+    values and NOT fitted. Tension is the strongest lever, so a real
+    everyday tension is the first thing to replace.
     """
 
-    # Set so that a badly damped span in the worst part of the band lands
-    # around 200-250 microstrain peak-to-peak, which is the realistic range
-    # for damaging aeolian vibration. Higher values push strains to 400+ ue
-    # and, with the S-N exponent of 5, predict failure in days rather than
-    # years.
-    scale: float = Field(default=500.0, gt=0)
+    #: Aluminium strand diameter, m. Datasheet quantity.
+    strand_diameter_m: float = Field(default=4.44e-3, gt=0)
+    #: Composite flexural rigidity EI, N m^2. Datasheet ormeasured.
+    flexural_rigidity_nm2: float = Field(default=1600.0, gt=0)
+    #: Everyday tension, N. ~20 % of a ~140 kN rated strength here, which is
+    #: a normal design choice rather than a property of the conductor.
+    tension_n: float = Field(default=28000.0, gt=0)
+    #: Mass per unit length, kg/m. Datasheet quantity.
+    mass_per_length_kg_m: float = Field(default=1.628, gt=0)
+    #: Standard Poffenberger-Swart measurement offset from the last point
+    #: of contact, m. Fixed at 89 mm by IEEE 1368 / CIGRE practice - this
+    #: is a convention, not a tunable.
+    measurement_offset_m: float = Field(default=0.089, gt=0)
+
+    @property
+    def scale(self) -> float:
+        """Microstrain per (m . Hz), from the five properties above."""
+        from hazard_platform.hazards.wind_fatigue.kernels import (
+            poffenberger_swart_scale,
+        )
+
+        return poffenberger_swart_scale(
+            strand_diameter_m=self.strand_diameter_m,
+            flexural_rigidity_nm2=self.flexural_rigidity_nm2,
+            tension_n=self.tension_n,
+            mass_per_length_kg_m=self.mass_per_length_kg_m,
+            measurement_offset_m=self.measurement_offset_m,
+        )
 
 
 class DamageConfig(BaseModel):
