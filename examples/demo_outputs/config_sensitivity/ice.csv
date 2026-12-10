@@ -1,0 +1,7 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+ice,phase.snow_threshold_c,-2.0,-4.0,-0.5,deg C,0.012055999999999997,0.03726000000000001,0.02520400000000001,2.0905773059057746,moves the index,-1,"Below this everything falls as snow; the partner threshold, and the pair set the mixed band."
+ice,freezing.sigma_c,2.5,1.0,5.0,deg C,0.004513999999999999,0.013654000000000001,0.009140000000000002,0.7581287325812877,moves the index,-1,Width of the freezing transition. Narrow makes the hazard a near-threshold switch at 0 C.
+ice,phase.rain_threshold_c,2.0,0.5,4.0,deg C,0.012055999999999997,0.012055999999999997,0.0,0.0,inert in this regime,0,"Above this everything falls as rain. The accretion model cannot see freezing rain from surface met, so the phase thresholds ARE the discrimination."
+ice,efficiency.rh_threshold_pct,70.0,50.0,90.0,%,0.012055999999999997,0.012055999999999997,0.0,0.0,"UNIDENTIFIABLE: moves 7 columns, not the index",7,"Minimum humidity for efficient accretion. Live, unlike the temperature Gaussian that used to be declared alongside it - see this hazard's config."
+ice,efficiency.wind_optimal_mps,5.0,2.0,12.0,m/s,0.012055999999999997,0.012055999999999997,0.0,0.0,"UNIDENTIFIABLE: moves 7 columns, not the index",7,Wind at which retention peaks.
+ice,efficiency.wind_max_mps,20.0,10.0,35.0,m/s,0.012055999999999997,0.012055999999999997,0.0,0.0,"UNIDENTIFIABLE: moves 7 columns, not the index",7,Wind above which shedding dominates.

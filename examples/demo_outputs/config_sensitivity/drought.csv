@@ -1,0 +1,4 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+drought,chronic.kappa,1.5,1.0,2.5,exponent,0.6400685833333333,0.6438411833333333,0.003772600000000015,0.00587376842048596,moves the index,-1,"Chronic exponent. Drought is the one composite here whose weights wereFITTED and improved, 0.770 to 0.802, so its constants deserve the samescrutiny."
+drought,shrink_swell.clay_threshold,0.18,0.1,0.3,fraction,0.6422793222222222,0.6422793222222222,0.0,0.0,inert in this regime,0,Clay fraction below which shrink-swell is negligible.
+drought,shrink_swell.clay_scale,0.45,0.2,0.8,scale,0.6422793222222222,0.6422793222222222,0.0,0.0,inert in this regime,0,How fast susceptibility rises above it.

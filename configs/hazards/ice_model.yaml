@@ -16,17 +16,15 @@ ice_model:
   phase:
     rain_threshold_c: 2.0
     snow_threshold_c: -2.0
-    freezing_rain_min_c: -3.0
-    freezing_rain_max_c: 1.0
     snow_water_ratio: 0.1
+    # The freezing-rain window lives in configs/hazards/icing_support.yaml;
+    # the copy that used to sit here was read by nothing.
 
   wetness:
     rh_threshold_pct: 70.0
-    temp_sigma_c: 3.0
 
   efficiency:
-    optimal_temp_c: -1.0
-    temp_sigma_c: 2.0
+    # optimal_temp_c and temp_sigma_c likewise belong to icing_support.yaml.
     rh_threshold_pct: 70.0
     wind_optimal_mps: 5.0
     wind_max_mps: 20.0

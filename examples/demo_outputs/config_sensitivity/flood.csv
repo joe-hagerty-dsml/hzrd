@@ -1,0 +1,6 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+flood,terrain.twi_reference,12.0,6.0,20.0,TWI,0.32772663333333324,0.40193506666666673,0.07420843333333349,0.2063516297786563,moves the index,-1,"Reference topographic wetness index. Measured TWI sat at the 92nd percentileagainst this 12.0, so it was never saturating."
+flood,antecedent.saturating_precip_mm,75.0,25.0,150.0,mm,0.32280799999999993,0.38639889444444453,0.0635908944444446,0.17682740516500525,moves the index,-1,Antecedent rainfall at which the wetness term saturates.
+flood,terrain.groundwater_alpha,0.15,0.02,0.4,1/day,0.34222951111111116,0.3611541666666668,0.018924655555555614,0.052623850706392236,moves the index,-1,Shallow groundwater response rate.
+flood,runoff.k_drain,0.2,0.05,0.5,1/day,0.35405216111111104,0.3704343444444444,0.016382183333333356,0.045553990002475966,moves the index,-1,Soil store drainage.
+flood,phase.slope,2.0,0.5,5.0,1/K,0.35962126111111115,0.35962126111111115,0.0,0.0,inert in this regime,0,Sharpness of the rain-snow phase split.

@@ -1,0 +1,6 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+wind,gust.g_max,2.0,1.3,3.0,factor,0.31582908611111105,0.5400867083333334,0.22425762222222234,0.41522521988046024,moves the index,-1,"Cap on the gust factor. The index is now a single pressure term, so anythingtouching pressure is the whole model."
+wind,coastal.alpha,0.3,0.0,1.0,fraction,0.45917199999999997,0.6715377694444444,0.21236576944444446,0.39320680581047646,moves the index,-1,Coastal exposure amplification.
+wind,terrain.gamma,0.5,0.2,1.0,exponent,0.5391526583333334,0.5416453972222223,0.0024927388888889013,0.004615442021488187,moves the index,-1,"Topographic speed-up exponent. 582c281 found this chain had a GAIN where acorrection belonged, so its scale is load-bearing."
+wind,terrain.f_s_max,2.0,1.0,3.0,factor,0.5385298361111112,0.5400867083333334,0.0015568722222222275,0.0028826338404561317,moves the index,-1,Cap on topographic amplification - the one that was doing the physics whenthe roughness factor was a gain.
+wind,coastal.lambda_decay,0.1,0.02,0.4,1/km,0.5400867083333334,0.5400867083333334,0.0,0.0,inert in this regime,0,Inland decay of that amplification.

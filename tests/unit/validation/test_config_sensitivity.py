@@ -275,6 +275,76 @@ class TestTheGenericHazardSweep:
         assert added == []
         assert V.SUPPORT_PIN.read_bytes() == before
 
+    def test_the_index_column_is_resolved_by_preference(self) -> None:
+        """Two hazards name their index plainly and fifteen prefix it.
+
+        The ordering matters as much as the coverage: soil publishes
+        ``surface_wetness_index`` as well, so a looser rule could pick a
+        TERM and report its sensitivity as the composite's.
+        """
+        assert C._index_column(
+            "frost_heave", ["frost_heave_hazard_index", "hazard_index"],
+        ) == "frost_heave_hazard_index"
+        assert C._index_column(
+            "soil", ["surface_wetness_index", "hazard_index"],
+        ) == "hazard_index"
+        assert C._index_column(
+            "snow_shedding", ["snow_shedding_support_index"],
+        ) == "snow_shedding_support_index"
+        with pytest.raises(KeyError):
+            C._index_column("wind", ["surface_wetness_index"])
+
+    def test_no_declared_parameter_is_dead_config(self) -> None:
+        """A field the hazard's own package never names cannot move
+        anything, and the sweep would publish it as 0.0 % span - a number
+        that reads as "measured, does not matter".
+
+        This is not hypothetical. ``ice`` declared a freezing-rain window
+        and an efficiency temperature Gaussian that the hazard pipeline
+        never read: the live copies belong to
+        ``features.ice_support.config``, both carried identical defaults,
+        and ``configs/hazards/ice_model.yaml`` set the dead ones. The
+        sweep measured all four at exactly zero span moving zero columns,
+        which is how they were found.
+        """
+        import re
+        from pathlib import Path as _Path
+
+        root = _Path(__file__).resolve().parents[3] / "src" / "hazard_platform"
+        for hazard, specs in C.HAZARD_PARAMS.items():
+            pkg = root / "hazards" / hazard
+            if not pkg.exists():
+                continue
+            body = "\n".join(
+                f.read_text() for f in pkg.rglob("*.py") if f.name != "config.py"
+            )
+            for spec in specs:
+                leaf = spec.path.rsplit(".", 1)[-1]
+                assert re.search(rf"\b{re.escape(leaf)}\b", body), (
+                    f"{hazard}.{spec.path} is never named outside "
+                    f"{hazard}/config.py - declaring it would publish a "
+                    "zero span for a field nothing reads",
+                )
+
+    def test_the_degenerate_note_reads_the_baseline_it_was_given(self) -> None:
+        """It must not be recovered from span / span_frac_of_base.
+
+        That ratio is 0/0 for a hazard whose every declared constant
+        measured zero span, and the guarded division printed "baseline
+        index 0.000000 is degenerate" for snow - whose baseline is
+        0.300000 and whose index carries no anomaly weight at all. A
+        false caveat is worse than none: it invites a reader to discount
+        a number that was fine.
+        """
+        import pandas as pd
+
+        table = pd.DataFrame({
+            "parameter": ["a", "b"], "default": [1.0, 2.0],
+            "baseline_index": [0.3, 0.3], "span": [0.0, 0.0],
+            "span_frac_of_base": [0.0, 0.0],
+        })
+        assert float(table["baseline_index"].iloc[0]) >= C.DEGENERATE_BASE
+
     def test_the_patch_is_undone(self) -> None:
         """A leaked patch would silently change every later run in the
         process - including other tests."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class SoilUnitsConfig(BaseModel):
@@ -77,9 +77,46 @@ class SoilForecastConfig(BaseModel):
     issue_frequency_hours: int = Field(default=6, ge=1)
 
 
+class SoilThresholdsConfig(BaseModel):
+    """Soil moisture threshold fractions, as the support frame uses them.
+
+    THESE WERE HARDCODED. ``compute_saturation_thresholds`` multiplied
+    storage capacity by the literals 0.95, 0.65 and 0.20 while
+    :class:`hazards.soil.config.ThresholdConfig` declared the same three
+    fractions and ``configs/hazards/soil_model.yaml`` set them. The
+    hazard pipeline honours its config; the support builder did not, so
+    retuning ``field_capacity_fraction`` to 0.70 gave a pipeline working
+    to 0.70 against a ``field_capacity_mm`` column still built on 0.65 -
+    a divergence with no error and no test.
+
+    The defaults MIRROR the hazard's and a test asserts they still do,
+    so the two cannot drift apart silently.
+    """
+
+    saturation_fraction: float = Field(default=0.95, gt=0, le=1.0)
+    field_capacity_fraction: float = Field(default=0.65, gt=0, lt=1.0)
+    wilting_point_fraction: float = Field(default=0.20, ge=0, lt=1.0)
+
+    @model_validator(mode="after")
+    def validate_ordering(self) -> SoilThresholdsConfig:
+        """Reject a threshold triple that is not physically ordered."""
+        if not (
+            self.wilting_point_fraction
+            < self.field_capacity_fraction
+            < self.saturation_fraction
+        ):
+            raise ValueError(
+                "Must have wilting_point < field_capacity < saturation",
+            )
+        return self
+
+
 class SoilSupportConfig(BaseModel):
     """Top-level soil saturation precursor configuration."""
 
+    thresholds: SoilThresholdsConfig = Field(
+        default_factory=SoilThresholdsConfig,
+    )
     units: SoilUnitsConfig = Field(default_factory=SoilUnitsConfig)
     mock: SoilMockConfig = Field(default_factory=SoilMockConfig)
     climatology: SoilClimatologyConfig = Field(default_factory=SoilClimatologyConfig)

@@ -1,0 +1,6 @@
+hazard,parameter,default,lo,hi,units,index_min,index_max,span,span_frac_of_base,verdict,columns_moved,note
+galloping,amplitude.amplitude_coefficient,0.1,0.02,1.0,coefficient,0.2998953277777778,0.8436336972222221,0.5437383694444444,1.6868238137014526,moves the index,-1,"Named as setting metres of motion, which is why the output is a relativeranking rather than a predicted amplitude."
+galloping,ice_shape.thickness_symmetry_scale,2.0,0.2,3.0,scale,0.018856155555555556,0.33193900277777777,0.31308284722222224,0.9712678597530121,moves the index,-1,The other named one: how asymmetric a deposit must be.
+galloping,ice_shape.lift_slope_gain,6.0,1.0,12.0,gain,0.03745358611111111,0.34217712499999997,0.30472353888888887,0.9453350193372312,moves the index,-1,Named by this config as not fitted; sets where Den Hartog instability peaksin ice load.
+galloping,wind.low_mps,5.0,2.0,9.0,m/s,0.28508871666666663,0.3223444944444444,0.03725577777777778,0.11557752162631943,moves the index,-1,Lower edge of the galloping wind band.
+galloping,wind.high_mps,20.0,12.0,30.0,m/s,0.3223444944444444,0.3223444944444444,0.0,0.0,inert in this regime,0,Upper edge of that band.
