@@ -201,3 +201,60 @@ class TestLandWaterAndOpenWater:
         nlcd = np.array([11, 41, 90, 11])
         frac = kernels.open_water_fraction_from_nlcd(nlcd)
         assert list(frac) == [1.0, 0.0, 0.0, 1.0]
+
+
+@pytest.mark.unit
+class TestUpwindOpenWater:
+    """The water UPWIND of a cell, which is not the water inside it.
+
+    ``source_strength`` multiplies by open water as a NECESSARY factor,
+    and it was being handed the NLCD class-11 share of the hexagon. A
+    cell with no pond in it therefore generated no sea salt whatever -
+    44 of 60 real Rhode Island cells, at measured ocean distances of
+    0.53 to 1.42 km, with every downstream column exactly zero.
+    """
+
+    def test_a_dry_cell_near_the_ocean_still_has_water_upwind(self) -> None:
+        """The defect, stated as a test: zero pond, 1 km from the sea."""
+        out = kernels.upwind_open_water_fraction(
+            np.array([1.0]), np.array([0.0]),
+        )
+        assert out[0] == pytest.approx(1.0)
+
+    def test_a_cell_that_is_water_keeps_its_local_source(self) -> None:
+        """The within-cell fraction is a FLOOR, not a veto."""
+        out = kernels.upwind_open_water_fraction(
+            np.array([np.nan]), np.array([0.6]),
+        )
+        assert out[0] == pytest.approx(0.6)
+
+    def test_no_coast_and_no_local_water_is_zero(self) -> None:
+        """A genuinely non-marine cell must still read zero."""
+        out = kernels.upwind_open_water_fraction(
+            np.array([np.nan]), np.array([0.0]),
+        )
+        assert out[0] == pytest.approx(0.0)
+
+    def test_it_carries_no_distance_dependence(self) -> None:
+        """The inland attenuation is ``airborne_concentration``'s job.
+
+        If this term decayed with distance too, the model would apply
+        ``exp(-d / L)`` twice.
+        """
+        near = kernels.upwind_open_water_fraction(np.array([0.5]))
+        far = kernels.upwind_open_water_fraction(np.array([500.0]))
+        assert near[0] == pytest.approx(far[0])
+
+    def test_the_result_is_bounded(self) -> None:
+        out = kernels.upwind_open_water_fraction(
+            np.array([1.0, np.nan]), np.array([5.0, -2.0]),
+        )
+        assert out.min() >= 0.0
+        assert out.max() <= 1.0
+
+    def test_it_is_not_the_within_cell_kernel(self) -> None:
+        """Two different quantities, and conflating them was the defect."""
+        within = kernels.open_water_fraction_from_nlcd(np.array([42]))
+        upwind = kernels.upwind_open_water_fraction(np.array([1.0]), within)
+        assert within[0] == pytest.approx(0.0)
+        assert upwind[0] == pytest.approx(1.0)

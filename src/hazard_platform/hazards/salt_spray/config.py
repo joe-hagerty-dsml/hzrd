@@ -128,6 +128,29 @@ class DepositionConfig(BaseModel):
     #: The wet arm is untouched by this and stays bitwise identical; what does
     #: change is everything fed by ``total_flux`` - surface salt load and ESDD
     #: fall 2.6x and the index reorders at Spearman 0.89 against the old one.
+    #: THIS VALUE IS STALE AND MEASURED SO, 2026-12-10. Re-scored against
+    #: TDep 2019 on 176 cells after the upwind open-water fix, the dry
+    #: median is 0.0017 against an observed 0.0619 - model/observed 0.0273,
+    #: so the model now runs 36x LOW where this constant was solved to make
+    #: it match. The shortfall is NOT the water fix, which can only raise
+    #: the source (it takes a maximum); it predates it. The likely cause is
+    #: 582c281, which removed a 2.39x GAIN from wind's roughness factor:
+    #: whitecap fraction goes as U^3.41, so that correction alone is a ~19x
+    #: reduction in generation, and nothing re-ran this calibration after it.
+    #:
+    #: NOT RE-SOLVED HERE, deliberately. ``--calibrate`` returns 173.06,
+    #: which matches the dry magnitude and destroys the partition: 73.4 %
+    #: dry against an observed 5.5 %, where the shipped value sits at 7.0 %.
+    #: That is the failure ``cl_dwpct`` exists to catch - a magnitude fit
+    #: that gets the physics backwards.
+    #:
+    #: And the partition says plainly that this constant is the wrong lever:
+    #: at the shipped value the split is 7.0 % dry against an observed
+    #: 5.5 %, nearly right, while the dry ratio is 0.0273 and the TOTAL
+    #: ratio 0.0279 - both arms low by the same factor. A uniform shortfall
+    #: in both arms cannot come from either arm's own maximum; it comes from
+    #: what they share, which is the source and concentration chain. Fix
+    #: that, then re-solve these two maxima against TDep, in that order.
     max_dry_flux_mg_m2_day: float = Field(default=4.73, gt=0)
     max_wet_flux_mg_m2_day: float = Field(default=90.0, gt=0)
     dry_wind_reference_mps: float = Field(default=10.0, gt=0)

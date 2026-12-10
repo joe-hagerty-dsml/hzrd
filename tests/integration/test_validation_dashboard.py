@@ -174,14 +174,23 @@ class TestClaimsAreBacked:
             # -temperature_min_c's 0.899 on cold. It had been the only
             # composite in that harness to appear to clear its bar, and it
             # appeared to because the bar was absent.
-            "validated": 2,                 # drought, salt_spray
+            # SALT SPRAY LEFT this bucket on 2026-12-10, and drought is now
+            # the only composite in it. Fixing the upwind open-water
+            # semantics - the source term's necessary factor had been the
+            # WITHIN-CELL water fraction, zero on 73.3 % of real cells -
+            # let the model be re-scored against TDep for the first time
+            # since an upstream wind fix, and its total chloride flux is
+            # 0.0279 of observed, 35.9x low, where it had been calibrated
+            # to 1.00. The tier ladder reads that ratio now rather than the
+            # artefact's existence, so the hazard is T0.
+            "validated": 1,                 # drought
             # ice, wind, snow, soil, flood, tropical_cyclone - each beaten by
             # a trivial baseline or by one of their own inputs on at least one
             # headline metric, which is what the badge says. Tropical cyclone
             # joined them in the 2026-10 round: its composite scores Spearman
             # +0.237 against property damage while its own integrated wind
             # energy term scores +0.254.
-            "validated-with-caveats": 7,
+            "validated-with-caveats": 8,
             "conformance-only": 1,          # corrosion
             "no-observed-proxy": 7,
         }
