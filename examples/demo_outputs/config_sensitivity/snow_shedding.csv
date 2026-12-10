@@ -1,0 +1,10 @@
+parameter,default,lo,hi,units,index_lo,index_hi,index_min,index_max,span,span_frac_of_base,elasticity,note
+sleeve.dry_collection_floor,0.25,0.0,0.6,fraction,0.0004472138888888889,0.09107616666666665,0.0004472138888888889,0.09107616666666665,0.09062895277777776,1.0257655728788406,0.07443660330739155,Collection efficiency floor for dry snow. 0.0 reproduces the defect where a -8 C storm loads nothing.
+load_instability.bond_threshold_c,-2.0,-6.0,0.0,deg C,0.12749921944444445,0.0883525,0.0883525,0.12749921944444445,0.03914671944444445,0.4430742700483229,,"Below this the sleeve is frozen hard on and instability is zero. Sits on a fixture value at its default, which is a reason to check it."
+sleeve.melt_kg_m2_per_degree_day,1.5,0.5,4.0,kg/m2/K/day,0.10957332500000001,0.08232855555555556,0.08232855555555556,0.10957332500000001,0.027244769444444455,0.30836444293533805,-0.09977990525302287,Degree-day ablation of the sleeve.
+sleeve.melt_threshold_c,0.0,-2.0,2.0,deg C,0.08470310555555556,0.10957332500000001,0.08470310555555556,0.10957332500000001,0.024870219444444452,0.28148857637808156,,Temperature above which the sleeve ablates.
+sleeve.max_load_kg_m2,40.0,20.0,60.0,kg/m2,0.0856501638888889,0.09179572777777777,0.0856501638888889,0.09179572777777777,0.006145563888888872,0.06955732875571005,0.05893882057984473,Ceiling of the sleeve recursion; shares a value with intensity.load_saturation_kg_m2 by design.
+load_instability.sinter_strength,0.5,0.0,1.0,fraction,0.089948825,0.08771421666666668,0.08771421666666668,0.089948825,0.0022346083333333183,0.025291964951001028,-0.012985237437413916,How much a fortnight of sintering damps the weakness.
+load_instability.sinter_floor,0.3,0.1,1.0,fraction,0.0883525,0.089948825,0.0883525,0.089948825,0.0015963249999999957,0.018067683427180844,0.0,Floor on the sintering damping; 1.0 disables sintering.
+sleeve.present_load_kg_m2,0.1,0.02,1.0,kg/m2,0.0883525,0.0883525,0.0883525,0.0883525,0.0,0.0,0.0,Load above which the persistence counter runs.
+load_instability.bond_scale_c,2.0,0.5,6.0,deg C,0.0883525,0.0883525,0.0883525,0.0883525,0.0,0.0,0.0,Degrees from the threshold to a fully lubricated bond.
