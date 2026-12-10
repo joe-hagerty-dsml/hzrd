@@ -29,6 +29,26 @@ constant that reads inert here could still matter jointly. It answers the
 cheaper question - "is this one obviously consequential" - on a fixture
 small enough to run per point.
 
+A SENSITIVITY IS A STATEMENT ABOUT A REGIME, not about a model, and that
+is the second limitation. Measured for two hazards both ways::
+
+    thermal_sag          shared snow fixture   own regime (hot calm sun)
+      forced_exponent               267.8%                        0.0%
+      forced_coefficient            159.1%                        0.0%
+      natural_coefficient             2.9%                       23.0%
+
+    wind_fatigue         shared snow fixture   own regime (steady band)
+      bending.scale                  18.5%                       87.1%
+      endurance_limit                17.3%                       81.7%
+      flow.high_mps                  35.3%                        0.0%
+
+Both flips are physically right, which is the point: in calm air forced
+convection is irrelevant and natural convection carries the heat balance,
+and in a wind the reverse. A single ranking per hazard would have been
+wrong in both directions. So each hazard is swept in its OWN conformance
+regime, and a ranking should be read as "in this regime" - sweeping the
+other declared regimes is the obvious extension and is not done here.
+
 Usage::
 
     .venv/bin/python examples/measure_config_sensitivity.py [--hazard snow_shedding]
@@ -139,8 +159,88 @@ FROST_HEAVE_PARAMS: tuple[ConfigParam, ...] = (
                 "a genuinely ice-rich profile."),
 )
 
+#: THERMAL SAG. Only CONFIG-ONLY constants are declared. Its asset
+#: attributes - ``current_a``, ``span_m``, ``design_clearance_m``,
+#: ``conductor_diameter_m`` - are supplied by the support frame on every
+#: real run, so their ``default_*`` config values are dead there and
+#: sweeping them would read 0.0 % for the wrong reason. They are INPUTS and
+#: are already covered by ``sensitivity.parameters.THERMAL_SAG``.
+#:
+#: That also means this hazard's headline claim is tested elsewhere: its
+#: calibration note says "a per-circuit loading profile is the single
+#: biggest improvement available to this model", which is about
+#: ``current_a`` - an input in the existing manifest, not a constant here.
+THERMAL_SAG_PARAMS: tuple[ConfigParam, ...] = (
+    ConfigParam("heat_balance.natural_coefficient", 1.5, 7.0, "W/m2/K",
+                "Natural-convection coefficient. The config says the "
+                "convection pair is NOT calibrated and that it sets the "
+                "absolute conductor temperature, which sag follows."),
+    ConfigParam("heat_balance.forced_coefficient", 1.0, 4.5, "W/m2/K",
+                "Forced-convection coefficient; the other half of the "
+                "uncalibrated pair."),
+    ConfigParam("heat_balance.forced_exponent", 0.3, 0.9, "exponent",
+                "Wind-speed exponent on forced convection."),
+    ConfigParam("heat_balance.emissivity", 0.2, 0.95, "fraction",
+                "Radiative loss. Weathered conductor runs high, bright new "
+                "conductor low; a real value is a surface condition."),
+    ConfigParam("heat_balance.absorptivity", 0.2, 0.95, "fraction",
+                "Solar gain, and physically correlated with emissivity - "
+                "which a one-at-a-time sweep cannot see."),
+    ConfigParam("heat_balance.parallel_wind_floor", 0.1, 1.0, "fraction",
+                "Floor on the wind-direction factor, so a wind blowing "
+                "along the span still cools it somewhat."),
+    ConfigParam("geometry.reference_sag_fraction", 0.01, 0.06, "fraction",
+                "Sag at the reference condition as a fraction of span."),
+    ConfigParam("geometry.violation_scale_m", 0.1, 2.0, "m",
+                "Softness of the clearance-violation term, which carries "
+                "the largest index weight."),
+    ConfigParam("geometry.sag_exceedance_threshold_m", 0.1, 1.5, "m",
+                "Sag increase counted as an exceedance day."),
+)
+
+#: WIND FATIGUE. Its calibration note is explicit about which side is
+#: uncalibrated: "the flow-side numbers are literature-anchored ... the
+#: damage-side numbers are not", naming ``BendingStrainConfig.scale`` and
+#: the S-N anchor. Both sides are swept so the claim can be compared
+#: rather than taken.
+WIND_FATIGUE_PARAMS: tuple[ConfigParam, ...] = (
+    ConfigParam("bending.scale", 100.0, 1500.0, "microstrain-scale",
+                "Lumps the Poffenberger-Swart material and geometric terms "
+                "into one constant, which is why bending_strain_ue is a "
+                "RELATIVE magnitude. Named by the config as uncalibrated."),
+    ConfigParam("damage.endurance_limit_microstrain", 50.0, 400.0,
+                "microstrain",
+                "The S-N endurance limit, and ALSO the index's fixed "
+                "reference for the strain term - so its sensitivity "
+                "conflates physics with normalisation, like frost heave's "
+                "max_cumulative_heave_mm."),
+    ConfigParam("damage.reference_strain_microstrain", 100.0, 400.0,
+                "microstrain",
+                "The other half of the S-N anchor the config says must be "
+                "calibrated against measured conductor strain."),
+    ConfigParam("conductor.strouhal", 0.12, 0.26, "dimensionless",
+                "Vortex-shedding number, ~0.185 and literature-anchored - "
+                "so a LARGE sensitivity here would be reassuring and a "
+                "small one would mean the model barely uses it."),
+    ConfigParam("conductor.max_amplitude_ratio", 0.1, 1.0, "Y/d",
+                "Cap on antinode amplitude over diameter."),
+    ConfigParam("flow.reference_ti", 0.05, 0.35, "fraction",
+                "Turbulence intensity at which the steadiness term is "
+                "centred; aeolian vibration needs smooth flow."),
+    ConfigParam("flow.ti_exponent", 1.0, 6.0, "exponent",
+                "How sharply turbulence suppresses vibration."),
+    ConfigParam("flow.low_mps", 0.3, 2.5, "m/s",
+                "Lower edge of the aeolian wind band, ~1 m/s and standard."),
+    ConfigParam("flow.high_mps", 4.0, 12.0, "m/s",
+                "Upper edge of that band, ~7 m/s and standard."),
+    ConfigParam("flow.edge_sigma_mps", 0.5, 4.0, "m/s",
+                "Softness of both band edges."),
+)
+
 HAZARD_PARAMS: dict[str, tuple[ConfigParam, ...]] = {
     "frost_heave": FROST_HEAVE_PARAMS,
+    "thermal_sag": THERMAL_SAG_PARAMS,
+    "wind_fatigue": WIND_FATIGUE_PARAMS,
 }
 
 
@@ -187,7 +287,13 @@ def _unpatch(state: tuple) -> None:
         setattr(G, cls_name, g_original)
 
 
-def _run_hazard(hazard: str, overrides: dict, grid: object, met: object) -> float:
+def _run_hazard(
+    hazard: str,
+    overrides: dict,
+    grid: object,
+    met: object,
+    support: dict | None = None,
+) -> float:
     """Mean hazard index under ``overrides``, via the shared runner.
 
     Uses ``generate_all_hazards``' own runner so the support frames,
@@ -198,6 +304,28 @@ def _run_hazard(hazard: str, overrides: dict, grid: object, met: object) -> floa
     import generate_all_hazards as G
 
     state = _patch_pipeline(hazard, overrides)
+    builder_name = f"_{hazard}_support"
+    builder = getattr(G, builder_name, None)
+    if support and builder is not None:
+        # The regime's own asset and soil overrides, on top of the pinned
+        # support row - the same flattening the conformance harness does,
+        # so a per-cell sweep in the demo builders cannot be mistaken for a
+        # sensitivity to the constant under test.
+        import validate_physics_conformance as V
+
+        def patched(grid_in: object, _orig: object = builder) -> object:
+            frame = _orig(grid_in)
+            flat = frame.copy()
+            template = V._pinned_template(hazard, frame)
+            for column in frame.columns:
+                if column in V.IDENTITY:
+                    continue
+                flat[column] = template[column]
+            for column, value in support.items():
+                flat[column] = value
+            return flat
+
+        setattr(G, builder_name, patched)
     try:
         ctx = G.RunContext(
             grid=grid, met=met,
@@ -207,6 +335,8 @@ def _run_hazard(hazard: str, overrides: dict, grid: object, met: object) -> floa
         gold = {s.key: s.runner for s in G.HAZARDS}[hazard](ctx)
     finally:
         _unpatch(state)
+        if support and builder is not None:
+            setattr(G, builder_name, builder)
     index = next(
         c for c in gold.columns
         if c.endswith("_hazard_index") or c.endswith("_support_index")
@@ -227,8 +357,50 @@ def _set(obj: object, path: str, value: float) -> None:
     setattr(obj, parts[-1], value)
 
 
+def _hazard_fixture(hazard: str) -> tuple:
+    """The hazard's OWN active regime, from the conformance suite.
+
+    A SHARED fixture is wrong for this measurement and measurably so. The
+    snow-loading fixture below was used for every hazard at first, and on
+    it ``wind_fatigue``'s ``bending_strain_ue`` tops out at 16.96 against
+    an endurance limit of 150, so ZERO days exceed it and
+    ``cumulative_fatigue_damage`` - the largest-weighted term in that index
+    - is identically zero. Every sensitivity measured there was therefore a
+    sensitivity of the terms that happen to fire in a snowstorm, and the
+    S-N anchor read exactly 0.0 % because there was no damage for it to
+    scale, not because it does not matter.
+
+    Aeolian vibration needs a steady 1-7 m/s band; frost heave needs a
+    freezing front; sag needs a hot calm afternoon. ``validate_physics_
+    conformance`` already declares exactly those regimes, one per hazard,
+    so the first regime of a hazard's suite is used where it has one. That
+    makes each sensitivity a statement about the hazard in the conditions
+    it was built for.
+    """
+    import generate_all_hazards as G
+    import validate_physics_conformance as V
+
+    suite = next((s for s in V.SUITES if s.hazard == hazard), None)
+    if suite is None:
+        return _fixture()
+    regime = suite.regimes[0]
+    grid = G.build_h3_grid(2)
+    met = G.synthesize_met(grid, N_DAYS)
+    parts = []
+    for cell in list(grid["h3_index_res9"]):
+        part = met[met["h3_index_res9"] == cell].copy().reset_index(drop=True)
+        for column, value in regime.met.items():
+            part[column] = value
+        if regime.shape is not None:
+            part = regime.shape(part)
+            for column, value in regime.met.items():
+                part[column] = value
+        parts.append(part)
+    return grid, pd.concat(parts, ignore_index=True), regime
+
+
 def _fixture() -> tuple:
-    """A loading storm then a thaw, the regime these constants act in."""
+    """A loading storm then a thaw, for a hazard with no declared regime."""
     import generate_all_hazards as G
 
     grid = G.build_h3_grid(2)
@@ -246,7 +418,7 @@ def _fixture() -> tuple:
         part.loc[half:, "temperature_max_c"] = 6.0
         part.loc[half:, "precipitation_mm"] = 0.0
         out.append(part)
-    return grid, pd.concat(out, ignore_index=True)
+    return grid, pd.concat(out, ignore_index=True), None
 
 
 def _run_shedding(
@@ -287,15 +459,17 @@ def sweep_hazard(hazard: str, points: int = 5) -> pd.DataFrame:
         importlib.import_module(f"hazard_platform.hazards.{hazard}.config"),
         f"{camel}HazardModelConfig",
     )
-    grid, met = _fixture()
-    base = _run_hazard(hazard, {}, grid, met)
-    logger.info("%s baseline index %.6f", hazard, base)
+    grid, met, regime = _hazard_fixture(hazard)
+    support = dict(regime.support) if regime is not None else {}
+    base = _run_hazard(hazard, {}, grid, met, support)
+    logger.info("%s baseline index %.6f (regime %s)", hazard, base,
+                regime.name if regime is not None else "shared snow fixture")
 
     rows = []
     for spec in HAZARD_PARAMS[hazard]:
         values = np.linspace(spec.lo, spec.hi, points)
         seen = np.asarray(
-            [_run_hazard(hazard, {spec.path: float(v)}, grid, met)
+            [_run_hazard(hazard, {spec.path: float(v)}, grid, met, support)
              for v in values],
             dtype=float,
         )

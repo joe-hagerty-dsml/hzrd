@@ -13,6 +13,27 @@ and ``cumulative_fatigue_damage`` are RELATIVE magnitudes rather than
 measured microstrain or a real remaining-life estimate. Do not read
 ``remaining_life_fraction`` as a maintenance forecast until that scale and
 the S-N anchor are calibrated against measured conductor strain.
+
+**The damage mechanism never engages at the shipped constants.** Measured in
+this hazard's own conformance regime - a steady 3 m/s aeolian band, which is
+the condition the model exists for - ``bending_strain_ue`` reaches 49.6
+microstrain with a mean of 43.8, against an
+``endurance_limit_microstrain`` of 150.0. Zero of 360 cell-days exceed the
+limit, so ``cumulative_fatigue_damage`` is identically 0.0 and
+``remaining_life_fraction`` never moves. The strain scale and the S-N
+anchor are inconsistent with each other by roughly a factor of three.
+
+That has three consequences worth stating plainly. ``c1_damage`` carries
+the LARGEST weight in the index and contributes nothing. ``bending.scale``
+(87.1 % of the baseline index) and ``endurance_limit_microstrain`` (81.7 %)
+are consequential only through the separate STRAIN term, which normalises
+by that same limit - not through damage at all. And
+``reference_strain_microstrain`` measures exactly 0.0 %, because an S-N
+anchor has nothing to scale when no cycle ever exceeds the limit.
+
+Calibrating ``scale`` against measured conductor strain is therefore not a
+refinement, it is what would make the damage half of this model do
+anything.
 """
 
 from __future__ import annotations
